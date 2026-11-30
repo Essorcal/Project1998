@@ -2215,9 +2215,24 @@ public sealed partial class World
             // short — the two are different categories and are allowed to overlap.
             if (hold)  mob.FrozenUntil = Math.Max(mob.FrozenUntil, until);
             if (blind) { mob.BlindUntil = Math.Max(mob.BlindUntil, until); mob.TargetId = 0; }
-            if (fxAnim > 0 && fxEveryMs > 0) mob.SetFxRepeat(fxAnim, fxSound, fxEveryMs, until, now);
+            if (fxAnim > 0 && fxEveryMs > 0) mob.SetFxRepeat(fxAnim, fxSound, fxEveryMs, until, now, spellKey);
             return true;
         }
+    }
+
+    /// <summary>A mythic boss throws off every curse on itself: its curse shrug (<see cref="MobAiTick"/>) and its Last
+    /// Stand (<see cref="TryDamage"/>). Each curse in the "curses" or "minorcurses" slot ends as though its time had run
+    /// out (<see cref="Mob.EndStatus"/>): the slot is freed, its armour comes back off and its repeating graphic stops.
+    /// RTK's shrug is <c>mob:setDuration(curses[i], 0)</c> over the spellTables <c>curses</c> list
+    /// (<c>AI/mob_ai_mythic.lua</c>) and its Last Stand <c>mob:removeDuras(curses)</c>, the same call in a loop
+    /// (<c>Mobs/mob.lua</c>); setting a creature's duration to 0 runs the spell's <c>uncast</c>, and every curse's
+    /// <c>uncast</c> takes its armour back off. Before this only the slot was freed, so the armour and the graphic
+    /// outlived the shrug until the curse's own time ran out. Caller holds <c>_lock</c>.</summary>
+    internal void EndCursesLocked(Mob mob)
+    {
+        Debug.Assert(Monitor.IsEntered(_lock));
+        mob.EndStatus("curses");
+        mob.EndStatus("minorcurses");
     }
 
     /// <summary>Does this mob already carry a status of <paramref name="category"/>? (The read-only half of
@@ -2260,7 +2275,7 @@ public sealed partial class World
             mob.PoisonOwnerId   = ownerId;
             mob.SetStatus("venoms", mob.PoisonUntil, spellKey);
             // Same 1500ms cadence as the damage tick, so the flash and the hit land together.
-            if (fxAnim > 0) mob.SetFxRepeat(fxAnim, fxSound, PoisonTickMs, mob.PoisonUntil, now);
+            if (fxAnim > 0) mob.SetFxRepeat(fxAnim, fxSound, PoisonTickMs, mob.PoisonUntil, now, spellKey);
             return true;
         }
     }
@@ -2829,7 +2844,7 @@ public sealed partial class World
                     mob.SecondWindUsed = true;
                     mob.LastStandUntil = Environment.TickCount64 + boss.LastStandMs;
                     mob.FrozenUntil = Math.Max(mob.FrozenUntil, mob.LastStandUntil);
-                    mob.ClearStatus("curses"); mob.ClearStatus("minorcurses");
+                    EndCursesLocked(mob);   // RTK mob:removeDuras(curses): each ends fully, armour and graphic
                     _deferredFx.Add((mapId, mob.Id, mob.X, mob.Y, LastStandAnim, boss.Sound));
                 }
 
