@@ -19,13 +19,13 @@ namespace Tests;
 /// the graphic under the spell's own key, through the same World calls (<c>Session.LuaApplyCurse</c> for the base curses,
 /// <c>LuaCurseAround</c> for Insult and Dishonor, <c>LuaCurseAimed</c> for Soften skin and Earths Spite); Soften skin is
 /// also cast for real, by a 0x0F frame. The shrug is driven by <c>MobAiTick.Step</c> with the boss's shrug timer cleared
-/// before each beat, until its 1-in-3 roll lands. Content-free maps 63900-63906.</para>
+/// before each beat, until its 1-in-3 roll lands. Content-free maps 63900-63907.</para>
 /// </summary>
 [Collection("world")]
 public sealed class BossCurseShrugTests
 {
     private const ushort ShrugMap = 63900, MinorMap = 63901, KeepMap = 63902, FreshMap = 63903, StandMap = 63904,
-                         PlainMap = 63905, CastMap = 63906;
+                         PlainMap = 63905, CastMap = 63906, TripMap = 63907;
     private const int BaseAc = 10, CurseMs = 600_000, BeatAnim = 34, BeatMs = 1500, ShrugAnim = 10;
 
     private readonly SessionFixture _fx;
@@ -258,6 +258,36 @@ public sealed class BossCurseShrugTests
                         $"{beats} beats, flash {flash}; after: ac {after.Ac}, entries [{after.Buffs}], beat {after.FxLeft} ms");
         }
         finally { Remove(CastMap, boss); _fx.World.LeaveMap(caster, CastMap); }
+    }
+
+    /// <summary>End to end for the one curse not cast by a verb: a boss steps onto a real Tripwire (the committed step
+    /// springs it, <c>World.SpringSpyTrapLocked</c>), which files armour +30 and the curses slot under the trap's key; the
+    /// shrug then takes the armour, its entry and its beat off with the slot. Red with the trap's armour filed under any
+    /// other key than its slot's: the +30 outlives the shrug.</summary>
+    [Fact]
+    public void ARealTripwireOnABossIsShruggedFully()
+    {
+        var boss = AddMob(TripMap, 30, BossKey);
+        try
+        {
+            _fx.World.PlaceTrap(TripMap, 31, 10, "tripwire", 77, Environment.TickCount64 + 20_000);
+            _fx.World.UnderWorldLockForTest(() =>
+                Assert.True(World.MobMovement.StepToForTest(_fx.World.MobTickContextForTest(TripMap), boss, 31, 10, 1)));
+            var before = Read(boss);
+            string slot = _fx.World.MobStatusKey(boss, "curses");
+            var (beats, flash) = Shrug(TripMap, boss);
+            var after = Read(boss);
+            Assert.True(before.Ac == BaseAc + 30 && slot == "tripwire" && before.FxKey == "tripwire"
+                        && beats > 0 && flash && after.Ac == BaseAc && after.Buffs == "" && after.FxLeft == 0 && !after.Cursed,
+                        $"before: ac {before.Ac}, slot '{slot}', entries [{before.Buffs}], beat '{before.FxKey}'; shrug after " +
+                        $"{beats} beats, flash {flash}; after: ac {after.Ac}, entries [{after.Buffs}], beat {after.FxLeft} ms");
+        }
+        finally
+        {
+            _fx.World.UnderWorldLockForTest(() => { foreach (var t in _fx.World.TrapsNear(TripMap, 0, 0, 10_000)) t.ExpiresAt = 1; });
+            _fx.World.TickOnceForTest();
+            Remove(TripMap, boss);
+        }
     }
 
     private static string Letters(string stem)
