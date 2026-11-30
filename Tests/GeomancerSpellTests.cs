@@ -602,8 +602,9 @@ public sealed class GeomancerSpellTests
     }
 
     /// <summary>The named player's answer writes the Geomancer only inside the Geomancer's own monitor: the "Performed"
-    /// tally after a Yes and the "declines" line after a No. While another thread holds the Geomancer's monitor, the
-    /// player's answer (on the player's own thread) waits, and the Geomancer's tally and lines are as they were; once it is
+    /// tally and legend after a Yes and the "declines" line after a No. While another thread holds the Geomancer's monitor,
+    /// the player's answer (on the player's own thread) waits, and the Geomancer's tally, legend and lines are as they were
+    /// (the legend matters: the tally's registry read takes no monitor, so only the entry keeps the legend out); once it is
     /// let go, they land. In both <c>StateRank</c> orders. Red with <c>Session.ReceiveMarkCount</c>'s or
     /// <c>Session.LuaTellTargetLine</c>'s monitor entry taken out.</summary>
     [Theory]
@@ -633,12 +634,13 @@ public sealed class GeomancerSpellTests
             OnOwnThread(() => { caster.Receive(SpellCastSupport.CastFrame(0)); caster.Receive(InputFrame(target.CharName)); });
             cOut.Clear();
             WhileAnotherThreadHolds(run, caster, () => target.Receive(MenuFrame(yes ? (byte)1 : (byte)2)),
-                                    untouched: () => Reg(cc, "performed_ba_gua_experiences") == 0 && Lines(cOut) == "");
+                                    untouched: () => Reg(cc, "performed_ba_gua_experiences") == 0 && Lines(cOut) == ""
+                                                     && cc.Legends.All(l => l.Name != "performed_ba_gua_experiences"));
             Assert.Null(run.HolderFault);
             Assert.Null(run.ActorFault);
             Assert.False(run.FinishedWhileHeld, "the answer finished while another thread held the Geomancer's monitor");
             Assert.True(run.UntouchedWhileHeld, "the Geomancer was written while another thread held their monitor");
-            Assert.True(yes ? Reg(cc, "performed_ba_gua_experiences") == 1
+            Assert.True(yes ? Reg(cc, "performed_ba_gua_experiences") == 1 && cc.Legends.Any(l => l.Name == "performed_ba_gua_experiences")
                             : Lines(cOut) == $"{target.CharName} declines to have their fate revealed.",
                         $"after: performed {Reg(cc, "performed_ba_gua_experiences")}, read [{Lines(cOut)}]");
         }
