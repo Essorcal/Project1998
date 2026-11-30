@@ -71,6 +71,8 @@ public sealed class PeerSweepLockTests
     private const ushort GiftHeldMap = 62443, GiftRaceMap = 62444, GiftPinMap = 62445;
     // Mana Steal's facts (#345's follow-up 4): 62493 and 62494, which no other tracked file names.
     private const ushort StealHeldMap = 62493, StealCapMap = 62494;
+    // Propose's wait across a dispel and a relog (server-spell-waits-1): 63906, which no other tracked file names.
+    private const ushort RelogDispelMap = 63906;
 
     /// <summary>Fen, the Gale Chapel's Chapel NPC (game-data/NPCs.csv, NpcId 230, map 2511): the ceremony's real
     /// entry (Server/NpcAbility.cs, ChapelAbility's "Marriage").</summary>
@@ -569,10 +571,13 @@ public sealed class PeerSweepLockTests
     /// casts again: "Propose isn't ready yet.", no name prompt, no box on the beloved. The wait is the port's, on the project owner's
     /// word: RTK's script intends it (propose.lua:11-12) but never applies it, since its <c>setAether</c> is a dot call
     /// that RTK's binding drops and its engine checks only aethers. The port keeps it across a relog through line 11's
-    /// <c>setDuration</c>, a status flag the row carries.
+    /// <c>setDuration</c>, a status flag the row carries, and, since spell waits are saved with the character
+    /// (server-spell-waits-1), through the aether half too.
     /// <para>Red on 34c9c93 in Debug and Release: "Expected ["Propose isn't ready yet."] / Actual ["You cast
-    /// Propose."]", the aether lived in the old session and the new one asked again. Red the same way with the
-    /// duration set but not checked, and with it checked but not set.</para>
+    /// Propose."]", the aether lived in the old session and the new one asked again. Red the same way, before spell
+    /// waits were saved, with the duration set but not checked, and with it checked but not set. Since then either
+    /// half alone holds the wait across a relog; <see cref="ProposeWaitOutlastsADispelAndARelog"/> pins the aether
+    /// half on its own.</para>
     /// </summary>
     [Fact]
     public void ProposeWaitsTwentyMinutesAcrossARelog()
@@ -611,6 +616,53 @@ public sealed class PeerSweepLockTests
         {
             if (back is not null) Leave(RelogMap, back);
             Leave(RelogMap, p, b);
+        }
+    }
+
+    /// <summary>
+    /// <b>A dispel and a relog together no longer end the 20 minutes early</b> (server-spell-waits-1; the project owner
+    /// chose spell waits "as RTK", 2026-11-30). The proposer casts and types no name (the wait is armed at the cast);
+    /// <c>@dispel</c> then clears the persisted duration half, as it clears every status flag (death clears them through
+    /// the same <c>ClearAllTimedEffects</c>), and the proposer logs out. The aether half is now saved with the character
+    /// like every spell wait, so after the relog a cast says "Propose isn't ready yet." and asks for no name.
+    /// <para>Red without the change: the dispel took the duration, the relog took the aether, and the cast after the
+    /// relog asked for a name. Before the change this was the documented gap ("a death and a relog together end the wait
+    /// early", in <c>game-data/spell_verbs.lua</c>'s note on Propose).</para>
+    /// </summary>
+    [Fact]
+    public void ProposeWaitOutlastsADispelAndARelog()
+    {
+        var (p, _, pc) = Player("DispelProposer", RelogDispelMap, 20, 20, c => c.Spells.Add(Propose.Id));
+        Session? back = null;
+        try
+        {
+            OnOwnThread(() =>
+            {
+                p.Receive(SpellCastSupport.CastFrame(0));
+                p.Receive(InputFrame(""));
+            });
+            long aether = SpellCastSupport.AetherLeft(p, Propose.Key);
+            p.WithState(() => p.DispelSelf());
+            long lasting = ProposeDurationLeft(p);
+            OnOwnThread(() => p.WithState(() => TearDown.Invoke(p, null)));   // the logout: off the map, the row saved
+
+            var row = _fx.Store.Load(pc.Name);
+            Assert.Equal(CharacterLoadStatus.Ok, row.Status);
+            HeldRecorder backOut;
+            (back, backOut) = Relog(row.Character!, RelogDispelMap);
+
+            OnOwnThread(() => back.Receive(SpellCastSupport.CastFrame(0)));
+
+            // The outcome first, so a red run shows what the cast after the relog did.
+            Assert.Equal(new[] { $"{Propose.Name} isn't ready yet." }, backOut.MiniTexts());
+            Assert.False(back.DialogBusy, "the cast after the relog asked for a name");
+            Assert.True(aether > 1_190_000 && lasting == 0,
+                        $"the cast armed {aether} ms of aether; the dispel left {lasting} ms of duration");
+        }
+        finally
+        {
+            if (back is not null) Leave(RelogDispelMap, back);
+            Leave(RelogDispelMap, p);
         }
     }
 

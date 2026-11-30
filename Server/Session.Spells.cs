@@ -7120,7 +7120,10 @@ public sealed partial class Session
     }
 
     // Per-spell cooldowns ("aether"), keyed by spell identifier -> earliest next-cast tick (ms). Mirrors RTK's
-    // player:setAether. Lightweight and session-local (resets on relog, like most timers here).
+    // player:setAether. Saved with the character as time left (CaptureTimedEffects writes Character.SpellWaits before
+    // every character write, RestoreTimedEffects re-arms them at arrival), so a wait survives a relog and runs down
+    // only while the character is logged in, as RTK's does. Nothing clears one early: death and @dispel
+    // (ClearAllTimedEffects) leave it running, and so does RTK's death (pc.c pc_diescript keeps an aether's slot).
     private readonly Dictionary<string, long> _aether = new();
     private bool OnCooldown(string key, out int secondsLeft)
     {
@@ -7129,7 +7132,9 @@ public sealed partial class Session
         { secondsLeft = (int)((until - Environment.TickCount64) / 1000); return true; }   // FLOOR, matching RTK — a sub-second remainder shows "0" (e.g. Invisible's 1s aether cast too fast)
         return false;
     }
-    private void SetCooldown(string key, int ms) => _aether[key] = Environment.TickCount64 + ms;
+    // A new wait marks the character dirty, so the dirty-gated writes (the autosave and the shutdown flush) carry it
+    // even when nothing else in the cast changed the character.
+    private void SetCooldown(string key, int ms) { _aether[key] = Environment.TickCount64 + ms; MarkDirty(); }
 
     // The world mob a cast should affect: an explicit target id if the client sent one, else the mob on the
     // tile the caster faces (like melee). World mobs only — session-local debug dummies aren't spell targets.
