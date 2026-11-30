@@ -167,13 +167,14 @@ public sealed class SpellWaitRelogTests
     }
 
     /// <summary>
-    /// <b>Time logged off takes nothing from a wait.</b> A ten-minute wait is captured into the row; the row then sits
-    /// unread for at least a second; the restore arms the wait as now plus what the row says was left. So what the new
-    /// session reads is the saved time left less only what passed between the restore and the read, never less the
-    /// second the row sat. The bound is measured, not assumed: the stopwatch starts before the restore and stops after
-    /// the read, so a stalled thread widens it rather than failing the fact.
-    /// <para>Red without the change: nothing is restored. Red with the restore on clock time (the saved value taken as
-    /// an absolute deadline, as the running effects are): the wait comes back at least a second short.</para>
+    /// <b>Time logged off takes nothing from a wait.</b> A ten-minute wait is read and captured into the row; the row
+    /// then sits unread for at least a second; the restore arms the wait from what the row says. So what the new session
+    /// reads is what was read before the capture, less only the time spent capturing and the time between the restore
+    /// and the read, never less the second the row sat. Both of those are measured, not assumed (a stopwatch around
+    /// each), so a stalled thread widens the bound rather than failing the fact.
+    /// <para>Red without the change: nothing is restored. Red with the waits on clock time (captured as an absolute
+    /// unix deadline and restored from it, as the running effects are): the wait comes back at least a second
+    /// short.</para>
     /// </summary>
     [Fact]
     public void TimeLoggedOffTakesNothingFromAWait()
@@ -184,10 +185,13 @@ public sealed class SpellWaitRelogTests
         try
         {
             s.WithState(() => s.LuaSetCooldown(Key, 600_000));
+            var capturing = Stopwatch.StartNew();
+            long before = SpellCastSupport.AetherLeft(s, Key);
             s.WithState(() => CaptureMi.Invoke(s, null));
+            capturing.Stop();
             string json = CharacterStore.Serialize(c);
-            long saved = JsonNode.Parse(json)?["SpellWaits"]?[Key]?.GetValue<long>() ?? 0;
-            Assert.InRange(saved, 600_000 - SlackMs, 600_000);
+            Assert.True(JsonNode.Parse(json)?["SpellWaits"]?[Key] is not null, "the capture wrote no wait");
+            Assert.InRange(before, 600_000 - SlackMs, 600_000);
             _fx.World.LeaveMap(s, OfflineMap);
 
             var offline = Stopwatch.StartNew();
@@ -203,10 +207,11 @@ public sealed class SpellWaitRelogTests
             sinceRestore.Stop();
             _fx.World.EnterMap(back, OfflineMap);
 
-            // TickCount64 moves in steps of up to about 16 ms on Windows, so the read can lag the stopwatch by a step.
-            Assert.True(left <= saved && left >= saved - sinceRestore.ElapsedMilliseconds - 50,
-                        $"saved {saved} ms left; restored {left} ms; {sinceRestore.ElapsedMilliseconds} ms from the restore " +
-                        $"to the read; {offline.ElapsedMilliseconds} ms logged off");
+            // TickCount64 moves in steps of up to about 16 ms on Windows, so each read can lag a stopwatch by a step.
+            long spent = capturing.ElapsedMilliseconds + sinceRestore.ElapsedMilliseconds;
+            Assert.True(left <= before && left >= before - spent - 50,
+                        $"{before} ms left before the capture; restored {left} ms; {spent} ms spent capturing and reading " +
+                        $"back; {offline.ElapsedMilliseconds} ms logged off");
         }
         finally
         {
@@ -278,8 +283,9 @@ public sealed class SpellWaitRelogTests
     /// (<c>Tests/Fixtures/character-v1.json</c>) without its <c>SpellWaits</c> member, which is what every row written
     /// before this change looks like, deserializes through the store's upgrader and restores: no wait, nothing thrown,
     /// and an empty set of waits to capture from.
-    /// <para>A guard, green without the change too (that row is the only kind there was). Red with the member made
-    /// required (<c>[JsonRequired]</c> on <c>Character.SpellWaits</c>): the old row is refused.</para>
+    /// <para>Mostly a guard: without the change the load and the restore pass too (that row is the only kind there was),
+    /// and only the last line is red, because nothing captures a <c>SpellWaits</c> at all. Red with the member made
+    /// required (<c>[JsonRequired]</c> on <c>Character.SpellWaits</c>): the old row is refused at the load.</para>
     /// </summary>
     [Fact]
     public void AnOldRowArrivesWithNoWaits()
