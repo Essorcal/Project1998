@@ -1221,7 +1221,8 @@ public sealed partial class Session
         return (true, dmg, crit, rear);
     }
 
-    // Active timed stat buffs (from casting Buff spells). Session-local, like cooldowns — they clear on relog.
+    // Active timed stat buffs (from casting Buff spells). Saved with the character and restored at arrival on clock
+    // time (Session.TimedEffects.cs), so one that ran out while its player was logged off is gone.
     // Each carries the stat it boosts, the amount, and the tick it expires at. Expired ones are pruned on read.
     // Category groups a status into a MUTUALLY-EXCLUSIVE family (RTK spellTables.lua: curses/venoms/minorcurses/
     // protections). Positive buffs leave it "". Only one status per non-empty category can be active at once — a

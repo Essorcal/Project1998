@@ -17,6 +17,11 @@ namespace Server;
 /// Wall-clock, not remaining-duration, is deliberate: a buff keeps ticking while you're logged off. That
 /// makes a quick relog lossless (the thing the player actually notices) without turning logout into a way
 /// to bank a fury, and without handing everyone free duration every time the server restarts.
+///
+/// Spell waits (the session's _aether) ride the same capture and restore but are the one exception: each is saved
+/// as the time it had left and runs down only while the character is logged in, as RTK's aethers do (the project
+/// owner chose "as RTK"; see Character.SpellWaits). So a wait and a buff cast together come back differently after
+/// a long absence: the buff is gone, the wait is where it stood.
 /// </summary>
 public sealed partial class Session
 {
@@ -27,10 +32,11 @@ public sealed partial class Session
     private static long TickToUnix(long tick) => NowUnixMs + (tick - Environment.TickCount64);
     private static long UnixToTick(long unix) => Environment.TickCount64 + (unix - NowUnixMs);
 
-    /// <summary>Snapshot the live timers into <c>_char.Effects</c>. Called by <c>CaptureAndWrite</c>
-    /// immediately before every character write (autosave, high-value save, shutdown flush, duplicate-login
-    /// kick) and under the session's state monitor, so the snapshot is never staler than the row it ships in
-    /// and cannot be taken while a buff is being added. Expired entries are dropped rather than written.</summary>
+    /// <summary>Snapshot the live timers into <c>_char.Effects</c>, and the running spell waits into
+    /// <c>_char.SpellWaits</c>. Called by <c>CaptureAndWrite</c> immediately before every character write (autosave,
+    /// high-value save, shutdown flush, duplicate-login kick), and by <c>FlushPair</c> for the paired save, under the
+    /// session's state monitor, so the snapshot is never staler than the row it ships in and cannot be taken while a
+    /// buff is being added. Expired entries are dropped rather than written.</summary>
     private void CaptureTimedEffects()
     {
         AssertStateHeld("_char.Effects");
@@ -68,13 +74,30 @@ public sealed partial class Session
         { e.MorphUntil = TickToUnix(_morphUntil); e.MorphLook = _morphLook; e.MorphColor = _morphColor; e.MorphKey = _morphKey; }
 
         _char.Effects = e;
+
+        // Spell waits ride the same capture, but as milliseconds LEFT rather than an absolute time: a wait runs down
+        // only while the character is logged in, as RTK's does (Character.SpellWaits). One that has run out is not
+        // written.
+        var waits = new Dictionary<string, long>();
+        foreach (var (key, until) in _aether)
+            if (until > now) waits[key] = until - now;
+        _char.SpellWaits = waits;
     }
 
-    /// <summary>Re-arm the live timers from the loaded character. Runs in HandleArrival right after the load
+    /// <summary>Re-arm the live timers and the spell waits from the loaded character. Runs in HandleArrival right after the load
     /// and BEFORE the entry sequence draws us, so a restored morph/stealth is rendered by the normal
     /// SendSelfLook / ShowPlayer path instead of needing a second appearance push.</summary>
     private void RestoreTimedEffects()
     {
+        // Spell waits first, so a row with no Effects still gets them back: each is armed as now plus what was left
+        // at the save, so time logged off takes nothing from it. A row saved before waits were kept has none.
+        long nowTick = Environment.TickCount64;
+        _aether.Clear();
+        if (_char.SpellWaits is { } waits)
+            foreach (var (key, left) in waits)
+                if (left > 0) _aether[key] = nowTick + left;
+        _char.SpellWaits ??= new Dictionary<string, long>();
+
         var e = _char.Effects;
         if (e is null) { _char.Effects = new TimedEffects(); return; }
         long nowUnix = NowUnixMs;
@@ -126,8 +149,8 @@ public sealed partial class Session
         }
 
         int restored = _buffs.Count + _statusFlags.Count;
-        if (restored > 0 || _rageUntil > 0 || _crRageTier > 0 || _stealthUntil > 0 || _morphLook != 0 || _sancDeductUntil > 0)
-            Log.Info($"   -> restored timed effects: {_buffs.Count} buff(s), {_statusFlags.Count} ward flag(s)" +
+        if (restored > 0 || _aether.Count > 0 || _rageUntil > 0 || _crRageTier > 0 || _stealthUntil > 0 || _morphLook != 0 || _sancDeductUntil > 0)
+            Log.Info($"   -> restored timed effects: {_buffs.Count} buff(s), {_statusFlags.Count} ward flag(s), {_aether.Count} spell wait(s)" +
                      $"{(_rageUntil > 0 || _crRageTier > 0 ? ", fury" : "")}{(_sancDeductUntil > 0 || _cunningDeductUntil > 0 ? ", deduction" : "")}" +
                      $"{(_backstabUntil > 0 || _flankUntil > 0 ? ", stance" : "")}" +
                      $"{(_stealthUntil > 0 ? ", stealth" : "")}{(_morphLook != 0 ? $", morph({_morphLook})" : "")}");

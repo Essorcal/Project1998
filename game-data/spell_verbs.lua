@@ -1172,11 +1172,12 @@ end
 -- keeps a proposer from asking again at once, or asking two people at the same moment. Checked first, where RTK's
 -- engine would check an aether; the line is this file's own for a verb's aether. Set at the cast, so a name never
 -- typed, or a refused one, costs the wait, as the script's order has it.
--- Two halves, so the wait survives a relog (PR #358 review, F1): this file's aether lives in the session and a relog
--- clears it; setDuration here is the persisted one (a status flag the row captures and the arrival restores), as
--- Baekho's Cunning and Harden Body set it and the warrior strikes read the Black Potion's. A cast is refused while
--- either is running. A death or @dispel clears the duration (they clear every status flag) and the aether half holds
--- for the rest of that session, so a death and a relog together end the wait early.
+-- Two halves (PR #358 review, F1), and a cast is refused while either is running. setDuration is a status flag the
+-- row captures and the arrival restores, as Baekho's Cunning and Harden Body set it and the warrior strikes read the
+-- Black Potion's; it runs on clock time, logged off too. The aether is saved with the character as time left, as every
+-- wait is, so it also survives a relog and runs down only while the proposer is logged in. A death or @dispel clears
+-- the duration (they clear every status flag) but not the aether, so the aether half holds the 20 minutes across a
+-- death and a relog together; and since it runs only while logged in, it is the half that decides how long the wait is.
 local PROPOSE_AETHER = 1200000
 function verbs.propose(ctx, row)
   if ctx:onCooldown(ctx.spellKey) or ctx:hasDuration(ctx.spellKey) then
@@ -2381,8 +2382,8 @@ end
 --     RTK waives Steed's wait for a GM; no verb here waives anything for staff.
 --   * The cast pose is the engine's, on a cast that lands, and so is the central "You cast X." line, said where the
 --     scripts say nothing (Control flames, Druid's rodent, Steed, Nature's bloom).
---   * A wait is the session's, as every wait here is, so a relog ends it and the drop window with it (RTK keeps an
---     aether across a relog).
+--   (A wait is saved with the character as time left, as every wait here is, so a relog does not end it or the drop
+--   window with it: RTK keeps an aether across a relog too. Not a parting.)
 -- =========================================================================================================
 
 -- Control flames and Nature's bloom open their window the same way (RTK Subpaths/Druid/control_flames.lua and
@@ -3746,8 +3747,9 @@ end
 --
 -- Where the port parts from the scripts, on purpose, as the subpath verbs above part:
 --   * Each wait is checked first, with this file's own line (subpath_waiting). RTK waives Good earth's and the
---     recognitions' for a GM; no verb here waives anything for staff. A wait is the session's, as every wait here is, so
---     a relog ends it (RTK keeps an aether across a relog); Exhume's run on the caster ends with the session too.
+--     recognitions' for a GM; no verb here waives anything for staff. Exhume's run on the caster ends with the session.
+--     (A wait is saved with the character as time left, as every wait here is, so a relog does not end it: RTK keeps an
+--     aether across a relog too.)
 --   * A ghost and a mounted caster cast nothing (the engine's gates), where GreenPotion's and the recognitions' scripts
 --     have no canCast at all. The cast pose is the engine's, on a cast that lands.
 --   * A later cast does not drop a menu, an input box or a box these spells leave open (RTK's cast handler frees a waiting
