@@ -171,6 +171,10 @@ public sealed partial class Session
     ///
     /// <para>Failure restores BOTH dirty flags, so the next ordinary flush retries — the same contract
     /// <see cref="FlushNow"/> has, extended across the pair.</para>
+    ///
+    /// <para>Safe only when called inside the pair's own locked section (<see cref="WithStatePair"/>), as the trade's
+    /// <c>FinalizeTradeLocked</c> and #425's Engrave and Gambling settles call it: a caller outside that section can let a
+    /// session replaced by a newer login write its row over the newer one.</para>
     /// </summary>
     internal static bool FlushPair(Session a, Session b)
     {

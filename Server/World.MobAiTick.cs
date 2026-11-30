@@ -262,7 +262,8 @@ public sealed partial class World
 
             // Curse shrug (RTK mob_ai_mythic.move: `os.time() % 10 == 0` and not paralysed, a 1-in-3
             // roll to wipe EVERY curse on itself and flash animation 10). A mythic boss will not stay
-            // debuffed: land one and you have a few seconds of it, not the fight.
+            // debuffed: land one and you have a few seconds of it, not the fight. Each curse ends fully, as
+            // RTK's setDuration(curse, 0) runs its uncast: armour back and its graphic stopped (EndCursesLocked).
             if (mob.FrozenUntil <= Environment.TickCount64
                 && Content.MobBosses.TryGetValue(mob.Key, out var cBoss) && cBoss.HealAmount > 0
                 && Environment.TickCount64 >= mob.CurseShrugAt)
@@ -271,7 +272,7 @@ public sealed partial class World
                 if (Random.Shared.Next(3) == 0
                     && (mob.HasStatus("curses", Environment.TickCount64) || mob.HasStatus("minorcurses", Environment.TickCount64)))
                 {
-                    mob.ClearStatus("curses"); mob.ClearStatus("minorcurses");
+                    w.EndCursesLocked(mob);
                     fxRepeats.Add((mapId, mob.Id, mob.X, mob.Y, CurseShrugAnim, 0));
                 }
             }
