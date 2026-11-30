@@ -168,55 +168,74 @@ public sealed class SpellWaitRelogTests
     }
 
     /// <summary>
-    /// <b>Time logged off takes nothing from a wait.</b> A ten-minute wait is read and captured into the row; the row
-    /// then sits unread for at least a second; the restore arms the wait from what the row says. So what the new session
-    /// reads is what was read before the capture, less only the time spent capturing and the time between the restore
-    /// and the read, never less the second the row sat. Both of those are measured, not assumed (a stopwatch around
-    /// each), so a stalled thread widens the bound rather than failing the fact.
-    /// <para>Red without the change: nothing is restored. Red with the waits on clock time (captured as an absolute
-    /// unix deadline and restored from it, as the running effects are): the wait comes back at least a second
-    /// short.</para>
+    /// <b>Time logged off takes nothing from a wait, however soon the player comes back.</b> The real logout
+    /// (<c>Session.TearDownWorldState</c>), which writes the row and parks the session in the departed table; two
+    /// real seconds logged off; then the next login's real slot claim (<c>Session.ClaimAccountSlot</c>), and the
+    /// restore its arrival runs.
+    /// <list type="bullet">
+    /// <item>"inside the window": the claim comes while the session is still parked (the window is one to two autosave
+    /// intervals, 15 s to 30 s by default), so the claim kicks it and <c>KickForReplacement</c> writes the row
+    /// again. That second write carries each wait exactly as the logout's did: the session's waits stopped when it
+    /// ended (<c>Session.FreezeWaits</c>).</item>
+    /// <item>"past the window": the departed entry is pruned first (an autosave tick an interval on, as the sweep
+    /// prunes it), so the claim kicks nothing and the logout's row is the one loaded.</item>
+    /// </list>
+    /// Either way the new session waits what was left at the logout, less only the measured moments between its restore
+    /// and the read.
+    /// <para>Red without the freeze, "inside the window" only: the kick's write took the two seconds logged off off the
+    /// wait (the review's reproduction of #430 F1). "Past the window" is green with or without it; it pins the other
+    /// path. Red without the change at all: nothing is saved.</para>
     /// </summary>
-    [Fact]
-    public void TimeLoggedOffTakesNothingFromAWait()
+    [Theory]
+    [InlineData("inside the window")]
+    [InlineData("past the window")]
+    public void TimeLoggedOffTakesNothingFromAWait(string relog)
     {
         const string Key = "spell_wait_probe_offline";
-        var (s, _, c) = _fx.PlayerWith("WaitRelogOffline", ch => Size(ch, OfflineMap), OfflineMap, x: 5, y: 5);
-        Session? back = null;
+        bool inside = relog == "inside the window";
+        string name = inside ? "WaitRelogQuick" : "WaitRelogLater";
+        string userKey = CharacterStore.Key(name);
+        var online = _fx.World.Online;
+        var (s, _, _) = _fx.PlayerWith(name, ch => Size(ch, OfflineMap), OfflineMap, x: (ushort)(inside ? 5 : 7), y: 5);
+        var fresh = new Session(new RecordingOutbound($"recorder:{name}:next"), 2005, _fx.Store, _fx.World);
         try
         {
+            online.Register(userKey, s, out _);
             s.WithState(() => s.LuaSetCooldown(Key, 600_000));
-            var capturing = Stopwatch.StartNew();
-            long before = SpellCastSupport.AetherLeft(s, Key);
-            s.WithState(() => CaptureMi.Invoke(s, null));
-            capturing.Stop();
-            string json = CharacterStore.Serialize(c);
-            Assert.True(JsonNode.Parse(json)?["SpellWaits"]?[Key] is not null, "the capture wrote no wait");
-            Assert.InRange(before, 600_000 - SlackMs, 600_000);
-            _fx.World.LeaveMap(s, OfflineMap);
+            LogOut(s);
+            var off = Stopwatch.StartNew();
+            long atLogout = SavedWaits(name)?[Key]?.GetValue<long>() ?? -1;
+            Assert.True(online.HoldsDepartedForTest(userKey, s), "the logout did not park the session");
+            Assert.InRange(atLogout, 600_000 - SlackMs, 600_000);
 
-            var offline = Stopwatch.StartNew();
-            Thread.Sleep(1_000);
-            Assert.True(offline.ElapsedMilliseconds >= 1_000);
+            Thread.Sleep(2_000);
+            if (!inside)
+            {
+                _fx.World.AutoSave.Tick(Environment.TickCount64 + Session.AutoSaveMs + 1);
+                Assert.False(online.HoldsDepartedForTest(userKey, s), "the sweep did not prune the departed entry");
+            }
+            fresh.WithState(() => fresh.ClaimAccountSlot(name));
+            off.Stop();
+            long atLogin = SavedWaits(name)?[Key]?.GetValue<long>() ?? -1;
 
-            var row = CharacterStore.Deserialize(json);
-            var o = new RecordingOutbound($"recorder:{row.Name}:back");
-            back = new Session(o, 2005, _fx.Store, _fx.World, row);
+            var load = _fx.Store.Load(name);
+            Assert.Equal(CharacterLoadStatus.Ok, load.Status);
+            var back = new Session(new RecordingOutbound($"recorder:{name}:back"), 2005, _fx.Store, _fx.World, load.Character!);
             var sinceRestore = Stopwatch.StartNew();
             back.WithState(() => RestoreMi.Invoke(back, null));
             long left = SpellCastSupport.AetherLeft(back, Key);
             sinceRestore.Stop();
-            _fx.World.EnterMap(back, OfflineMap);
 
-            // TickCount64 moves in steps of up to about 16 ms on Windows, so each read can lag a stopwatch by a step.
-            long spent = capturing.ElapsedMilliseconds + sinceRestore.ElapsedMilliseconds;
-            Assert.True(left <= before && left >= before - spent - 50,
-                        $"{before} ms left before the capture; restored {left} ms; {spent} ms spent capturing and reading " +
-                        $"back; {offline.ElapsedMilliseconds} ms logged off");
+            // TickCount64 moves in steps of up to about 16 ms on Windows, so the read can lag the stopwatch by a step.
+            string said = $"{relog}: row at the logout {atLogout} ms left; row the login loaded {atLogin} ms; restored " +
+                          $"{left} ms; {off.ElapsedMilliseconds} ms logged off; kicked {s.IsReplaced}";
+            Assert.True(s.IsReplaced == inside && atLogin == atLogout
+                        && left <= atLogout && left >= atLogout - sinceRestore.ElapsedMilliseconds - 50, said);
         }
         finally
         {
-            if (back is not null) _fx.World.LeaveMap(back, OfflineMap);
+            online.Unregister(userKey, fresh);
+            online.Unregister(userKey, s);
             _fx.World.LeaveMap(s, OfflineMap);
         }
     }
@@ -321,6 +340,57 @@ public sealed class SpellWaitRelogTests
         finally
         {
             if (back is not null) _fx.World.LeaveMap(back, ShutdownMap);
+            _fx.World.LeaveMap(s, ShutdownMap);
+        }
+    }
+
+    /// <summary>
+    /// <b>The shutdown flush reads the waits inside the session's monitor</b> (#430 review, F2; the reviewer's R1
+    /// shape). One thread arms new 1 ms waits under the session's monitor, as a cast does, while another runs the
+    /// shutdown flush's own entry (<c>World.AutoSaveLoop.FlushIsolated</c> with <c>lastChance</c>) on the same session
+    /// over and over. Every flush must succeed. <c>Session.FlushAtShutdown</c> walks <c>_aether</c> looking for a
+    /// running wait; outside the monitor that walk meets a key added under it and throws, which the flush reports as a
+    /// lost save.
+    /// <para>The race runs for at least 2 s and at least 200 flushes (at most 20 s), so a loaded machine runs it longer
+    /// rather than thinner. Red in Debug and Release with the <c>EnterState</c> taken out of
+    /// <c>FlushAtShutdown</c>.</para>
+    /// </summary>
+    [Fact]
+    public void TheShutdownFlushReadsTheWaitsInsideTheMonitor()
+    {
+        var (s, _, _) = _fx.PlayerWith("WaitRelogShutdownRace", ch => Size(ch, ShutdownMap), ShutdownMap, x: 11, y: 5);
+        int flushes = 0, failed = 0, armed = 0;
+        Exception? armFault = null, flushFault = null;
+        var sw = Stopwatch.StartNew();
+        bool Done() => (sw.ElapsedMilliseconds >= 2_000 && Volatile.Read(ref flushes) >= 200) || sw.ElapsedMilliseconds >= 20_000;
+        try
+        {
+            var arm = new Thread(() => armFault = Record.Exception(() =>
+            {
+                while (!Done() && armed < 400_000)
+                {
+                    int i = armed;
+                    s.WithState(() => s.LuaSetCooldown("spell_wait_race_" + i, 1));
+                    armed++;
+                    if ((i & 63) == 0) Thread.Yield();
+                }
+            })) { IsBackground = true };
+            var flush = new Thread(() => flushFault = Record.Exception(() =>
+            {
+                while (!Done())
+                {
+                    if (!World.AutoSaveLoop.FlushIsolated(s, "shutdown save", lastChance: true)) failed++;
+                    Interlocked.Increment(ref flushes);
+                }
+            })) { IsBackground = true };
+            arm.Start(); flush.Start();
+            bool joined = arm.Join(TimeSpan.FromSeconds(60)) & flush.Join(TimeSpan.FromSeconds(60));
+            string said = $"joined {joined}; {armed} waits armed; {flushes} shutdown flushes, {failed} failed; arm fault " +
+                          $"{armFault?.GetType().Name ?? "none"}; flush fault {flushFault?.GetType().Name ?? "none"}; {sw.ElapsedMilliseconds} ms";
+            Assert.True(joined && failed == 0 && flushes > 0 && armed > 0 && armFault is null && flushFault is null, said);
+        }
+        finally
+        {
             _fx.World.LeaveMap(s, ShutdownMap);
         }
     }

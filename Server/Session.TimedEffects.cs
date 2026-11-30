@@ -32,6 +32,25 @@ public sealed partial class Session
     private static long TickToUnix(long tick) => NowUnixMs + (tick - Environment.TickCount64);
     private static long UnixToTick(long unix) => Environment.TickCount64 + (unix - NowUnixMs);
 
+    /// <summary>The moment this session ended (<c>Environment.TickCount64</c>), or 0 while it has not. Set once, under
+    /// the state monitor, by <see cref="FreezeWaits"/> from the logout teardown just before its final write. From then
+    /// on every capture of this session writes each spell wait as it stood at that moment rather than at the moment of
+    /// the capture, so a wait does not run down while the character is logged off even when a later write lands: the
+    /// next login's kick of this session parked in the departed table (<c>KickForReplacement</c>), which writes the
+    /// row again, and which is also the one retry a failed final write gets (a departed session is off its map, so no
+    /// sweep reaches it). As RTK, which stops the player's timers at the disconnect (pc.c pc_stoptimer).
+    /// A session replaced while still live (a second login while the first is online) never reaches the teardown's
+    /// save and is not frozen: it was online until the kick.</summary>
+    private long _waitsFrozenAt;
+
+    /// <summary>Stop this session's spell waits where they stand: see <see cref="_waitsFrozenAt"/>. Called by
+    /// <c>TearDownWorldState</c> under the state monitor; a second call keeps the first moment.</summary>
+    private void FreezeWaits()
+    {
+        AssertStateHeld("_waitsFrozenAt");
+        if (_waitsFrozenAt == 0) _waitsFrozenAt = Math.Max(1, Environment.TickCount64);
+    }
+
     /// <summary>Snapshot the live timers into <c>_char.Effects</c>, and the running spell waits into
     /// <c>_char.SpellWaits</c>. Called by <c>CaptureAndWrite</c> immediately before every character write (autosave,
     /// high-value save, shutdown flush, duplicate-login kick), and by <c>FlushPair</c> for the paired save, under the
@@ -77,10 +96,11 @@ public sealed partial class Session
 
         // Spell waits ride the same capture, but as milliseconds LEFT rather than an absolute time: a wait runs down
         // only while the character is logged in, as RTK's does (Character.SpellWaits). One that has run out is not
-        // written.
+        // written. A session that has ended counts from the moment it ended (_waitsFrozenAt), not from now.
+        long waitNow = _waitsFrozenAt != 0 ? _waitsFrozenAt : now;
         var waits = new Dictionary<string, long>();
         foreach (var (key, until) in _aether)
-            if (until > now) waits[key] = until - now;
+            if (until > waitNow) waits[key] = until - waitNow;
         _char.SpellWaits = waits;
     }
 
