@@ -156,6 +156,29 @@ public sealed partial class Session
                      $"{(_stealthUntil > 0 ? ", stealth" : "")}{(_morphLook != 0 ? $", morph({_morphLook})" : "")}");
     }
 
+    /// <summary>The shutdown flush's write for one session (<c>World.AutoSaveLoop.SaveAll</c>, which
+    /// <c>TkListener.Shutdown</c> runs for a scheduled or deploy restart's <c>Environment.Exit(0)</c>, SIGTERM and
+    /// Ctrl+C). It is <see cref="FlushNow"/>, except that a session with a spell wait still running is marked dirty
+    /// first, so it is written even when nothing else marked it. The process exits after this flush without running
+    /// any session's teardown, so without it a clean session's saved time left would be as old as its last write,
+    /// and the time it spent online since would come back as wait after the restart. Every other graceful end
+    /// already writes the row whatever the flag says: the teardown's final save (a logout, a dropped connection, a
+    /// GM kick or ban once the closed connection unwinds the read loop) and the duplicate-login kick.
+    /// <para>The flag is set under the state monitor and the monitor is released before the flush, which takes it
+    /// again for its capture: the same snapshot-under-the-monitor, write-outside-it split as every
+    /// <see cref="FlushNow"/>. A flush from another thread in between captures the wait itself.</para></summary>
+    internal void FlushAtShutdown()
+    {
+        if (!_enteredWorld) return;
+        using (EnterState())
+        {
+            long now = Environment.TickCount64;
+            foreach (long until in _aether.Values)
+                if (until > now) { MarkDirty(); break; }
+        }
+        FlushNow();
+    }
+
     /// <summary>An unconditional character write — the spellbook and legend edits that persist whether or
     /// not the dirty flag happens to be set. Shares <see cref="CaptureAndWrite"/> with the throttled autosave
     /// so there is one definition of a consistent row (snapshot under the state monitor, write outside it)

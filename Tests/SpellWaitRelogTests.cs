@@ -21,14 +21,15 @@ namespace Tests;
 /// own teardown save or the duplicate-login kick where the fact is about that path. The saved form is read from the
 /// row's JSON, so the facts build against a tree without the change and go red there.</para>
 ///
-/// <para>Collection "world", on content-free maps 63900-63905, which no other class uses and
+/// <para>Collection "world", on content-free maps 63900-63905 and 63907 (63906 is PeerSweepLockTests' Propose fact),
+/// which no other class uses and
 /// <c>game-data/Maps.csv</c> has no row for.</para>
 /// </summary>
 [Collection("world")]
 public sealed class SpellWaitRelogTests
 {
     private const ushort EngineMap = 63900, ScoutMap = 63901, LuaMap = 63902, OfflineMap = 63903, KickMap = 63904,
-                         OldRowMap = 63905;
+                         OldRowMap = 63905, ShutdownMap = 63907;
 
     /// <summary>Slack on a wait read straight after a cast or a restore: microseconds apart, but a loaded runner can
     /// stall a thread for a while.</summary>
@@ -275,6 +276,90 @@ public sealed class SpellWaitRelogTests
         finally
         {
             _fx.World.LeaveMap(s, KickMap);
+        }
+    }
+
+    /// <summary>
+    /// <b>The shutdown flush writes a clean session's wait as it stands.</b> A scheduled or deploy restart ends in
+    /// <c>Environment.Exit(0)</c>, whose ProcessExit hook (<c>TkListener.Shutdown</c>) runs
+    /// <c>World.AutoSave.SaveAll</c> and then the process ends with no session teardown. A wait is armed and written by
+    /// an ordinary dirty-gated flush, which leaves the session clean; the player then stays online with nothing marking
+    /// them dirty; the shutdown flush runs. The row's time left is now shorter than the first write's by at least the
+    /// measured time online, and the session built from it after the restart waits no longer than that.
+    /// <para>Red without <c>Session.FlushAtShutdown</c> (the shutdown flush calling the plain dirty-gated
+    /// <c>FlushNow</c>): the clean session is skipped, the row keeps the first write's time left, and the time spent
+    /// online comes back as wait after the restart.</para>
+    /// </summary>
+    [Fact]
+    public void TheShutdownFlushWritesACleanSessionsWaitAsItStands()
+    {
+        const string Key = "spell_wait_probe_shutdown";
+        var (s, _, c) = _fx.PlayerWith("WaitRelogShutdown", ch => Size(ch, ShutdownMap), ShutdownMap, x: 5, y: 5);
+        Session? back = null;
+        try
+        {
+            s.WithState(() => s.LuaSetCooldown(Key, 600_000));
+            s.WithState(() => s.FlushNow());   // the autosave's write: the wait saved, the session clean again
+            var online = Stopwatch.StartNew();
+            long first = SavedWaits(c.Name)?[Key]?.GetValue<long>() ?? 0;
+            Assert.InRange(first, 600_000 - SlackMs, 600_000);
+            Thread.Sleep(1_500);               // online, and nothing marks the character dirty
+            online.Stop();
+
+            _fx.World.AutoSave.SaveAll();      // the restart's flush: TkListener.Shutdown's only save
+            long second = SavedWaits(c.Name)?[Key]?.GetValue<long>() ?? 0;
+            // TickCount64 moves in steps of up to about 16 ms on Windows, so the two captures can sit a step closer
+            // together than the stopwatch says.
+            Assert.True(second > 0 && first - second >= online.ElapsedMilliseconds - 50,
+                        $"first write {first} ms left; shutdown write {second} ms left; {online.ElapsedMilliseconds} ms online between");
+
+            _fx.World.LeaveMap(s, ShutdownMap);
+            (back, _, _) = LogIn(c.Name, ShutdownMap);
+            long left = SpellCastSupport.AetherLeft(back, Key);
+            Assert.True(left > 0 && left <= second, $"after the restart {left} ms left; the shutdown write said {second}");
+        }
+        finally
+        {
+            if (back is not null) _fx.World.LeaveMap(back, ShutdownMap);
+            _fx.World.LeaveMap(s, ShutdownMap);
+        }
+    }
+
+    /// <summary>
+    /// <b>The other graceful ends already write a clean session's wait as it stands.</b> The same shape as the
+    /// shutdown fact, ended instead by the logout teardown (<c>Session.TearDownWorldState</c>, whose final save sets
+    /// the dirty flag before its flush; a dropped connection, and a GM's <c>@kick</c> or <c>@ban</c> once the closed
+    /// connection unwinds the read loop, end in the same teardown) or by the duplicate-login kick
+    /// (<c>Session.KickForReplacement</c>, an unconditional write). A guard: both pass without this PR's shutdown
+    /// change, and would go red if either write became dirty-gated.
+    /// </summary>
+    [Theory]
+    [InlineData("logout")]
+    [InlineData("duplicate login")]
+    public void TheOtherGracefulEndsWriteACleanSessionsWaitAsItStands(string end)
+    {
+        string key = "spell_wait_probe_end";
+        var (s, _, c) = _fx.PlayerWith(end == "logout" ? "WaitRelogEndLogout" : "WaitRelogEndKick",
+                                       ch => Size(ch, ShutdownMap), ShutdownMap, x: (ushort)(end == "logout" ? 7 : 9), y: 5);
+        try
+        {
+            s.WithState(() => s.LuaSetCooldown(key, 600_000));
+            s.WithState(() => s.FlushNow());
+            var online = Stopwatch.StartNew();
+            long first = SavedWaits(c.Name)?[key]?.GetValue<long>() ?? 0;
+            Assert.InRange(first, 600_000 - SlackMs, 600_000);
+            Thread.Sleep(1_500);
+            online.Stop();
+
+            if (end == "logout") LogOut(s);
+            else Assert.True(s.KickForReplacement(), "the kick's write failed");
+            long second = SavedWaits(c.Name)?[key]?.GetValue<long>() ?? 0;
+            Assert.True(second > 0 && first - second >= online.ElapsedMilliseconds - 50,
+                        $"{end}: first write {first} ms left; final write {second} ms left; {online.ElapsedMilliseconds} ms online between");
+        }
+        finally
+        {
+            _fx.World.LeaveMap(s, ShutdownMap);
         }
     }
 

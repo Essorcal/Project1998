@@ -71,7 +71,8 @@ public sealed partial class World
         /// lines of a log must not be told. <paramref name="lastChance"/> picks the wording.</para></summary>
         internal static bool FlushIsolated(Session s, string sweep, bool lastChance = false)
         {
-            try { s.FlushNow(); return true; }
+            // The shutdown flush also writes a clean session that has a spell wait running (Session.FlushAtShutdown).
+            try { if (lastChance) s.FlushAtShutdown(); else s.FlushNow(); return true; }
             catch (Exception e)
             {
                 Log.Error($"{sweep}: flush of '{s.UserKey}' ({s.Remote}) threw — " +
@@ -97,7 +98,9 @@ public sealed partial class World
         }
 
         /// <summary>Graceful-shutdown flush: force-save every connected player right now, ignoring the dirty
-        /// flag entirely is NOT needed here — FlushNow already no-ops a clean session cheaply. Cannot help
+        /// flag entirely is NOT needed here — FlushNow already no-ops a clean session cheaply. The one clean session it
+        /// does write is one with a spell wait running (<c>Session.FlushAtShutdown</c>), so the wait's saved time
+        /// left is the time left at the restart. Cannot help
         /// against a hard crash/kill — that's what the periodic <see cref="Run"/> sweep + each session's own
         /// on-thread flush bound instead.
         ///
