@@ -3736,22 +3736,24 @@ end
 -- as its RTK script; P1 and P3, on sale once it works, at its script's price), and 2026-11-12 for two of them: Exhume's
 -- five creatures RTK has no row for ("Pick five creatures": stand-ins, mobs.csv dummy_horse, dummy_bull, dummy_pig,
 -- dummy_skeleton and dummy_dragon); and the recognitions' Remove ("From the target": it takes the mark off the named
--- player, and Honor of the Three Sects counts the named player's tally). Reveal fate stays as it is today, casting
--- nothing and not sold (the project owner's choice, 2026-11-16, "Keep it off"): it has no row and falls to the generic
--- verb. The verbs here are Exhume, GreenPotion, Elemental mastery, the five recognitions, Good earth and Soften skin
--- (Earths Spite is Soften skin's body under its own key); Read karma is Diviner's read_karma verb (Geomancer's
--- read_karma.lua is that script under its own key); Hailstorm and Ice bombardment are #390's splash_strike rows. Stone
--- Casing has no script and stays as it is. Each verb is bound by its SpellParams.csv row, which carries its numbers, and
--- is the shape of its script, in that script's order. RTK is weight 0 for balance; these numbers are its scripts', as
--- RTK under P5.
+-- player, and Honor of the Three Sects counts the named player's tally). Reveal fate works as the project owner chose on
+-- 2026-11-30 ("Fate rolls the sign", replacing 2026-11-16's "Keep it off"): the named player is asked and must accept,
+-- the server rolls the good or bad sign, every outcome lands on that player, and experience is a quarter of the level's
+-- span at every level, 99 included (see verbs.reveal_fate). The verbs here are Reveal fate, Exhume, GreenPotion,
+-- Elemental mastery, the five recognitions, Good earth and Soften skin (Earths Spite is Soften skin's body under its own
+-- key); Read karma is Diviner's read_karma verb (Geomancer's read_karma.lua is that script under its own key); Hailstorm
+-- and Ice bombardment are #390's splash_strike rows. Stone Casing has no script and stays as it is. Each verb is bound by
+-- its SpellParams.csv row, which carries its numbers, and is the shape of its script, in that script's order. RTK is
+-- weight 0 for balance; these numbers are its scripts', as RTK under P5.
 --
 -- Where the port parts from the scripts, on purpose, as the subpath verbs above part:
 --   * Each wait is checked first, with this file's own line (subpath_waiting). RTK waives Good earth's and the
---     recognitions' for a GM; no verb here waives anything for staff. Exhume's run on the caster ends with the session.
+--     recognitions' for a GM; no verb here waives those for staff. Reveal fate arms no wait for a GM, as its script sets
+--     its aether to 0 for one (:27-29; kept with the 2026-11-30 fix). Exhume's run on the caster ends with the session.
 --     (A wait is saved with the character as time left, as every wait here is, so a relog does not end it: RTK keeps an
 --     aether across a relog too.)
---   * A ghost and a mounted caster cast nothing (the engine's gates), where GreenPotion's and the recognitions' scripts
---     have no canCast at all. The cast pose is the engine's, on a cast that lands.
+--   * A ghost and a mounted caster cast nothing (the engine's gates), where GreenPotion's, Reveal fate's and the
+--     recognitions' scripts have no canCast at all. The cast pose is the engine's, on a cast that lands.
 --   * A later cast does not drop a menu, an input box or a box these spells leave open (RTK's cast handler frees a waiting
 --     script), as for every menu here.
 --   * An input box carries the script's question alone (the recognitions' "The one known as" and "has caught my eye" are
@@ -3770,6 +3772,9 @@ end
 -- The recognitions' portrait: convertGraphic(803, "item"), icon 803, the Staff of chi's (Items.csv staff_of_chi), on
 -- their input box, menus and boxes, as the scripts set npcGraphic to it before any of them.
 local RECOG_ITEM = "staff_of_chi"
+-- Reveal fate's portrait: NPC("Woodland Angel"), NPCs.csv row 8, look 49 in colour 0 (convertGraphic(npc.look,
+-- "monster")), on its input box and its boxes.
+local ANGEL_LOOK, ANGEL_COLOR = 49, 0
 
 -- The recognitions' cast (honor_of_the_three_sects.lua and the four like it, :2-32), the same five times: inside its
 -- wait, the wait line; short of `mana`, "Your will is too weak.", for free; then the mana and the `duration` ms wait (5 s),
@@ -4100,6 +4105,143 @@ end
 
 function verbs.elementalist_remove(ctx, row)
   return recog_remove(ctx, ELEMENT_MARKS, ctx.carried .. " has had their " .. ctx.answer .. " mage recognition removed.")
+end
+
+-- Reveal fate (RTK Subpaths/Geomancer/reveal_fate.lua), as the project owner chose on 2026-11-30 ("Fate rolls the sign"),
+-- three steps, because it waits twice (the Geomancer's name, then the named player's answer). Fixes of the script, each
+-- the project owner's: no "Complete but disabled." box (:15); the named player is asked and must accept; the server rolls
+-- the sign, 50/50, where the script asks the Geomancer ("Greetings Geomancer. How is the Chi aligned here?", :51-55, not
+-- sent); every outcome lands on the named player, where half the script's are written on the caster (`player.`, :128-268);
+-- experience is a quarter of the level's span at every level, 99 included, where the script takes 25% / 50% of everything
+-- held at 99 (:186-188, :205-212); and the named player's Ba Gua legend counts their own tally, where the script reads the
+-- caster's (:282-288).
+--
+-- The cast: inside its wait, the wait line; short of `mana`, "Your will is too weak.", for free; then the input box "Whom
+-- would you like to reveal their fate?" with the Woodland Angel's portrait.
+function verbs.reveal_fate(ctx, row)
+  if subpath_waiting(ctx, row) then return false end
+  if ctx.mp < (row.mana or 0) then ctx:say("Your will is too weak."); return false end
+  ctx:ask("Whom would you like to reveal their fate?", "reveal_fate_named", "", "", false, ANGEL_LOOK, ANGEL_COLOR)
+  ctx:narrated()                                                   -- the script sends no line
+  return true
+end
+
+-- The name, each refusal a box with the Angel's portrait that ends it, for free: anything but letters, spaces and an
+-- apostrophe, "You can only enter letters and spaces." (inputLetterCheck); nobody online by it, "That player is currently
+-- not online." (any map, as RTK's Player(name)); the caster, "You cannot reveal your own fate.". Then, in the script's
+-- order, the mana (what there is, as the script takes it with no second check) and the `duration` ms wait (none for a
+-- GM: the script's aethers = 0, :27-29), before the question: so a "No", an unanswered question or a player who leaves
+-- costs the cast, and a Geomancer cannot ask player after player. The question goes to the named player as Engrave's
+-- offer does (ctx:menuTarget: their waiting conversation dropped, the menu on their own entity id, no portrait),
+-- "<Geomancer> offers to reveal your fate. Do you accept?", Yes or No; their answer runs reveal_fate_answer on THEIR
+-- session with the Geomancer's name carried. The Geomancer is told nothing more (RTK tells the caster nothing).
+local FATE_YES, FATE_NO = "Yes", "No"
+
+function verbs.reveal_fate_named(ctx, row)
+  if string.find(ctx.answer, "[^%a%s']") then
+    ctx:dialog("You can only enter letters and spaces.", ANGEL_LOOK, ANGEL_COLOR); return false
+  end
+  if not ctx:pcTargetNamed(ctx.answer) then ctx:dialog("That player is currently not online.", ANGEL_LOOK, ANGEL_COLOR); return false end
+  if ctx.targetIsSelf then ctx:dialog("You cannot reveal your own fate.", ANGEL_LOOK, ANGEL_COLOR); return false end
+  ctx:debitMana(row.mana or 0)
+  if (row.duration or 0) > 0 and not ctx.isGm then ctx:setCooldown(ctx.spellKey, row.duration) end
+  ctx:menuTarget(ctx.name .. " offers to reveal your fate. Do you accept?", FATE_YES .. "|" .. FATE_NO,
+                 "reveal_fate_answer", ctx.name)
+  return true
+end
+
+-- The outcomes, in the script's order (:57-84), and what each does to the named player, sizes as RTK.
+local FATE_POSITIVE = {
+  "You stand out from those around you.", "You feel creative.", "Your coinpurse feels heavier.", "The gods smile upon you.",
+  "You're better in your specialized skill.", "You gain knowledge towards the next level.", "You are able to endure more.",
+  "You're a good friend, and it shows.",
+}
+local FATE_NEGATIVE = {
+  "You feel that people do not notice you.", "You lose your train of thought and fail to be creative.",
+  "Your coinpurse feels lighter.", "The gods frown upon you.", "You're worse in your specialized skill.",
+  "You lose knowledge towards the next level.", "You become weak and a bit faint.", "You feel you have let a friend down.",
+}
+local FATE_MARRIED_GOOD = "Married for love"
+local FATE_MARRIED_BAD = { "Married for items", "Married for power", "Married for money" }
+-- The crafts, in the script's order, its second "smelting" too (:144-158): registry keys no craft here sets yet
+-- (crafting is planned work; nothing stands in for it).
+local FATE_CRAFTS = "weaving|gemcutting|smelting|woodworking|jewelry making|metalworking|tailoring|scribing|potion making|" ..
+                    "smelting|mining|woodcutting|fishing"
+local FATE_FRIENDS = "needs_to_work_on_relationships|proven_to_be_good_friend"
+local FATE_MARRIAGES = "married_for_items|married_for_power|married_for_money|married_for_love"
+local FATE_CREATIVE_MS = 28800000                                 -- setDuration("creative", 28800000): 8 hours
+local FATE_DISPEL_ANIM, FATE_DISPEL_SOUND = 10, 34                -- Spells/NPCs/dispell.lua: sendAnimation(10), playSound(34)
+local FATE_EXP = 0.25                                             -- a quarter of the level's span, both ways, at every level
+local function fate_marriage(text, key) return function(ctx) return ctx:legendTarget(FATE_MARRIAGES, key, text, 6, 1) end end
+-- Each outcome, on the player target (the one who answered); false once they are gone, or where the script returns (the
+-- base vita's floor).
+local FATE_OUTCOME = {
+  ["You stand out from those around you."] = function(ctx) return ctx:targetArmorColor(5) end,
+  ["You feel that people do not notice you."] = function(ctx) return ctx:targetArmorColor(0) end,
+  ["You feel creative."] = function(ctx) return ctx:targetDuration("creative", FATE_CREATIVE_MS) end,
+  ["You lose your train of thought and fail to be creative."] =
+    function(ctx) return ctx:dispelTarget(FATE_DISPEL_ANIM, FATE_DISPEL_SOUND) end,
+  ["Your coinpurse feels heavier."] = function(ctx) return ctx:targetGold(10000, "10,000 gold added.") end,
+  ["Your coinpurse feels lighter."] = function(ctx) return ctx:targetGold(-10000, "10,000 gold removed.") end,
+  ["The gods smile upon you."] = function(ctx) return ctx:addTargetKarma(0.25) end,
+  ["The gods frown upon you."] = function(ctx) return ctx:addTargetKarma(-0.25) end,
+  ["You're better in your specialized skill."] =
+    function(ctx) return ctx:targetCraft(FATE_CRAFTS, 0, 5, "You have gained some progress in ") end,
+  ["You're worse in your specialized skill."] =
+    function(ctx) return ctx:targetCraft(FATE_CRAFTS, 10, -5, "You have lost some progress in ") end,
+  ["You gain knowledge towards the next level."] =
+    function(ctx) return ctx:targetExp(FATE_EXP, "You have gained some experience!") end,
+  ["You lose knowledge towards the next level."] =
+    function(ctx) return ctx:targetExp(-FATE_EXP, "You have lost some experience!") end,
+  ["You are able to endure more."] = function(ctx) return ctx:targetBaseVita(25) end,
+  ["You become weak and a bit faint."] = function(ctx) return ctx:targetBaseVita(-25) end,
+  ["You're a good friend, and it shows."] =
+    function(ctx) return ctx:legendTarget(FATE_FRIENDS, "proven_to_be_good_friend", "Proven to be a good friend", 6, 1) end,
+  ["You feel you have let a friend down."] =
+    function(ctx) return ctx:legendTarget(FATE_FRIENDS, "needs_to_work_on_relationships", "Needs to work on relationships", 1, 1) end,
+  ["Married for love"] = fate_marriage("Married for love", "married_for_love"),
+  ["Married for items"] = fate_marriage("Married for items", "married_for_items"),
+  ["Married for power"] = fate_marriage("Married for power", "married_for_power"),
+  ["Married for money"] = fate_marriage("Married for money", "married_for_money"),
+}
+
+-- The named player's answer, on their own session (ctx is them; ctx.carried is the Geomancer's name). "No": the
+-- Geomancer, found again by name, reads "<player> declines to have their fate revealed."; nothing else happens. A reply
+-- that is no pick, or a closed box (the 4.95 client sends nothing), runs nothing at all. "Yes": the Geomancer must still
+-- be online (found again by name; gone, nothing lands); then the sign, 50/50 (ctx:rollRange(1, 2): 1 "disrupted", the
+-- bad sign, 2 "flows well", the good, as the script's menu numbers them), then RTK's roll, 1 to 8, or 1 to 9 for a married
+-- player, the ninth a marriage's (math.random(1, max)), and the outcome lands on the player who answered. Then the
+-- Geomancer's "Performed N Ba Gua experiences" (icon 145, colour 128) on the Geomancer, the player's "Experienced the Ba
+-- Gua N times, assisted by <Geomancer> (<date>)" counting their own tally, and one box to them with the outcome's words
+-- and the Angel's portrait. "You become weak and a bit faint." at a player with less than 25 base vita ends there, as the
+-- script returns (:221-223): no tally and no box.
+function verbs.reveal_fate_answer(ctx, row)
+  local geomancer = ctx.carried
+  if ctx.answer == FATE_NO then
+    if geomancer ~= "" and ctx:pcTargetNamed(geomancer) and not ctx.targetIsSelf then
+      ctx:tellTargetLine(ctx.name .. " declines to have their fate revealed.")
+    end
+    return false
+  end
+  if ctx.answer ~= FATE_YES then return false end
+  if geomancer == "" or not ctx:pcTargetNamed(geomancer) or ctx.targetIsSelf then return false end   -- gone: nothing
+  ctx:targetSelf()
+  local good = ctx:rollRange(1, 2) == 2
+  local max = ctx.targetMarried and 9 or 8
+  local pick = ctx:rollRange(1, max)
+  local outcome
+  if pick < 9 then outcome = (good and FATE_POSITIVE or FATE_NEGATIVE)[pick]
+  elseif good then outcome = FATE_MARRIED_GOOD
+  else outcome = FATE_MARRIED_BAD[ctx:rollRange(1, #FATE_MARRIED_BAD)] end
+  if not FATE_OUTCOME[outcome](ctx) then return true end          -- gone, or the base vita's return: nothing more
+  if ctx:pcTargetNamed(geomancer) and not ctx.targetIsSelf then
+    ctx:markTarget("performed_ba_gua_experiences", "performed_ba_gua_experiences", "Performed %d Ba Gua experiences", 145, 128)
+  end
+  ctx:targetSelf()
+  ctx:markTarget("experienced_the_ba_gua", "experienced_the_ba_gua",
+                 "Experienced the Ba Gua %d times, assisted by " .. geomancer .. " (" .. ctx.gameDate .. ")", 145, 128)
+  ctx:dialog(outcome, ANGEL_LOOK, ANGEL_COLOR)
+  return true
 end
 
 -- Exhume (RTK Subpaths/Geomancer/exhume.lua). Inside its wait, the wait line; short of `mana`, "Your will is too

@@ -789,9 +789,11 @@ public sealed class SpellContext
     /// <paramref name="carry"/> is handed on to that step as <see cref="carried"/> (Title of nobility's typed name, which
     /// its second question's step needs), so nothing a later cast resolves can stand in for it. With an Items.csv
     /// <paramref name="item"/> the box carries that item's icon, at colour 0 with <paramref name="plain"/>, as
-    /// <see cref="dialog"/> draws it (Engrave's and Gambling's boxes).</summary>
-    public void ask(string prompt, string verb, string carry = "", string item = "", bool plain = false) =>
-        _s.LuaAsk(_sp, prompt, verb, carry, item, plain);
+    /// <see cref="dialog"/> draws it (Engrave's and Gambling's boxes, Geomancer's recognitions); with no item, creature look
+    /// <paramref name="look"/> in palette <paramref name="color"/> (Reveal fate's Woodland Angel); none by default.</summary>
+    public void ask(string prompt, string verb, string carry = "", string item = "", bool plain = false, double look = 0,
+                    double color = 0) =>
+        _s.LuaAsk(_sp, prompt, verb, carry, item, plain, (int)look, (int)color);
     /// <summary>A box with no button on the caster (RTK <c>dialogSeq({t, text}, 0)</c>). Its portrait is the Items.csv
     /// item <paramref name="item"/>'s icon when one is named, else creature look <paramref name="look"/> in palette
     /// <paramref name="color"/> (RTK <c>convertGraphic(n, "item")</c> and <c>convertGraphic(n, "monster")</c>); none
@@ -1167,8 +1169,10 @@ public sealed class SpellContext
 
     // ---- the Geomancer spells' primitives (RTK Spells/Subpaths/Geomancer/) --------------------------------------------
     // A legend on a named player (the recognitions, P10) lands inside that player's own monitor, and a player who is
-    // leaving or replaced is given nothing; Exhume's creature and Good earth's traps refuse a caster who is gone. No new
-    // lock. See Session.Spells.cs, "the Geomancer spells".
+    // leaving or replaced is given nothing; Exhume's creature and Good earth's traps refuse a caster who is gone. Reveal
+    // fate's outcomes run on the named player's own session, after their "yes" to menuTarget's question, each on the one
+    // who answered (targetSelf) inside their own monitor; a player gone is given nothing. No new lock. See
+    // Session.Spells.cs, "the Geomancer spells".
     /// <summary>On the player <see cref="pcTargetNamed"/> resolved, inside their own monitor: every legend named in
     /// <paramref name="remove"/> ('|' between them) goes, then, when <paramref name="text"/> is not empty, a legend named
     /// <paramref name="mark"/> reading it in icon <paramref name="icon"/> and colour <paramref name="color"/> (RTK
@@ -1179,6 +1183,35 @@ public sealed class SpellContext
     /// <see cref="pcTargetNamed"/> resolved holds, in the order given, '|' between them (RTK <c>target:hasLegend</c>), read
     /// inside their monitor; "" with none.</summary>
     public string targetLegends(string names) => _s.LuaTargetLegends(names);
+    /// <summary>The player this step runs for becomes its player target (Reveal fate's answer, on the named player's own
+    /// session): the <c>target*</c> calls below then aim at them, never at a session found again by name.</summary>
+    public void targetSelf() => _s.LuaTargetSelf();
+    /// <summary>Is the player target married (RTK <c>target.partner ~= 0</c>)? A bare read; false with none.</summary>
+    public bool targetMarried => _s.LuaPcTarget?.LuaMarried ?? false;
+    /// <summary>Reveal fate's outcomes, each on the player target, inside their own monitor, and false, changing nothing,
+    /// with no target or one gone. Their war paint becomes <paramref name="color"/>, redrawn (RTK <c>target.armorColor</c>,
+    /// <c>updateState</c>).</summary>
+    public bool targetArmorColor(double color) => _s.LuaTargetArmorColor((int)color);
+    /// <summary>The named duration <paramref name="key"/> on them for <paramref name="ms"/> (RTK <c>target:setDuration</c>).</summary>
+    public bool targetDuration(string key, double ms) => _s.LuaTargetDuration(key, (int)ms);
+    /// <summary>The flush a won Dispell makes on them, then <paramref name="anim"/> and <paramref name="sound"/> over them (RTK
+    /// <c>dispell.cast(target)</c>).</summary>
+    public bool dispelTarget(double anim, double sound) => _s.LuaDispelTarget((int)anim, (int)sound);
+    /// <summary>Their coins <paramref name="delta"/>, never below 0, then <paramref name="line"/>.</summary>
+    public bool targetGold(double delta, string line) => _s.LuaTargetGold((long)delta, line);
+    /// <summary>Their karma <paramref name="delta"/> (a negative one taken), with the karma graphic and RTK's line (addKarma,
+    /// removeKarma).</summary>
+    public bool addTargetKarma(double delta) => _s.LuaTargetKarma(delta);
+    /// <summary>The first of their saved registry keys <paramref name="keys"/> ('|' between them) above
+    /// <paramref name="above"/> takes <paramref name="delta"/>, and they read <paramref name="linePrefix"/> and the key.</summary>
+    public bool targetCraft(string keys, double above, double delta, string linePrefix) =>
+        _s.LuaTargetCraft(keys, (int)above, (int)delta, linePrefix);
+    /// <summary><paramref name="fraction"/> of their level's span (level 98's at 99), rounded up, given (positive) or taken
+    /// (negative, never below 0), then <paramref name="line"/>.</summary>
+    public bool targetExp(double fraction, string line) => _s.LuaTargetExp(fraction, line);
+    /// <summary>Their base vita <paramref name="delta"/>; a loss their base vita cannot cover changes nothing and answers
+    /// false, as the script returns there.</summary>
+    public bool targetBaseVita(double delta) => _s.LuaTargetBaseVita((int)delta);
     /// <summary>Exhume's creature: the mobs.csv creature <paramref name="mobKey"/>, unowned, on the caster's own tile (RTK
     /// <c>player:spawn(mob, player.x, player.y, 1, player.m)</c>). False for a caster who is gone.</summary>
     public bool spawnHere(string mobKey) => _s.LuaSpawnHere(_sp, mobKey);

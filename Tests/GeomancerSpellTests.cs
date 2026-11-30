@@ -11,18 +11,19 @@ namespace Tests;
 /// <summary>
 /// The Geomancer spells slice (the project owner, 2026-10-26, P5 "each spell as its RTK script", P1 and P3 "on sale once it
 /// works, at its script's price"; 2026-11-12, Exhume's five stand-in creatures and the recognitions' Remove from the target;
-/// 2026-11-16, Reveal fate kept off, as it is today; the Insult ruling's creature timer for Soften skin and Earths Spite; the
-/// smaller calls as RTK under P5). Before, twelve Geomancer rows fell to the <c>generic</c> verb, 5 mana and "You cast X."
-/// and nothing else (<c>Tests/Fixtures/spell-dispatch-routes.txt</c> had them on <c>verb=generic</c>); Reveal fate still
-/// does.
+/// 2026-11-30, Reveal fate's "Fate rolls the sign", replacing 2026-11-16's "Keep it off"; the Insult ruling's creature timer
+/// for Soften skin and Earths Spite; the smaller calls as RTK under P5). Before, thirteen Geomancer rows fell to the
+/// <c>generic</c> verb, 5 mana and "You cast X." and nothing else (<c>Tests/Fixtures/spell-dispatch-routes.txt</c> had them
+/// on <c>verb=generic</c>).
 ///
 /// <para>The scripts: <c>RTK-Server/rtklua/Accepted/Spells/Subpaths/Geomancer/</c>, and the NPC spells Good earth's trap
-/// casts (<c>Spells/NPCs/sanctuary.lua</c>, <c>harden_armor.lua</c>, <c>valor.lua</c>). Each spell is bound by its
+/// casts (<c>Spells/NPCs/sanctuary.lua</c>, <c>harden_armor.lua</c>, <c>valor.lua</c>) and Reveal fate's dispel
+/// (<c>Spells/NPCs/dispell.lua</c>). Each spell is bound by its
 /// <c>game-data/SpellParams.csv</c> row to the Geomancer region of <c>game-data/spell_verbs.lua</c> (Read karma to Diviner's
 /// <c>read_karma</c>); Good earth's trap is <c>World</c>'s (the Good earth block) and <c>Session.SpringGoodEarth</c>.</para>
 ///
 /// <para>Every cast is the real 0x0F frame through <c>Session.Receive</c>, by a fresh level-99 Geomancer facing east, on
-/// content-free maps 63700-63729 (no Maps.csv row: no terrain, PvP off) and on Frosted Arena (3049), a PvP map no other
+/// content-free maps 63700-63736 (no Maps.csv row: no terrain, PvP off) and on Frosted Arena (3049), a PvP map no other
 /// class's facts use. A player steps on a trap by a real walk frame; a creature by the mob tick's committed step. A menu, an
 /// input box or a box is answered from a thread of its own with no synchronisation context, as a read loop answers it, so the
 /// step resumes inline as on the server.</para>
@@ -30,13 +31,15 @@ namespace Tests;
 [Collection("world")]
 public sealed class GeomancerSpellTests
 {
-    private const ushort RevealMap = 63700, RecogGoneMap = 63701, HonorMap = 63707,
+    private const ushort RevealMap = 63700, RecogGoneMap = 63701, RevealRefuseMap = 63702, RevealGoodMap = 63703,
+                         RevealBadMap = 63704, RevealTopMap = 63705, RevealFloorMap = 63706, HonorMap = 63707,
                          HonorRemoveMap = 63708, BalanceMap = 63709, InnerMap = 63710, NeutralMap = 63711, ElementMap = 63712,
                          RecogRefuseMap = 63713, RecogHeldMap = 63714, ExhumeMap = 63715, ExhumeBeatMap = 63716,
                          ExhumeDropMap = 63717, PotionMap = 63718, PotionRefuseMap = 63719, MasteryMap = 63720,
                          EarthMap = 63721, EarthBeatMap = 63722, EarthStepMap = 63723, EarthCreatureMap = 63724,
                          GoneMap = 63725, SoftenMap = 63726, SoftenRefuseMap = 63727, StandInMap = 63728, InnerBoxMap = 63729,
-                         Arena = 3049;
+                         RevealPartnerMap = 63730, RevealNoMap = 63731, RevealTwoMap = 63732, RevealGmMap = 63733,
+                         RevealRelogMap = 63734, FateHeldMap = 63735, GeoHeldMap = 63736, Arena = 3049;
     private const ushort CX = 30, CY = 30;
     private const uint Mana = 400_000, Hp = 10_000;
 
@@ -67,6 +70,14 @@ public sealed class GeomancerSpellTests
         typeof(Session).GetField("_replaced", BindingFlags.Instance | BindingFlags.NonPublic)!;
     private static readonly FieldInfo LeavingField =
         typeof(Session).GetField("_leaving", BindingFlags.Instance | BindingFlags.NonPublic)!;
+    private static readonly MethodInfo TearDown =
+        typeof(Session).GetMethod("TearDownWorldState", BindingFlags.Instance | BindingFlags.NonPublic)!;
+    private static readonly MethodInfo RestoreMi =
+        typeof(Session).GetMethod("RestoreTimedEffects", BindingFlags.Instance | BindingFlags.NonPublic)!;
+
+    /// <summary>The staff name and roster every GM class in the suite writes (see <c>ApproachSummonTests</c>), so the
+    /// order the classes run in cannot demote anyone.</summary>
+    private const string GmName = "cmdgm";
 
     private readonly SessionFixture _fx;
     private static int _serial;
@@ -75,24 +86,600 @@ public sealed class GeomancerSpellTests
 
     // ===== Reveal fate ==========================================================================================
 
-    /// <summary>Reveal fate stays as it is today (the project owner's choice, 2026-11-16, "Keep it off"): it has no
-    /// SpellParams.csv row, so the generic verb takes 5 mana and the cast reads "You cast Reveal fate." and nothing else: no
-    /// input box, no menu, no wait. It is not sold (<see cref="TheGeomancerTeacherSellsFourteen"/>). Red with the slice's
-    /// row put back.</summary>
-    [Fact]
-    public void RevealFateStaysAsItIsTodayCastingNothing()
+    // The project owner's "Fate rolls the sign" (2026-11-30): the named player is asked and must accept, the server rolls
+    // the sign 50/50, every outcome lands on them at RTK's sizes, experience is a quarter of the level's span at every
+    // level including 99, and it is sold at the script's price. Each roll is driven (Session.RollRangeForTest on the
+    // named player, whose answer rolls), never sampled.
+
+    private static readonly string[] FatePositive =
     {
+        "You stand out from those around you.", "You feel creative.", "Your coinpurse feels heavier.", "The gods smile upon you.",
+        "You're better in your specialized skill.", "You gain knowledge towards the next level.", "You are able to endure more.",
+        "You're a good friend, and it shows.",
+    };
+    private static readonly string[] FateNegative =
+    {
+        "You feel that people do not notice you.", "You lose your train of thought and fail to be creative.",
+        "Your coinpurse feels lighter.", "The gods frown upon you.", "You're worse in your specialized skill.",
+        "You lose knowledge towards the next level.", "You become weak and a bit faint.", "You feel you have let a friend down.",
+    };
+    private static readonly string[] FateMarriedBad = { "Married for items", "Married for power", "Married for money" };
+    private static readonly string[] FateFriends = { "needs_to_work_on_relationships", "proven_to_be_good_friend" };
+    private static readonly string[] FateMarriages = { "married_for_items", "married_for_power", "married_for_money", "married_for_love" };
+
+    /// <summary>The cast asks "Whom would you like to reveal their fate?" in an input box with the Woodland Angel's portrait
+    /// (look 49), with no line, nothing spent and no wait yet; there is no "Complete but disabled." box and no Geomancer's
+    /// menu. A name, typed in any case, takes 100 mana and arms the 7,500 s wait, and the NAMED player is asked
+    /// "&lt;Geomancer&gt; offers to reveal your fate. Do you accept?", Yes or No, with no portrait; the Geomancer reads
+    /// nothing. Inside the wait, "Reveal fate isn't ready yet."; short of 100, "Your will is too weak.", free and no box.
+    /// Red on the base (generic: 5 mana, no box).</summary>
+    [Fact]
+    public void RevealFateAsksANameThenSpendsAndAsksTheNamedPlayer()
+    {
+        var (target, tOut, _) = Player(RevealMap, CX + 9, CY, name: Letters("Fated"));
         var (caster, cOut, cc) = Caster("reveal_fate", RevealMap, CX, CY);
+        var (poor, pOut, pc) = Caster("reveal_fate", RevealMap, CX, CY + 4, mana: 99);
         try
         {
-            OnOwnThread(() => caster.Receive(SpellCastSupport.CastFrame(0)));
+            List<Box> asked = new();
+            string castLines = "", afterName = "";
+            uint before = 0;
+            int casterMenus = -1;
+            OnOwnThread(() =>
+            {
+                caster.Receive(SpellCastSupport.CastFrame(0));
+                asked = Boxes(cOut);
+                castLines = Lines(cOut);
+                before = cc.Mp;
+                cOut.Clear();
+                caster.Receive(InputFrame(target.CharName.ToUpperInvariant()));
+                afterName = Lines(cOut);
+                casterMenus = Menus(cOut).Count + Boxes(cOut).Count;
+            });
             long wait = SpellCastSupport.AetherLeft(caster, "reveal_fate");
-            Assert.True(!Content.SpellParams.ContainsKey("reveal_fate") && Lines(cOut) == "You cast Reveal fate."
-                        && Boxes(cOut).Count == 0 && Menus(cOut).Count == 0 && cc.Mp == Mana - 5 && wait == 0,
-                        $"row {Content.SpellParams.ContainsKey("reveal_fate")}, lines [{Lines(cOut)}], boxes {Boxes(cOut).Count}, " +
-                        $"menus {Menus(cOut).Count}, spent {Mana - cc.Mp}, wait {wait}");
+            string theirs = string.Join(" / ", Menus(tOut));
+            var heads = MenuHeads(tOut);
+            cOut.Clear();
+            FreeSlot(caster);
+            caster.Receive(SpellCastSupport.CastFrame(0));
+            poor.Receive(SpellCastSupport.CastFrame(0));
+            Assert.True(asked is [{ Kind: 0x0404, Head: 1, Gfx: 0x8000 | 49, Color: 0 } a] && a.Text == "Whom would you like to reveal their fate?"
+                        && castLines == "" && before == Mana && cc.Mp == Mana - 100 && wait > 7_500_000 - SlackMs && wait <= 7_500_000
+                        && afterName == "" && casterMenus == 0
+                        && theirs == $"{caster.CharName} offers to reveal your fate. Do you accept?|Yes|No"
+                        && heads is [(0, 0)] && Lines(cOut) == "Reveal fate isn't ready yet."
+                        && Lines(pOut) == "Your will is too weak." && Boxes(pOut).Count == 0 && pc.Mp == 99,
+                        $"asked [{string.Join(" / ", asked)}], lines [{castLines}] then [{afterName}], caster's prompts {casterMenus}, " +
+                        $"mana {before} then {cc.Mp}, wait {wait}, theirs [{theirs}] heads [{string.Join(",", heads)}]; again " +
+                        $"[{Lines(cOut)}]; poor [{Lines(pOut)}] boxes {Boxes(pOut).Count} mana {pc.Mp}");
         }
-        finally { Leave(RevealMap, caster); }
+        finally { Leave(RevealMap, target, caster, poor); }
+    }
+
+    /// <summary>The name's refusals, each a box with the Angel's portrait and no button that ends it, for free (no mana, no
+    /// wait, nobody asked): anything but letters, spaces and an apostrophe, "You can only enter letters and spaces.";
+    /// nobody online by it, "That player is currently not online."; the caster, "You cannot reveal your own fate.". Red on
+    /// the base.</summary>
+    [Fact]
+    public void RevealFateNameRefusals()
+    {
+        var casters = Enumerable.Range(0, 3).Select(i => Caster("reveal_fate", RevealRefuseMap, CX, CY + 4 * i)).ToList();
+        try
+        {
+            string[] typed = { "Bob1", "Nobodyhereatall", casters[2].session.CharName };
+            string[] want = { "You can only enter letters and spaces.", "That player is currently not online.", "You cannot reveal your own fate." };
+            var problems = new List<string>();
+            OnOwnThread(() =>
+            {
+                for (int i = 0; i < 3; i++)
+                {
+                    var (s, o, c) = casters[i];
+                    s.Receive(SpellCastSupport.CastFrame(0));
+                    o.Clear();
+                    s.Receive(InputFrame(typed[i]));
+                    var boxes = Boxes(o);
+                    if (boxes is not [{ Kind: 0x0001, Head: 1, Gfx: 0x8000 | 49, Next: 0 } b] || b.Text != want[i] || c.Mp != Mana
+                        || SpellCastSupport.AetherLeft(s, "reveal_fate") != 0 || Menus(o).Count != 0)
+                        problems.Add($"{typed[i]}: [{string.Join(" / ", boxes)}] mana {c.Mp} menus {Menus(o).Count}");
+                }
+            });
+            Assert.True(problems.Count == 0, string.Join("\n", problems));
+        }
+        finally { Leave(RevealRefuseMap, casters.Select(c => c.session).ToArray()); }
+    }
+
+    /// <summary>Every outcome of each sign lands on the NAMED player, who said Yes, and nothing lands on the Geomancer but the
+    /// mana, the wait and their "Performed" legend. Each roll is driven: the sign (1 bad, 2 good), then 1 to 9 at this
+    /// married player, then for a bad marriage which of the three. The armour colour 5 or 0; the 8 h "creative" duration;
+    /// the dispel (a buff they held is gone); 10,000 gold added or taken, with its line; karma +0.25 or -0.25, with RTK's
+    /// line; their weaving progress +5 or -5, with its line; a quarter of their level's span of experience given
+    /// (AwardExp's line too) or taken, with its line; base vita +25 or -25; the friendship legends and the marriage
+    /// legends, the others of each group taken off. After each the Geomancer's "Performed N Ba Gua experiences" counts on,
+    /// and the player's "Experienced the Ba Gua N times, assisted by &lt;Geomancer&gt; (&lt;date&gt;)" counts THEIR tally, not
+    /// the Geomancer's (which is 50 here and untouched); and the player gets one box with the outcome's words and the
+    /// Angel's portrait. The Geomancer's gold, karma, experience, vita and lines never move. Red on the base (generic), and
+    /// with the outcomes on the caster (the script as written).</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void EveryOutcomeOfEachSignLandsOnTheNamedPlayer(bool good)
+    {
+        ushort map = good ? RevealGoodMap : RevealBadMap;
+        int path = Content.PathIdForClass("Warrior");
+        uint here = Content.ExpToNext(path, 50), prev = Content.ExpToNext(path, 49);
+        uint quarter = (uint)Math.Ceiling((here - prev) * 0.25);
+        var (target, tOut, tc) = Player(map, CX + 3, CY, name: Letters("Fated"), configure: ch =>
+        {
+            ch.ClassName = "Warrior";
+            ch.Spouse = "Somebody";
+            QuestState.Over(ch, QuestState.Registry).Set("experienced_the_ba_gua", 3);
+        });
+        var (caster, cOut, cc) = Caster("reveal_fate", map, CX, CY, configure: ch =>
+        {
+            ch.Coins = 7_000; ch.Karma = 2;
+            QuestState.Over(ch, QuestState.Registry).Set("experienced_the_ba_gua", 50);
+        });
+        uint casterExp = cc.Exp, casterVita = cc.MaxHp;
+        string casterOthers = string.Join("|", cc.Legends.Select(l => l.Name + ":" + l.Text));
+        var runs = new List<(int[] Rolls, string Outcome)>();
+        for (int i = 1; i <= 8; i++) runs.Add((new[] { good ? 2 : 1, i }, (good ? FatePositive : FateNegative)[i - 1]));
+        if (good) runs.Add((new[] { 2, 9 }, "Married for love"));
+        else for (int j = 1; j <= 3; j++) runs.Add((new[] { 1, 9, j }, FateMarriedBad[j - 1]));
+        var problems = new List<string>();
+        string date = Character.GameDate;
+        try
+        {
+            foreach (var (rolls, want) in runs)
+            {
+                target.WithState(() =>
+                {
+                    tc.ArmorColor = 7; tc.Coins = 50_000; tc.Karma = 0; tc.MaxHp = Hp; tc.Hp = Hp; tc.Exp = prev + quarter;
+                    QuestState.Over(tc, QuestState.Registry).Set("weaving", 20);
+                    ((Dictionary<string, long>)StatusFlagsField.GetValue(target)!).Remove("creative");
+                    tc.Legends.RemoveAll(l => FateFriends.Contains(l.Name) || FateMarriages.Contains(l.Name));
+                    foreach (var k in FateFriends.Concat(FateMarriages)) tc.Legends.Add(new Legend(1, 1, k, k));
+                    target.ReceiveCurse("armor", 1, 600_000, "fate_probe", "Probe", "");
+                });
+                int tallyBefore = Reg(tc, "experienced_the_ba_gua");
+                int performedBefore = Reg(cc, "performed_ba_gua_experiences");
+                uint manaBefore = cc.Mp;
+                SpellCastSupport.ClearAether(caster, "reveal_fate");
+                FreeSlot(caster);
+                Drive(target, rolls);
+                Reveal(caster, target, cOut, tOut, answer: 1);
+                var boxes = Boxes(tOut);
+                string lines = Lines(tOut);
+                string o = boxes is [{ } only] ? only.Text : "";
+                bool boxOk = boxes is [{ Kind: 0x0001, Head: 1, Gfx: 0x8000 | 49, Color: 0, Next: 0 }] && o == want;
+                bool ok = want switch
+                {
+                    "You stand out from those around you." => tc.ArmorColor == 5,
+                    "You feel that people do not notice you." => tc.ArmorColor == 0,
+                    "You feel creative." => StatusLeft(target, "creative") is > 28_800_000 - SlackMs and <= 28_800_000,
+                    "You lose your train of thought and fail to be creative." => SpellCastSupport.BuffEntry(target, "fate_probe") is null,
+                    "Your coinpurse feels heavier." => tc.Coins == 60_000 && lines.Contains("10,000 gold added."),
+                    "Your coinpurse feels lighter." => tc.Coins == 40_000 && lines.Contains("10,000 gold removed."),
+                    "The gods smile upon you." => tc.Karma == 0.25 && lines.Contains("Your karma rises slightly."),
+                    "The gods frown upon you." => tc.Karma == -0.25 && lines.Contains("Your karma decreases."),
+                    "You're better in your specialized skill." => Reg(tc, "weaving") == 25 && lines.Contains("You have gained some progress in weaving"),
+                    "You're worse in your specialized skill." => Reg(tc, "weaving") == 15 && lines.Contains("You have lost some progress in weaving"),
+                    "You gain knowledge towards the next level." => tc.Exp == prev + 2 * quarter && tc.Level == 50
+                                                                   && lines.Contains($"{quarter:N0} experience! | You have gained some experience!"),
+                    "You lose knowledge towards the next level." => tc.Exp == prev && lines.Contains("You have lost some experience!"),
+                    "You are able to endure more." => tc.MaxHp == Hp + 25,
+                    "You become weak and a bit faint." => tc.MaxHp == Hp - 25,
+                    "You're a good friend, and it shows." => OneOf(tc, FateFriends, "proven_to_be_good_friend", "Proven to be a good friend", 6, 1),
+                    "You feel you have let a friend down." => OneOf(tc, FateFriends, "needs_to_work_on_relationships", "Needs to work on relationships", 1, 1),
+                    _ => OneOf(tc, FateMarriages, want.ToLowerInvariant().Replace(' ', '_'), want, 6, 1),
+                };
+                int tally = Reg(tc, "experienced_the_ba_gua");
+                int performed = Reg(cc, "performed_ba_gua_experiences");
+                var theirs = tc.Legends.Where(l => l.Name == "experienced_the_ba_gua").Select(l => (l.Text, l.Icon, l.Color)).ToList();
+                var mine = cc.Legends.Where(l => l.Name == "performed_ba_gua_experiences").Select(l => (l.Text, l.Icon, l.Color)).ToList();
+                bool tallies = tally == tallyBefore + 1 && performed == performedBefore + 1
+                               && Reg(cc, "experienced_the_ba_gua") == 50 && Reg(cc, "performed_ba_gua_experiences") == performed
+                               && theirs.SequenceEqual(new[] { ($"Experienced the Ba Gua {tally} times, assisted by {caster.CharName} ({date})", (byte)145, (byte)128) })
+                               && mine.SequenceEqual(new[] { ($"Performed {performed} Ba Gua experiences", (byte)145, (byte)128) });
+                bool casterSame = cc.Coins == 7_000 && cc.Karma == 2 && cc.Exp == casterExp && cc.MaxHp == casterVita && Lines(cOut) == ""
+                                  && cc.Mp == manaBefore - 100
+                                  && string.Join("|", cc.Legends.Where(l => l.Name != "performed_ba_gua_experiences")
+                                                                .Select(l => l.Name + ":" + l.Text)) == casterOthers
+                                  && SpellCastSupport.AetherLeft(caster, "reveal_fate") > 7_500_000 - SlackMs;
+                if (!boxOk || !ok || !tallies || !casterSame)
+                    problems.Add($"\"{want}\" [{string.Join(",", rolls)}]: box {boxOk} [{string.Join(" / ", boxes)}]; effect {ok} (armour " +
+                                 $"{tc.ArmorColor}, coins {tc.Coins}, karma {tc.Karma}, weaving {Reg(tc, "weaving")}, exp {tc.Exp} of " +
+                                 $"{prev}+{quarter}, level {tc.Level}, vita {tc.MaxHp}, lines [{lines}]); tallies {tallies} ({tallyBefore}->" +
+                                 $"{tally}, {performedBefore}->{performed}, [{string.Join(" / ", theirs)}], [{string.Join(" / ", mine)}]); " +
+                                 $"caster unchanged {casterSame} (coins {cc.Coins}, karma {cc.Karma}, exp {cc.Exp}, vita {cc.MaxHp}, mana " +
+                                 $"{manaBefore}->{cc.Mp}, lines [{Lines(cOut)}], legends [{string.Join(", ", cc.Legends.Select(l => l.Name))}])");
+            }
+            Assert.True(problems.Count == 0, string.Join("\n", problems));
+        }
+        finally { Leave(map, target, caster); }
+    }
+
+    /// <summary>The ninth outcome, a marriage's, is rolled only for a player with a partner: the server's rolls at an
+    /// unmarried player are the sign (1 to 2) and then 1 to 8; at a married one 1 to 9 (RTK <c>target.partner ~= 0</c>,
+    /// <c>Character.Spouse</c> here). Recorded at the named player's own roll. Red on the base (no roll at all).</summary>
+    [Fact]
+    public void TheNinthOutcomeIsRolledOnlyForAPlayerWithAPartner()
+    {
+        var (single, sOut, _) = Player(RevealPartnerMap, CX + 3, CY, name: Letters("Single"));
+        var (wed, wOut, _) = Player(RevealPartnerMap, CX + 3, CY + 4, name: Letters("Wed"), configure: ch => ch.Spouse = "Somebody");
+        var (caster, cOut, _) = Caster("reveal_fate", RevealPartnerMap, CX, CY);
+        try
+        {
+            var seen = new Dictionary<string, List<(int, int)>>();
+            foreach (var (who, o) in new[] { (single, sOut), (wed, wOut) })
+            {
+                var calls = new List<(int, int)>();
+                seen[who.CharName] = calls;
+                who.RollRangeForTest = (lo, hi) => { calls.Add((lo, hi)); return hi == 2 ? 2 : 1; };   // good, then the first
+                SpellCastSupport.ClearAether(caster, "reveal_fate");
+                FreeSlot(caster);
+                Reveal(caster, who, cOut, o, answer: 1);
+            }
+            var a = seen[single.CharName];
+            var b = seen[wed.CharName];
+            Assert.True(a.SequenceEqual(new[] { (1, 2), (1, 8) }) && b.SequenceEqual(new[] { (1, 2), (1, 9) }),
+                        $"single [{string.Join(", ", a)}], married [{string.Join(", ", b)}]");
+        }
+        finally { Leave(RevealPartnerMap, single, wed, caster); }
+    }
+
+    /// <summary>At level 99 the experience outcomes are a quarter of the level's span too, rounded up (the project owner's
+    /// fix: level 99 has no threshold of its own, so the span is level 98's, the last the table has), given or taken, and
+    /// never a share of what is held: the script's 25% given and 50% taken of everything held are not built. A loss bigger
+    /// than what they hold leaves 0. Red on the base, and with the script's shares.</summary>
+    [Theory]
+    [InlineData(true, 3_000_000_000u)]
+    [InlineData(false, 3_000_000_000u)]
+    [InlineData(false, 1_000u)]
+    public void AtNinetyNineExperienceIsAQuarterOfTheLevelsSpanBothWays(bool good, uint held)
+    {
+        int y = good ? CY : held > 1_000 ? CY + 6 : CY + 12;
+        var (target, tOut, tc) = Player(RevealTopMap, CX + 3, y, name: Letters("Topped"), configure: ch =>
+        {
+            ch.ClassName = "Warrior"; ch.Level = 99; ch.Exp = held;
+        });
+        var (caster, cOut, _) = Caster("reveal_fate", RevealTopMap, CX, y);
+        int path = Content.PathIdForClass("Warrior");
+        ulong span = Content.ExpToNext(path, 98) - (ulong)Content.ExpToNext(path, 97);
+        uint quarter = (uint)Math.Ceiling(span * 0.25);
+        try
+        {
+            Assert.True(span > 0 && Session.FateExpSpan(path, 99) == span, $"span {span}, at 99 {Session.FateExpSpan(path, 99)}");
+            Drive(target, good ? 2 : 1, 6);
+            Reveal(caster, target, cOut, tOut, answer: 1);
+            uint want = good ? held + quarter : held > quarter ? held - quarter : 0;
+            string outcome = good ? "You gain knowledge towards the next level." : "You lose knowledge towards the next level.";
+            Assert.True(Boxes(tOut) is [{ } b] && b.Text == outcome && tc.Exp == want && tc.Level == 99,
+                        $"boxes [{string.Join(" / ", Boxes(tOut))}], exp {held} -> {tc.Exp} (want {want}; a quarter of the span " +
+                        $"{quarter}; the script's share {(good ? Math.Ceiling(held * 0.25) : Math.Ceiling(held * 0.5))})");
+        }
+        finally { Leave(RevealTopMap, target, caster); }
+    }
+
+    /// <summary>The floors. "Your coinpurse feels lighter." at a player with less than 10,000 leaves them 0, with the line.
+    /// "You become weak and a bit faint." at a player with less than 25 base vita ends the script there, as written
+    /// (<c>if player.baseHealth &lt; 25 then return end</c>): their vita stays, no tally moves on either side and no box goes
+    /// out. Red on the base.</summary>
+    [Fact]
+    public void TheGoldAndBaseVitaFloors()
+    {
+        var (poor, pOut, pc) = Player(RevealFloorMap, CX + 3, CY, name: Letters("Purse"), configure: ch => ch.Coins = 3_000);
+        var (frail, fOut, fc) = Player(RevealFloorMap, CX + 3, CY + 4, hp: 20, maxHp: 20, name: Letters("Frail"));
+        var (caster, cOut, cc) = Caster("reveal_fate", RevealFloorMap, CX, CY);
+        try
+        {
+            Drive(poor, 1, 3);
+            Reveal(caster, poor, cOut, pOut, answer: 1);
+            SpellCastSupport.ClearAether(caster, "reveal_fate");
+            FreeSlot(caster);
+            int performed = Reg(cc, "performed_ba_gua_experiences");
+            Drive(frail, 1, 7);
+            Reveal(caster, frail, cOut, fOut, answer: 1);
+            Assert.True(pc.Coins == 0 && Lines(pOut).Contains("10,000 gold removed.") && Boxes(pOut) is [{ Text: "Your coinpurse feels lighter." }]
+                        && fc.MaxHp == 20 && Boxes(fOut).Count == 0 && Reg(fc, "experienced_the_ba_gua") == 0
+                        && Reg(cc, "performed_ba_gua_experiences") == performed && performed == 1,
+                        $"purse {pc.Coins} [{Lines(pOut)}] boxes [{string.Join(" / ", Boxes(pOut))}]; frail vita {fc.MaxHp}, boxes " +
+                        $"{Boxes(fOut).Count}, tally {Reg(fc, "experienced_the_ba_gua")}, performed {performed} -> " +
+                        $"{Reg(cc, "performed_ba_gua_experiences")}");
+        }
+        finally { Leave(RevealFloorMap, poor, frail, caster); }
+    }
+
+    /// <summary>Nothing lands unless the named player says Yes, and the cast is spent all the same (the mana and the wait go
+    /// at the name, in the script's order). "No": the Geomancer reads "&lt;player&gt; declines to have their fate
+    /// revealed."; a closed box (the 4.95 client sends nothing) or a reply that is no pick: nothing, and the Geomancer reads
+    /// nothing; a player who starts to leave, or whose session a second login replaces, before answering: their Yes lands
+    /// nothing; a Geomancer who has logged out by the Yes: nothing (e171b76's rule, kept). The player's gold, karma, armour,
+    /// legends, vita, experience, tally and the Geomancer's tally are as they were, and the player gets no box. Each roll
+    /// is driven to "Your coinpurse feels heavier.", so a landing would show. Red with <c>Session.ReceiveFate</c>'s
+    /// <c>_leaving || IsReplaced</c> test taken out ("replaced"), and with the verb's Geomancer lookup taken out
+    /// ("geomancer").</summary>
+    [Theory]
+    [InlineData("no")]
+    [InlineData("closed")]
+    [InlineData("leaving")]
+    [InlineData("replaced")]
+    [InlineData("geomancer")]
+    public void NothingLandsWithoutAYesAndTheCastIsSpent(string how)
+    {
+        int y = CY + 4 * Array.IndexOf(new[] { "no", "closed", "leaving", "replaced", "geomancer" }, how);
+        var (target, tOut, tc) = Player(RevealNoMap, CX + 3, y, name: Letters("Fated"), configure: Fated);
+        var (caster, cOut, cc) = Caster("reveal_fate", RevealNoMap, CX, y);
+        bool latched = false, casterLeft = false;
+        try
+        {
+            Drive(target, 2, 3);
+            OnOwnThread(() => { caster.Receive(SpellCastSupport.CastFrame(0)); caster.Receive(InputFrame(target.CharName)); });
+            long wait = SpellCastSupport.AetherLeft(caster, "reveal_fate");
+            uint mana = cc.Mp;
+            bool asked = Menus(tOut).Count == 1;
+            var before = Fate(tc, target);
+            tOut.Clear();
+            cOut.Clear();
+            switch (how)
+            {
+                case "no": OnOwnThread(() => target.Receive(MenuFrame(2))); break;
+                case "closed": OnOwnThread(() => target.Receive(NextFrame())); break;
+                case "geomancer": Leave(RevealNoMap, caster); casterLeft = true; OnOwnThread(() => target.Receive(MenuFrame(1))); break;
+                default:
+                    Gone(target, how, true); latched = true;
+                    OnOwnThread(() => target.Receive(MenuFrame(1)));
+                    Gone(target, how, false); latched = false;
+                    break;
+            }
+            string told = how == "no" ? $"{target.CharName} declines to have their fate revealed." : "";
+            Assert.True(asked && mana == Mana - 100 && wait > 7_500_000 - SlackMs && Fate(tc, target) == before
+                        && Boxes(tOut).Count == 0 && Reg(cc, "performed_ba_gua_experiences") == 0 && Lines(cOut) == told,
+                        $"{how}: asked {asked}, mana {mana}, wait {wait}, player {before} -> {Fate(tc, target)}, boxes " +
+                        $"{Boxes(tOut).Count}, performed {Reg(cc, "performed_ba_gua_experiences")}, caster read [{Lines(cOut)}]");
+        }
+        finally
+        {
+            if (latched) Gone(target, how, false);
+            Leave(RevealNoMap, target);
+            if (!casterLeft) Leave(RevealNoMap, caster);
+        }
+    }
+
+    /// <summary>A second Geomancer asking the same player before they answer takes the question over: the first question
+    /// is dropped (Engrave's freeAsync), and the player's Yes answers the second. The outcome is the second Geomancer's (the
+    /// legend says "assisted by" them, their tally counts); the first Geomancer has spent the mana and the wait, is told
+    /// nothing, and their tally does not move. Red on the base.</summary>
+    [Fact]
+    public void ASecondGeomancersQuestionTakesOverTheFirsts()
+    {
+        var (target, tOut, tc) = Player(RevealTwoMap, CX + 3, CY, name: Letters("Fated"), configure: Fated);
+        var (first, fOut, fc) = Caster("reveal_fate", RevealTwoMap, CX, CY);
+        var (second, sOut, sc) = Caster("reveal_fate", RevealTwoMap, CX, CY + 4);
+        try
+        {
+            Drive(target, 2, 3);
+            OnOwnThread(() => { first.Receive(SpellCastSupport.CastFrame(0)); first.Receive(InputFrame(target.CharName)); });
+            OnOwnThread(() => { second.Receive(SpellCastSupport.CastFrame(0)); second.Receive(InputFrame(target.CharName)); });
+            fOut.Clear();
+            OnOwnThread(() => target.Receive(MenuFrame(1)));
+            string date = Character.GameDate;
+            Assert.True(Menus(tOut).Count == 2 && tc.Coins == 60_000 && Reg(tc, "experienced_the_ba_gua") == 1
+                        && tc.Legends.Any(l => l.Name == "experienced_the_ba_gua"
+                                               && l.Text == $"Experienced the Ba Gua 1 times, assisted by {second.CharName} ({date})")
+                        && Reg(sc, "performed_ba_gua_experiences") == 1 && Reg(fc, "performed_ba_gua_experiences") == 0
+                        && fc.Mp == Mana - 100 && SpellCastSupport.AetherLeft(first, "reveal_fate") > 7_500_000 - SlackMs
+                        && Lines(fOut) == "",
+                        $"asked {Menus(tOut).Count}, coins {tc.Coins}, tally {Reg(tc, "experienced_the_ba_gua")}, legends " +
+                        $"[{string.Join(" / ", tc.Legends.Select(l => l.Text))}], second {Reg(sc, "performed_ba_gua_experiences")}, " +
+                        $"first {Reg(fc, "performed_ba_gua_experiences")} mana {fc.Mp} read [{Lines(fOut)}]");
+        }
+        finally { Leave(RevealTwoMap, target, first, second); }
+    }
+
+    /// <summary>A GM's cast arms no wait, as the script sets its aethers to 0 for one (:27-29); the mana is still taken and
+    /// the named player still asked. Red on the base.</summary>
+    [Fact]
+    public void AGmsRevealFateArmsNoWait()
+    {
+        lock (TestProcessState.Gate)
+        {
+            Directory.CreateDirectory(TestProcessState.StateDirectory);
+            File.WriteAllText(Path.Combine(TestProcessState.StateDirectory, "gm_accounts.txt"), GmName + "\n");
+            StaffAccounts.Load();
+        }
+        var (target, tOut, _) = Player(RevealGmMap, CX + 3, CY, name: Letters("Fated"));
+        var (gm, _, gc) = Caster("reveal_fate", RevealGmMap, CX, CY, name: GmName);
+        try
+        {
+            OnOwnThread(() => { gm.Receive(SpellCastSupport.CastFrame(0)); gm.Receive(InputFrame(target.CharName)); });
+            long wait = SpellCastSupport.AetherLeft(gm, "reveal_fate");
+            Assert.True(StaffAccounts.IsGm(GmName) && wait == 0 && gc.Mp == Mana - 100 && Menus(tOut).Count == 1,
+                        $"gm {StaffAccounts.IsGm(GmName)}, wait {wait}, mana {gc.Mp}, asked {Menus(tOut).Count}");
+        }
+        finally { Leave(RevealGmMap, target, gm); }
+    }
+
+    /// <summary>The 7,500 s wait refuses a second cast, and survives a relog through the saved waits (#430): after the
+    /// Geomancer logs out (the real teardown) and back in (the saved row, restored as the arrival restores it), a cast says
+    /// "Reveal fate isn't ready yet.", asks nothing and spends nothing, with the time it had left. Red on the base (generic:
+    /// no wait).</summary>
+    [Fact]
+    public void TheWaitRefusesASecondCastAndSurvivesARelog()
+    {
+        var (target, tOut, _) = Player(RevealRelogMap, CX + 3, CY, name: Letters("Fated"));
+        var (caster, cOut, cc) = Caster("reveal_fate", RevealRelogMap, CX, CY);
+        Session? back = null;
+        try
+        {
+            OnOwnThread(() => { caster.Receive(SpellCastSupport.CastFrame(0)); caster.Receive(InputFrame(target.CharName)); });
+            cOut.Clear();
+            FreeSlot(caster);
+            OnOwnThread(() => caster.Receive(SpellCastSupport.CastFrame(0)));
+            string again = Lines(cOut);
+            int againBoxes = Boxes(cOut).Count;
+            long before = SpellCastSupport.AetherLeft(caster, "reveal_fate");
+            LogOut(caster);
+            RecordingOutbound backOut;
+            Character row;
+            (back, backOut, row) = LogIn(cc.Name, RevealRelogMap);
+            long after = SpellCastSupport.AetherLeft(back, "reveal_fate");
+            uint mana = row.Mp;
+            OnOwnThread(() => back.Receive(SpellCastSupport.CastFrame(0)));
+            Assert.True(again == "Reveal fate isn't ready yet." && againBoxes == 0 && before > 7_500_000 - SlackMs
+                        && after > before - SlackMs && after <= before
+                        && Lines(backOut) == "Reveal fate isn't ready yet." && Boxes(backOut).Count == 0 && row.Mp == mana,
+                        $"again [{again}] boxes {againBoxes}; wait {before} -> {after} after the relog; then [{Lines(backOut)}] " +
+                        $"boxes {Boxes(backOut).Count}, mana {mana} -> {row.Mp}");
+        }
+        finally
+        {
+            if (back is not null) Leave(RevealRelogMap, back);
+            Leave(RevealRelogMap, target, caster);
+        }
+    }
+
+    /// <summary>Each of Reveal fate's outcomes that writes the player's own fields directly (the war paint, the creative
+    /// duration, the gold, the karma, the experience, the base vita) does it inside that player's own monitor, even called
+    /// from another session's thread: with the player resolved by name, the outcome's primitive, run under the caster's
+    /// monitor, waits while another thread holds the player's, and the player is untouched, in both <c>StateRank</c>
+    /// orders. (In the spell the answer runs on the player's own thread, which holds that monitor already; three outcomes,
+    /// the dispel, the legends and the crafting key, also enter it further in.) Red with <c>Session.ReceiveFate</c>'s
+    /// monitor entry taken out (Release).</summary>
+    [Theory]
+    [InlineData("armour", true)] [InlineData("armour", false)]
+    [InlineData("creative", true)] [InlineData("creative", false)]
+    [InlineData("gold", true)] [InlineData("gold", false)]
+    [InlineData("karma", true)] [InlineData("karma", false)]
+    [InlineData("exp", true)] [InlineData("exp", false)]
+    [InlineData("vita", true)] [InlineData("vita", false)]
+    public void EachFateOutcomeWritesInsideTheNamedPlayersMonitor(string outcome, bool casterRanksFirst)
+    {
+        int y = 4 + 3 * (Interlocked.Increment(ref _serial) % 30);
+        Session caster, target;
+        Character tc;
+        if (casterRanksFirst)
+        {
+            (caster, _, _) = Caster("reveal_fate", FateHeldMap, CX, y);
+            (target, _, tc) = Player(FateHeldMap, CX + 1, y, name: Letters("Held"), configure: Fated);
+        }
+        else
+        {
+            (target, _, tc) = Player(FateHeldMap, CX + 1, y, name: Letters("Held"), configure: Fated);
+            (caster, _, _) = Caster("reveal_fate", FateHeldMap, CX, y);
+        }
+        Assert.Equal(casterRanksFirst, caster.StateRank < target.StateRank);
+        var fate = Content.SpellByKey("reveal_fate")!;
+        caster.WithState(() => Assert.True(caster.LuaResolveNamedPcTarget(fate, target.CharName)));
+        (uint coins, double karma, byte armour, uint vita, uint exp) before = default;
+        target.WithState(() => before = (tc.Coins, tc.Karma, tc.ArmorColor, tc.MaxHp, tc.Exp));
+        bool Untouched() => (tc.Coins, tc.Karma, tc.ArmorColor, tc.MaxHp, tc.Exp) == before
+                            && !((Dictionary<string, long>)StatusFlagsField.GetValue(target)!).ContainsKey("creative");
+        var run = new HeldRun();
+        try
+        {
+            WhileAnotherThreadHolds(run, target, () => caster.WithState(() =>
+            {
+                bool landed = outcome switch
+                {
+                    "armour" => caster.LuaTargetArmorColor(5),
+                    "creative" => caster.LuaTargetDuration("creative", 28_800_000),
+                    "gold" => caster.LuaTargetGold(10_000, "10,000 gold added."),
+                    "karma" => caster.LuaTargetKarma(0.25),
+                    "exp" => caster.LuaTargetExp(0.25, "You have gained some experience!"),
+                    _ => caster.LuaTargetBaseVita(25),
+                };
+                Assert.True(landed, $"{outcome} did not land");
+            }), untouched: Untouched);
+            Assert.Null(run.HolderFault);
+            Assert.Null(run.ActorFault);
+            Assert.False(run.FinishedWhileHeld, $"{outcome} finished while another thread held the player's monitor");
+            Assert.True(run.UntouchedWhileHeld, $"{outcome} landed while another thread held the player's monitor");
+            bool after = false;
+            target.WithState(() => after = !Untouched());
+            Assert.True(after, $"{outcome} never landed");
+        }
+        finally { if (run.Settled) Leave(FateHeldMap, caster, target); }
+    }
+
+    /// <summary>The named player's answer writes the Geomancer only inside the Geomancer's own monitor: the "Performed"
+    /// tally after a Yes and the "declines" line after a No. While another thread holds the Geomancer's monitor, the
+    /// player's answer (on the player's own thread) waits, and the Geomancer's tally and lines are as they were; once it is
+    /// let go, they land. In both <c>StateRank</c> orders. Red with <c>Session.ReceiveMarkCount</c>'s or
+    /// <c>Session.LuaTellTargetLine</c>'s monitor entry taken out.</summary>
+    [Theory]
+    [InlineData(true, true)] [InlineData(true, false)]
+    [InlineData(false, true)] [InlineData(false, false)]
+    public void TheAnswerWritesTheGeomancerInsideTheirOwnMonitor(bool yes, bool casterRanksFirst)
+    {
+        int y = 4 + 3 * (Interlocked.Increment(ref _serial) % 30);
+        Session caster, target;
+        RecordingOutbound cOut;
+        Character cc;
+        if (casterRanksFirst)
+        {
+            (caster, cOut, cc) = Caster("reveal_fate", GeoHeldMap, CX, y);
+            (target, _, _) = Player(GeoHeldMap, CX + 1, y, name: Letters("Held"), configure: Fated);
+        }
+        else
+        {
+            (target, _, _) = Player(GeoHeldMap, CX + 1, y, name: Letters("Held"), configure: Fated);
+            (caster, cOut, cc) = Caster("reveal_fate", GeoHeldMap, CX, y);
+        }
+        Assert.Equal(casterRanksFirst, caster.StateRank < target.StateRank);
+        var run = new HeldRun();
+        try
+        {
+            Drive(target, 2, 3);
+            OnOwnThread(() => { caster.Receive(SpellCastSupport.CastFrame(0)); caster.Receive(InputFrame(target.CharName)); });
+            cOut.Clear();
+            WhileAnotherThreadHolds(run, caster, () => target.Receive(MenuFrame(yes ? (byte)1 : (byte)2)),
+                                    untouched: () => Reg(cc, "performed_ba_gua_experiences") == 0 && Lines(cOut) == "");
+            Assert.Null(run.HolderFault);
+            Assert.Null(run.ActorFault);
+            Assert.False(run.FinishedWhileHeld, "the answer finished while another thread held the Geomancer's monitor");
+            Assert.True(run.UntouchedWhileHeld, "the Geomancer was written while another thread held their monitor");
+            Assert.True(yes ? Reg(cc, "performed_ba_gua_experiences") == 1
+                            : Lines(cOut) == $"{target.CharName} declines to have their fate revealed.",
+                        $"after: performed {Reg(cc, "performed_ba_gua_experiences")}, read [{Lines(cOut)}]");
+        }
+        finally { if (run.Settled) Leave(GeoHeldMap, caster, target); }
+    }
+
+    /// <summary>A Warrior with a weaving progress of 20 and 50,000 gold, so every good outcome changes something a fact can
+    /// read.</summary>
+    private static void Fated(Character ch)
+    {
+        ch.ClassName = "Warrior";
+        ch.Coins = 50_000;
+        QuestState.Over(ch, QuestState.Registry).Set("weaving", 20);
+    }
+
+    /// <summary>What a fate could change on the player, read inside their monitor.</summary>
+    private static string Fate(Character c, Session s)
+    {
+        string v = "";
+        s.WithState(() => v = $"coins {c.Coins} karma {c.Karma} armour {c.ArmorColor} legends {c.Legends.Count} vita {c.MaxHp} " +
+                              $"exp {c.Exp} tally {Reg(c, "experienced_the_ba_gua")} weaving {Reg(c, "weaving")} creative " +
+                              $"{((Dictionary<string, long>)StatusFlagsField.GetValue(s)!).ContainsKey("creative")}");
+        return v;
+    }
+
+    /// <summary>The named player's next rolls (<c>Session.RollRangeForTest</c>), in order; past them, the low end.</summary>
+    private static void Drive(Session s, params int[] rolls)
+    {
+        var q = new Queue<int>(rolls);
+        s.RollRangeForTest = (lo, hi) => q.Count > 0 ? q.Dequeue() : lo;
+    }
+
+    /// <summary>A whole Reveal fate: the cast and the name on the Geomancer's thread, then the named player's answer
+    /// (<paramref name="answer"/>, 1 Yes, 2 No) on theirs; the two recorders cleared before the answer, so they hold
+    /// only what it caused.</summary>
+    private static void Reveal(Session caster, Session target, RecordingOutbound cOut, RecordingOutbound tOut, byte answer)
+    {
+        OnOwnThread(() => { caster.Receive(SpellCastSupport.CastFrame(0)); caster.Receive(InputFrame(target.CharName)); });
+        cOut.Clear();
+        tOut.Clear();
+        OnOwnThread(() => target.Receive(MenuFrame(answer)));
     }
 
     // ===== the recognitions =====================================================================================
@@ -1132,11 +1719,12 @@ public sealed class GeomancerSpellTests
         finally { Leave(StandInMap, target, caster); }
     }
 
-    /// <summary>The Geomancer teacher sells fourteen at their scripts' prices: Read karma from 60, Hailstorm from 64, the
-    /// rest from 99, Earths Spite at mark 1 only; Stone Casing, with no script, and Reveal fate, kept off by the project
-    /// owner, are not sold. Red without the price rows: two.</summary>
+    /// <summary>The Geomancer teacher sells fifteen at their scripts' prices: Read karma from 60, Hailstorm from 64, the
+    /// rest from 99, Earths Spite at mark 1 only; Stone Casing, with no script, is not sold. Reveal fate is sold at its
+    /// script's price (the project owner's "Fate rolls the sign", 2026-11-30): level 99, 50,000 gold, one Surge and one Ju
+    /// jak key (<c>requirements</c>, :299-305), both items Items.csv has. Red without its learn row.</summary>
     [Fact]
-    public void TheGeomancerTeacherSellsFourteen()
+    public void TheGeomancerTeacherSellsFifteen()
     {
         int path = Content.PathIdForClass("Geomancer");
         Assert.Equal(16, path);
@@ -1144,11 +1732,15 @@ public sealed class GeomancerSpellTests
             .OrderBy(s => s.Key, StringComparer.Ordinal).Select(s => $"{s.Key}:{s.Level}"));
         Assert.Equal("balance_recognition:99 create_green_potion:99 earths_spite:99 elemental_mastery:99 elementalists_mark:99 exhume:99 " +
                      "good_earth:99 hailstorm:64 honor_of_the_three_sects:99 ice_bombardment:99 inner_sect_recognition:99 " +
-                     "neutrality_recognition:99 read_karma_geomancer:60 soften_skin:99", Sold(99, Content.MaxMark));
+                     "neutrality_recognition:99 read_karma_geomancer:60 reveal_fate:99 soften_skin:99", Sold(99, Content.MaxMark));
         Assert.DoesNotContain("earths_spite", Sold(99, 0));
         Assert.Equal("read_karma_geomancer:60", Sold(63, Content.MaxMark));
         Assert.Null(Content.LearnCostFor(Content.SpellByKey("stone_casing")!, path));
-        Assert.Null(Content.LearnCostFor(Content.SpellByKey("reveal_fate")!, path));
+        var price = Content.LearnCostFor(Content.SpellByKey("reveal_fate")!, path);
+        Assert.True(price is { Level: 99, Gold: 50_000 } && price.Items.OrderBy(i => i.Item, StringComparer.Ordinal)
+                        .SequenceEqual(new[] { ("ju_jak_key", 1), ("surge", 1) })
+                    && Content.ItemByKey("surge") is not null && Content.ItemByKey("ju_jak_key") is not null,
+                    $"price {price?.Level} {price?.Gold} [{string.Join(", ", price?.Items ?? Array.Empty<(string, int)>())}]");
     }
 
     // ===== helpers ==============================================================================================
@@ -1392,9 +1984,10 @@ public sealed class GeomancerSpellTests
     /// <summary>A level-99 Geomancer at (<paramref name="x"/>, <paramref name="y"/>) facing east, with <paramref name="key"/>
     /// in slot 0 of the book, 10,000 vita, on the map's own size (a wide one for a content-free map).</summary>
     private (Session session, RecordingOutbound outbound, Character c) Caster(string key, ushort map, int x, int y,
-                                                                            uint mana = Mana, Action<Character>? configure = null)
+                                                                            uint mana = Mana, Action<Character>? configure = null,
+                                                                            string? name = null)
     {
-        var made = _fx.PlayerWith(Letters("Geomancer"), ch =>
+        var made = _fx.PlayerWith(name ?? Letters("Geomancer"), ch =>
         {
             ch.ClassName = "Geomancer";
             ch.Level = 99;
@@ -1427,6 +2020,26 @@ public sealed class GeomancerSpellTests
     private void Leave(ushort map, params Session[] sessions)
     {
         foreach (var s in sessions) _fx.World.LeaveMap(s, map);
+    }
+
+    /// <summary>The logout: the real teardown, which leaves the map and writes the row, on a thread of its own as the
+    /// read loop's exit runs it (<c>SpellWaitRelogTests</c>' shape).</summary>
+    private static void LogOut(Session s) => OnOwnThread(() => s.WithState(() => TearDown.Invoke(s, null)));
+
+    /// <summary>A login: the saved row loaded from the store, a fresh session built from it, its timed effects and waits
+    /// restored as the arrival restores them right after the load, and the session on <paramref name="map"/>
+    /// (<c>SpellWaitRelogTests</c>' shape). The recorder is cleared.</summary>
+    private (Session session, RecordingOutbound outbound, Character row) LogIn(string name, ushort map)
+    {
+        var load = _fx.Store.Load(name);
+        Assert.Equal(CharacterLoadStatus.Ok, load.Status);
+        var row = load.Character!;
+        var o = new RecordingOutbound($"recorder:{name}:back");
+        var s = new Session(o, 2005, _fx.Store, _fx.World, row);
+        s.WithState(() => RestoreMi.Invoke(s, null));
+        _fx.World.EnterMap(s, map);
+        o.Clear();
+        return (s, o, row);
     }
 
     // ---- the held-monitor run (MonkSpellTests' shape) -----------------------------------------------------------------
