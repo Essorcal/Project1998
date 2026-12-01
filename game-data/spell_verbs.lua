@@ -4133,7 +4133,9 @@ end
 -- GM: the script's aethers = 0, :27-29), before the question: so a "No", an unanswered question or a player who leaves
 -- costs the cast, and a Geomancer cannot ask player after player. The question goes to the named player as Engrave's
 -- offer does (ctx:menuTarget: their waiting conversation dropped, the menu on their own entity id, no portrait),
--- "<Geomancer> offers to reveal your fate. Do you accept?", Yes or No; their answer runs reveal_fate_answer on THEIR
+-- "<Geomancer> offers to reveal your fate. Do you accept?", No then Yes (No first: the 4.95 client's menu reply names no
+-- box, so a first pick already on its way to a box this question replaces is taken as the answer, and it should decline,
+-- not accept; #431's review, hunt 1); their answer runs reveal_fate_answer on THEIR
 -- session with the Geomancer's name carried. The Geomancer is told nothing more (RTK tells the caster nothing).
 local FATE_YES, FATE_NO = "Yes", "No"
 
@@ -4145,7 +4147,7 @@ function verbs.reveal_fate_named(ctx, row)
   if ctx.targetIsSelf then ctx:dialog("You cannot reveal your own fate.", ANGEL_LOOK, ANGEL_COLOR); return false end
   ctx:debitMana(row.mana or 0)
   if (row.duration or 0) > 0 and not ctx.isGm then ctx:setCooldown(ctx.spellKey, row.duration) end
-  ctx:menuTarget(ctx.name .. " offers to reveal your fate. Do you accept?", FATE_YES .. "|" .. FATE_NO,
+  ctx:menuTarget(ctx.name .. " offers to reveal your fate. Do you accept?", FATE_NO .. "|" .. FATE_YES,
                  "reveal_fate_answer", ctx.name)
   return true
 end
@@ -4171,6 +4173,9 @@ local FATE_FRIENDS = "needs_to_work_on_relationships|proven_to_be_good_friend"
 local FATE_MARRIAGES = "married_for_items|married_for_power|married_for_money|married_for_love"
 local FATE_CREATIVE_MS = 28800000                                 -- setDuration("creative", 28800000): 8 hours
 local FATE_DISPEL_ANIM, FATE_DISPEL_SOUND = 10, 34                -- Spells/NPCs/dispell.lua: sendAnimation(10), playSound(34)
+-- The dispel's flushDuration() ends every duration of dispel level 0 or less, this spell's own "creative" among them;
+-- here "creative" is a status flag the shared flush leaves, so the outcome names it (#431's review, F1).
+local FATE_DISPEL_ENDS = "creative"
 local FATE_EXP = 0.25                                             -- below 99: a quarter of the level's span, both ways
 local FATE_EXP_TOP_GAIN, FATE_EXP_TOP_LOSS = 0.25, 0.5            -- at 99: of everything held (:187, :206)
 local function fate_marriage(text, key) return function(ctx) return ctx:legendTarget(FATE_MARRIAGES, key, text, 6, 1) end end
@@ -4181,7 +4186,7 @@ local FATE_OUTCOME = {
   ["You feel that people do not notice you."] = function(ctx) return ctx:targetArmorColor(0) end,
   ["You feel creative."] = function(ctx) return ctx:targetDuration("creative", FATE_CREATIVE_MS) end,
   ["You lose your train of thought and fail to be creative."] =
-    function(ctx) return ctx:dispelTarget(FATE_DISPEL_ANIM, FATE_DISPEL_SOUND) end,
+    function(ctx) return ctx:dispelTarget(FATE_DISPEL_ANIM, FATE_DISPEL_SOUND, FATE_DISPEL_ENDS) end,
   ["Your coinpurse feels heavier."] = function(ctx) return ctx:targetGold(10000, "10,000 gold added.") end,
   ["Your coinpurse feels lighter."] = function(ctx) return ctx:targetGold(-10000, "10,000 gold removed.") end,
   ["The gods smile upon you."] = function(ctx) return ctx:addTargetKarma(0.25) end,

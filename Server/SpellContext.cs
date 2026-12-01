@@ -1194,9 +1194,11 @@ public sealed class SpellContext
     public bool targetArmorColor(double color) => _s.LuaTargetArmorColor((int)color);
     /// <summary>The named duration <paramref name="key"/> on them for <paramref name="ms"/> (RTK <c>target:setDuration</c>).</summary>
     public bool targetDuration(string key, double ms) => _s.LuaTargetDuration(key, (int)ms);
-    /// <summary>The flush a won Dispell makes on them, then <paramref name="anim"/> and <paramref name="sound"/> over them (RTK
-    /// <c>dispell.cast(target)</c>).</summary>
-    public bool dispelTarget(double anim, double sound) => _s.LuaDispelTarget((int)anim, (int)sound);
+    /// <summary>The flush a won Dispell makes on them, and the named durations in <paramref name="endFlags"/> ('|' between
+    /// them) ended with it, then <paramref name="anim"/> and <paramref name="sound"/> over them (RTK
+    /// <c>dispell.cast(target)</c>, whose flushDuration() ends Reveal fate's <c>creative</c> too).</summary>
+    public bool dispelTarget(double anim, double sound, string endFlags = "") =>
+        _s.LuaDispelTarget((int)anim, (int)sound, endFlags);
     /// <summary>Their coins <paramref name="delta"/>, never below 0, then <paramref name="line"/>.</summary>
     public bool targetGold(double delta, string line) => _s.LuaTargetGold((long)delta, line);
     /// <summary>Their karma <paramref name="delta"/> (a negative one taken), with the karma graphic and RTK's line (addKarma,

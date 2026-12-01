@@ -5517,9 +5517,26 @@ public sealed partial class Session
     /// <summary>Reveal fate's dispel (<c>ctx:dispelTarget</c>; RTK <c>Spells/NPCs/dispell.lua</c> on the player:
     /// <c>flushDuration()</c>, <c>sendStatus()</c>, graphic 10, sound 34): inside their own monitor, the flush a won
     /// Dispell makes (<see cref="ReceiveFlush"/>, the holds too, as the poet's Dispell passes), then
-    /// <paramref name="anim"/> and <paramref name="sound"/> over them. False with no target, or one gone.</summary>
-    internal bool LuaDispelTarget(int anim, int sound) =>
-        _pcSpellTarget?.ReceiveFate(s => { s.ReceiveFlush(endHolds: true); s.BroadcastFx(s._char.Id, anim, sound); }) ?? false;
+    /// <paramref name="anim"/> and <paramref name="sound"/> over them. False with no target, or one gone.
+    /// <para>The named durations in <paramref name="endFlags"/> ('|' between them) end too, in the same section: RTK's
+    /// <c>flushDuration()</c> with no argument ends every duration of dispel level 0 or less
+    /// (<c>rtk/src/map/sl.c:6457</c>), Reveal fate's own <c>creative</c> among them (Spells.csv's <c>creative</c>,
+    /// dispel level 0), but the shared flush here leaves the status-flag store alone, where
+    /// <see cref="LuaTargetDuration"/> keeps <c>creative</c> (#431's review, F1). Only the flags this outcome names end:
+    /// what any other dispel clears is unchanged.</para></summary>
+    internal bool LuaDispelTarget(int anim, int sound, string? endFlags = null)
+    {
+        var flags = (endFlags ?? "").Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        return _pcSpellTarget?.ReceiveFate(s =>
+        {
+            s.ReceiveFlush(endHolds: true);
+            s.AssertStateHeld("_statusFlags");
+            bool ended = false;
+            foreach (var key in flags) ended |= s._statusFlags.Remove(key);
+            if (ended) s.MarkDirty();
+            s.BroadcastFx(s._char.Id, anim, sound);
+        }) ?? false;
+    }
 
     /// <summary>Reveal fate's purse (<c>ctx:targetGold</c>; RTK <c>reveal_fate.lua:127-138</c>, on the target): their coins
     /// <paramref name="delta"/>, never below 0 (the script sets 0 under 10,000), then the status and
