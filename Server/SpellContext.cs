@@ -1206,9 +1206,11 @@ public sealed class SpellContext
     /// <paramref name="above"/> takes <paramref name="delta"/>, and they read <paramref name="linePrefix"/> and the key.</summary>
     public bool targetCraft(string keys, double above, double delta, string linePrefix) =>
         _s.LuaTargetCraft(keys, (int)above, (int)delta, linePrefix);
-    /// <summary><paramref name="fraction"/> of their level's span (level 98's at 99), rounded up, given (positive) or taken
-    /// (negative, never below 0), then <paramref name="line"/>.</summary>
-    public bool targetExp(double fraction, string line) => _s.LuaTargetExp(fraction, line);
+    /// <summary>Below 99, <paramref name="bandFraction"/> of their level's span; at 99, <paramref name="topFraction"/> of
+    /// the experience they hold (RTK's script); rounded up, given (positive) or taken (negative, never below 0), then
+    /// <paramref name="line"/>.</summary>
+    public bool targetExp(double bandFraction, double topFraction, string line) =>
+        _s.LuaTargetExp(bandFraction, topFraction, line);
     /// <summary>Their base vita <paramref name="delta"/>; a loss their base vita cannot cover changes nothing and answers
     /// false, as the script returns there.</summary>
     public bool targetBaseVita(double delta) => _s.LuaTargetBaseVita((int)delta);

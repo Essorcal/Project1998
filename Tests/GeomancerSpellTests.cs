@@ -23,7 +23,7 @@ namespace Tests;
 /// <c>read_karma</c>); Good earth's trap is <c>World</c>'s (the Good earth block) and <c>Session.SpringGoodEarth</c>.</para>
 ///
 /// <para>Every cast is the real 0x0F frame through <c>Session.Receive</c>, by a fresh level-99 Geomancer facing east, on
-/// content-free maps 63700-63736 (no Maps.csv row: no terrain, PvP off) and on Frosted Arena (3049), a PvP map no other
+/// content-free maps 63700-63737 (no Maps.csv row: no terrain, PvP off) and on Frosted Arena (3049), a PvP map no other
 /// class's facts use. A player steps on a trap by a real walk frame; a creature by the mob tick's committed step. A menu, an
 /// input box or a box is answered from a thread of its own with no synchronisation context, as a read loop answers it, so the
 /// step resumes inline as on the server.</para>
@@ -39,7 +39,7 @@ public sealed class GeomancerSpellTests
                          EarthMap = 63721, EarthBeatMap = 63722, EarthStepMap = 63723, EarthCreatureMap = 63724,
                          GoneMap = 63725, SoftenMap = 63726, SoftenRefuseMap = 63727, StandInMap = 63728, InnerBoxMap = 63729,
                          RevealPartnerMap = 63730, RevealNoMap = 63731, RevealTwoMap = 63732, RevealGmMap = 63733,
-                         RevealRelogMap = 63734, FateHeldMap = 63735, GeoHeldMap = 63736, Arena = 3049;
+                         RevealRelogMap = 63734, FateHeldMap = 63735, GeoHeldMap = 63736, RevealSpanMap = 63737, Arena = 3049;
     private const ushort CX = 30, CY = 30;
     private const uint Mana = 400_000, Hp = 10_000;
 
@@ -87,9 +87,9 @@ public sealed class GeomancerSpellTests
     // ===== Reveal fate ==========================================================================================
 
     // The project owner's "Fate rolls the sign" (2026-11-30): the named player is asked and must accept, the server rolls
-    // the sign 50/50, every outcome lands on them at RTK's sizes, experience is a quarter of the level's span at every
-    // level including 99, and it is sold at the script's price. Each roll is driven (Session.RollRangeForTest on the
-    // named player, whose answer rolls), never sampled.
+    // the sign 50/50, every outcome lands on them at RTK's sizes (experience at 99 as RTK too: the project owner's "As
+    // RTK", 2026-12-01), and it is sold at the script's price. Each roll is driven (Session.RollRangeForTest on the named
+    // player, whose answer rolls), never sampled.
 
     private static readonly string[] FatePositive =
     {
@@ -327,37 +327,73 @@ public sealed class GeomancerSpellTests
         finally { Leave(RevealPartnerMap, single, wed, caster); }
     }
 
-    /// <summary>At level 99 the experience outcomes are a quarter of the level's span too, rounded up (the project owner's
-    /// fix: level 99 has no threshold of its own, so the span is level 98's, the last the table has), given or taken, and
-    /// never a share of what is held: the script's 25% given and 50% taken of everything held are not built. A loss bigger
-    /// than what they hold leaves 0. Red on the base, and with the script's shares.</summary>
+    /// <summary>At level 99 the experience outcomes are the script's (the project owner's "As RTK", 2026-12-01), on the
+    /// named player who accepted: 25% of everything they hold given (<c>reveal_fate.lua:186-188</c>) and 50% taken
+    /// (<c>:205-212</c>), each rounded up, the loss never below 0 (1 held loses its rounded-up half and leaves 0). A gain
+    /// that would pass the top of the experience field stops at 4,294,967,295 with the award path's own line, "You cannot
+    /// gain any more experience until you sell some." (<c>Session.AwardExp</c>, RTK's cap), the level kept. Red with the
+    /// level-98 span rule at 99, the first build's.</summary>
     [Theory]
     [InlineData(true, 3_000_000_000u)]
     [InlineData(false, 3_000_000_000u)]
-    [InlineData(false, 1_000u)]
-    public void AtNinetyNineExperienceIsAQuarterOfTheLevelsSpanBothWays(bool good, uint held)
+    [InlineData(false, 1_001u)]
+    [InlineData(false, 1u)]
+    [InlineData(true, 4_000_000_000u)]
+    public void AtNinetyNineExperienceIsTheScriptsShareOfWhatIsHeld(bool good, uint held)
     {
-        int y = good ? CY : held > 1_000 ? CY + 6 : CY + 12;
+        int y = CY + 4 * (Interlocked.Increment(ref _serial) % 15);
         var (target, tOut, tc) = Player(RevealTopMap, CX + 3, y, name: Letters("Topped"), configure: ch =>
         {
             ch.ClassName = "Warrior"; ch.Level = 99; ch.Exp = held;
         });
         var (caster, cOut, _) = Caster("reveal_fate", RevealTopMap, CX, y);
-        int path = Content.PathIdForClass("Warrior");
-        ulong span = Content.ExpToNext(path, 98) - (ulong)Content.ExpToNext(path, 97);
-        uint quarter = (uint)Math.Ceiling(span * 0.25);
         try
         {
-            Assert.True(span > 0 && Session.FateExpSpan(path, 99) == span, $"span {span}, at 99 {Session.FateExpSpan(path, 99)}");
             Drive(target, good ? 2 : 1, 6);
             Reveal(caster, target, cOut, tOut, answer: 1);
-            uint want = good ? held + quarter : held > quarter ? held - quarter : 0;
+            ulong share = (ulong)Math.Ceiling(held * (good ? 0.25 : 0.5));
+            uint want = good ? (uint)Math.Min(held + share, uint.MaxValue) : share >= held ? 0 : held - (uint)share;
+            bool capped = good && held + share >= uint.MaxValue;
             string outcome = good ? "You gain knowledge towards the next level." : "You lose knowledge towards the next level.";
-            Assert.True(Boxes(tOut) is [{ } b] && b.Text == outcome && tc.Exp == want && tc.Level == 99,
-                        $"boxes [{string.Join(" / ", Boxes(tOut))}], exp {held} -> {tc.Exp} (want {want}; a quarter of the span " +
-                        $"{quarter}; the script's share {(good ? Math.Ceiling(held * 0.25) : Math.Ceiling(held * 0.5))})");
+            string line = good ? (capped ? "You cannot gain any more experience until you sell some." : $"{share:N0} experience!")
+                               : "You have lost some experience!";
+            Assert.True(Boxes(tOut) is [{ } b] && b.Text == outcome && tc.Exp == want && tc.Level == 99 && Lines(tOut).Contains(line),
+                        $"boxes [{string.Join(" / ", Boxes(tOut))}], exp {held} -> {tc.Exp} (want {want}, share {share}), " +
+                        $"level {tc.Level}, lines [{Lines(tOut)}]");
         }
         finally { Leave(RevealTopMap, target, caster); }
+    }
+
+    /// <summary>At level 98 (and below) the experience outcomes are a quarter of the level's span, rounded up, both ways,
+    /// never a share of what is held (RTK <c>reveal_fate.lua:178-185</c>, :193-204). Red with the share rule at every
+    /// level.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AtNinetyEightExperienceIsAQuarterOfTheLevelsSpan(bool good)
+    {
+        int path = Content.PathIdForClass("Warrior");
+        uint prev = Content.ExpToNext(path, 97), here = Content.ExpToNext(path, 98);
+        uint quarter = (uint)Math.Ceiling((here - prev) * 0.25);
+        uint held = prev + quarter + 1;
+        int y = good ? CY : CY + 6;
+        var (target, tOut, tc) = Player(RevealSpanMap, CX + 3, y, name: Letters("Nearly"), configure: ch =>
+        {
+            ch.ClassName = "Warrior"; ch.Level = 98; ch.Exp = held;
+        });
+        var (caster, cOut, _) = Caster("reveal_fate", RevealSpanMap, CX, y);
+        try
+        {
+            Assert.True(quarter > 0 && Session.FateExpSpan(path, 98) == here - prev && Session.FateExpSpan(path, 99) == 0,
+                        $"span 98 {Session.FateExpSpan(path, 98)} (want {here - prev}), at 99 {Session.FateExpSpan(path, 99)}");
+            Drive(target, good ? 2 : 1, 6);
+            Reveal(caster, target, cOut, tOut, answer: 1);
+            uint want = good ? held + quarter : held - quarter;
+            Assert.True(tc.Exp == want && tc.Level == 98,
+                        $"exp {held} -> {tc.Exp} (want {want}; a quarter of the span {quarter}; the share of what is held " +
+                        $"{(good ? Math.Ceiling(held * 0.25) : Math.Ceiling(held * 0.5))}), level {tc.Level}");
+        }
+        finally { Leave(RevealSpanMap, target, caster); }
     }
 
     /// <summary>The floors. "Your coinpurse feels lighter." at a player with less than 10,000 leaves them 0, with the line.
@@ -585,7 +621,7 @@ public sealed class GeomancerSpellTests
                     "creative" => caster.LuaTargetDuration("creative", 28_800_000),
                     "gold" => caster.LuaTargetGold(10_000, "10,000 gold added."),
                     "karma" => caster.LuaTargetKarma(0.25),
-                    "exp" => caster.LuaTargetExp(0.25, "You have gained some experience!"),
+                    "exp" => caster.LuaTargetExp(0.25, 0.25, "You have gained some experience!"),
                     _ => caster.LuaTargetBaseVita(25),
                 };
                 Assert.True(landed, $"{outcome} did not land");

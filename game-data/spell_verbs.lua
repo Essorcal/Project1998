@@ -3738,8 +3738,8 @@ end
 -- dummy_skeleton and dummy_dragon); and the recognitions' Remove ("From the target": it takes the mark off the named
 -- player, and Honor of the Three Sects counts the named player's tally). Reveal fate works as the project owner chose on
 -- 2026-11-30 ("Fate rolls the sign", replacing 2026-11-16's "Keep it off"): the named player is asked and must accept,
--- the server rolls the good or bad sign, every outcome lands on that player, and experience is a quarter of the level's
--- span at every level, 99 included (see verbs.reveal_fate). The verbs here are Reveal fate, Exhume, GreenPotion,
+-- the server rolls the good or bad sign, and every outcome lands on that player, at the script's sizes (experience at 99
+-- as RTK, 2026-12-01; see verbs.reveal_fate). The verbs here are Reveal fate, Exhume, GreenPotion,
 -- Elemental mastery, the five recognitions, Good earth and Soften skin (Earths Spite is Soften skin's body under its own
 -- key); Read karma is Diviner's read_karma verb (Geomancer's read_karma.lua is that script under its own key); Hailstorm
 -- and Ice bombardment are #390's splash_strike rows. Stone Casing has no script and stays as it is. Each verb is bound by
@@ -4111,10 +4111,10 @@ end
 -- three steps, because it waits twice (the Geomancer's name, then the named player's answer). Fixes of the script, each
 -- the project owner's: no "Complete but disabled." box (:15); the named player is asked and must accept; the server rolls
 -- the sign, 50/50, where the script asks the Geomancer ("Greetings Geomancer. How is the Chi aligned here?", :51-55, not
--- sent); every outcome lands on the named player, where half the script's are written on the caster (`player.`, :128-268);
--- experience is a quarter of the level's span at every level, 99 included, where the script takes 25% / 50% of everything
--- held at 99 (:186-188, :205-212); and the named player's Ba Gua legend counts their own tally, where the script reads the
--- caster's (:282-288).
+-- sent); every outcome lands on the named player, where most of the script's are written on the caster (`player.`,
+-- :128-268); and the named player's Ba Gua legend counts their own tally, where the script reads the caster's (:282-288).
+-- Experience stays the script's (the project owner's "As RTK", 2026-12-01): below 99 a quarter of the level's span, at 99
+-- 25% of everything held given or 50% taken (:177-215), on the named player.
 --
 -- The cast: inside its wait, the wait line; short of `mana`, "Your will is too weak.", for free; then the input box "Whom
 -- would you like to reveal their fate?" with the Woodland Angel's portrait.
@@ -4171,7 +4171,8 @@ local FATE_FRIENDS = "needs_to_work_on_relationships|proven_to_be_good_friend"
 local FATE_MARRIAGES = "married_for_items|married_for_power|married_for_money|married_for_love"
 local FATE_CREATIVE_MS = 28800000                                 -- setDuration("creative", 28800000): 8 hours
 local FATE_DISPEL_ANIM, FATE_DISPEL_SOUND = 10, 34                -- Spells/NPCs/dispell.lua: sendAnimation(10), playSound(34)
-local FATE_EXP = 0.25                                             -- a quarter of the level's span, both ways, at every level
+local FATE_EXP = 0.25                                             -- below 99: a quarter of the level's span, both ways
+local FATE_EXP_TOP_GAIN, FATE_EXP_TOP_LOSS = 0.25, 0.5            -- at 99: of everything held (:187, :206)
 local function fate_marriage(text, key) return function(ctx) return ctx:legendTarget(FATE_MARRIAGES, key, text, 6, 1) end end
 -- Each outcome, on the player target (the one who answered); false once they are gone, or where the script returns (the
 -- base vita's floor).
@@ -4190,9 +4191,9 @@ local FATE_OUTCOME = {
   ["You're worse in your specialized skill."] =
     function(ctx) return ctx:targetCraft(FATE_CRAFTS, 10, -5, "You have lost some progress in ") end,
   ["You gain knowledge towards the next level."] =
-    function(ctx) return ctx:targetExp(FATE_EXP, "You have gained some experience!") end,
+    function(ctx) return ctx:targetExp(FATE_EXP, FATE_EXP_TOP_GAIN, "You have gained some experience!") end,
   ["You lose knowledge towards the next level."] =
-    function(ctx) return ctx:targetExp(-FATE_EXP, "You have lost some experience!") end,
+    function(ctx) return ctx:targetExp(-FATE_EXP, -FATE_EXP_TOP_LOSS, "You have lost some experience!") end,
   ["You are able to endure more."] = function(ctx) return ctx:targetBaseVita(25) end,
   ["You become weak and a bit faint."] = function(ctx) return ctx:targetBaseVita(-25) end,
   ["You're a good friend, and it shows."] =

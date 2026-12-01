@@ -5560,33 +5560,37 @@ public sealed partial class Session
         }) ?? false;
     }
 
-    /// <summary>Reveal fate's experience (<c>ctx:targetExp</c>; RTK <c>reveal_fate.lua:177-215</c>, on the target, with the
-    /// project owner's fix of its level 99): <paramref name="fraction"/> of their level's span, rounded up, at every level
-    /// (<see cref="FateExpSpan"/>). A positive fraction gives it (<see cref="AwardExp"/>, RTK's <c>giveXP</c>, levels
-    /// included); a negative one takes it, never below 0, the level kept (as <see cref="DeathExpLoss"/> takes it). Then the
-    /// status and <paramref name="line"/>. False with no target, or one gone.</summary>
-    internal bool LuaTargetExp(double fraction, string? line) =>
-        _pcSpellTarget?.ReceiveFate(s => s.ApplyFateExp(fraction, line ?? "")) ?? false;
+    /// <summary>Reveal fate's experience (<c>ctx:targetExp</c>; RTK <c>reveal_fate.lua:177-215</c>, on the target). Below
+    /// level 99, <paramref name="bandFraction"/> of their level's span (<see cref="FateExpSpan"/>), rounded up; at 99,
+    /// <paramref name="topFraction"/> of the experience they hold, rounded up (the script's <c>player.exp * .25</c> given
+    /// and <c>* .50</c> taken, :186-188 and :205-212; the project owner's "As RTK", 2026-12-01). A positive fraction gives
+    /// it (<see cref="AwardExp"/>, RTK's <c>giveXP</c>, levels included, and its cap at <see cref="uint.MaxValue"/> with
+    /// RTK's "You cannot gain any more experience until you sell some."); a negative one takes it, never below 0, the
+    /// level kept (as <see cref="DeathExpLoss"/> takes it). Then the status and <paramref name="line"/>. False with no
+    /// target, or one gone.</summary>
+    internal bool LuaTargetExp(double bandFraction, double topFraction, string? line) =>
+        _pcSpellTarget?.ReceiveFate(s => s.ApplyFateExp(bandFraction, topFraction, line ?? "")) ?? false;
 
-    /// <summary>The span of experience Reveal fate takes its quarter of, for a player of <paramref name="level"/> on
-    /// <paramref name="path"/>: this level's threshold less the last one's (RTK <c>getXPforLevel(class, level) -
-    /// getXPforLevel(class, level - 1)</c>, :179-183). Level 99 has no threshold of its own (LevelExp.csv stops at 98, as
-    /// RTK's level table does, and <see cref="Content.ExpToNext"/> answers 0 there), so it uses the last span the table
-    /// has, level 98's: the project owner's "a quarter of the level's span like every other level" at 99, where RTK's
-    /// script took 25% / 50% of everything held instead. 0 where the table has nothing.</summary>
+    /// <summary>The span of experience Reveal fate takes its share of below level 99, for a player of
+    /// <paramref name="level"/> on <paramref name="path"/>: this level's threshold less the last one's (RTK
+    /// <c>getXPforLevel(class, level) - getXPforLevel(class, level - 1)</c>, :179-183). 0 at 99, which has no threshold
+    /// of its own (LevelExp.csv stops at 98, as RTK's level table does), and where the table has nothing.</summary>
     internal static ulong FateExpSpan(int path, int level)
     {
-        int at = Math.Min(level, 98);
-        uint here = Content.ExpToNext(path, at);
-        uint prev = at > 1 ? Content.ExpToNext(path, at - 1) : 0;
+        if (level >= 99) return 0;
+        uint here = Content.ExpToNext(path, level);
+        uint prev = level > 1 ? Content.ExpToNext(path, level - 1) : 0;
         return here > prev ? here - prev : 0;
     }
 
-    private void ApplyFateExp(double fraction, string line)
+    private void ApplyFateExp(double bandFraction, double topFraction, string line)
     {
         AssertStateHeld(nameof(ApplyFateExp));
         int path = CharBasePathId;
-        ulong amount = (ulong)Math.Ceiling(FateExpSpan(path, _char.Level) * Math.Abs(fraction));
+        bool top = _char.Level >= 99;
+        double fraction = top ? topFraction : bandFraction;
+        double basis = top ? _char.Exp : FateExpSpan(path, _char.Level);
+        ulong amount = (ulong)Math.Ceiling(basis * Math.Abs(fraction));
         if (fraction > 0) AwardExp((uint)Math.Min(amount, uint.MaxValue));
         else if (amount > 0)
         {
