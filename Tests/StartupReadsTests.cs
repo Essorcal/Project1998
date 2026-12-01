@@ -89,6 +89,30 @@ public class StartupReadsTests
         Assert.Contains("no such table: map_unlocks", failure.InnerException!.Message);
     }
 
+    /// <summary>The database confirmation runs before the startup flag is set, and the reads after it run with the
+    /// flag on. The confirmation opens the game's first database connection, where Microsoft.Data.Sqlite builds its
+    /// pool-prune timer, and a timer keeps the context it was made on for the life of the process: a flag already set
+    /// there would ride on that timer after the step. (The test process opened its first connection long ago, so the
+    /// timer itself cannot be shown here; this pins the order that keeps it clean.) The step ends at the door
+    /// unlocks, on a database without <c>map_unlocks</c>, so nothing process-wide is replaced.
+    ///
+    /// <para>Red with the flag set before the confirmation, as it was at #432's first head.</para></summary>
+    [Fact]
+    public void TheDatabaseConfirmationRunsOutsideTheStartupFlagAndTheReadsAfterItInside()
+    {
+        using var db = new IsolatedDatabase();
+        string path = RollbackFile(db, "flag-order.db", "board_posts");
+        bool? duringConfirmation = null;
+
+        var (result, failure) = StartupReads.WithDatabaseForTest(path, () =>
+            StartupReads.Read(() => duringConfirmation = StartupReads.Active, () => new object()));
+
+        Assert.False(duringConfirmation, "the startup flag was already on while the database was confirmed");
+        Assert.Null(result);
+        Assert.Equal("the saved door unlocks (map_unlocks)", failure!.What);   // read with the flag on: it stopped
+        Assert.False(StartupReads.Active, "the startup flag was left on after the step");
+    }
+
     /// <summary>A database file in rollback-journal mode, in <paramref name="db"/>'s folder (deleted with it),
     /// with the given tables made in their shipped shape. A file with none still has one table, so it exists.</summary>
     internal static string RollbackFile(IsolatedDatabase db, string name, params string[] tables)
@@ -324,11 +348,69 @@ public class StartupReadsWorldTests
         }
     }
 
+    /// <summary>The startup flag ends with the step, on the flow that ran it. That is production's shape:
+    /// <c>Program.cs</c> runs <c>StartupReads.Run</c> and then <c>listener.RunAsync()</c> on the same flow, and the
+    /// world's threads start there. So after a successful step, on the same flow and on a thread started after it, a
+    /// map whose saved cells cannot be read behaves as on master: logged, loaded without them, cached, nothing thrown.
+    ///
+    /// <para>Red with the step's <c>finally</c> leaving the flag on: the read after the step threw
+    /// <c>StartupReadException</c>, which on the real listener is every world thread's failed cells read in play
+    /// (#432's review, F1).</para></summary>
+    [Fact]
+    public void TheStartupFlagEndsWithTheStepOnTheFlowThatRanItAndOnThreadsStartedAfter()
+    {
+        EnsureContent();
+        using var healthy = new IsolatedDatabase();
+        using var broken = new IsolatedDatabase();
+        string noCells = StartupReadsTests.RollbackFile(broken, "no-cells-after-step.db");
+        ushort map = FirstNpcMap();
+        try
+        {
+            var built = StartupReads.WithDatabaseForTest(healthy.Path, () =>
+                StartupReads.Run(() => Db.InitializeDatabase(healthy.Path), () => new object()));
+            Assert.NotNull(built);
+
+            using var sink = LogLineSink.Acquire();
+
+            // The same flow, as Program.cs goes on to RunAsync.
+            MapData.Invalidate();
+            var error = Record.Exception(() => StartupReads.WithDatabaseForTest(noCells, () => MapData.For(map)));
+            Assert.True(error is null, $"a failed cells read on the step's flow, after the step, threw: {error}");
+            Assert.True(MapData.IsLoadedForTest(map), $"map {map} was not cached after a failed read on the step's flow");
+
+            // A thread started after the step, as the world's tick and autosave threads are.
+            MapData.Invalidate();
+            Exception? onThread = null;
+            bool? activeOnThread = null;
+            var thread = new Thread(() =>
+            {
+                activeOnThread = StartupReads.Active;
+                onThread = Record.Exception(() => StartupReads.WithDatabaseForTest(noCells, () => MapData.For(map)));
+            }) { IsBackground = true, Name = "after-the-step" };
+            thread.Start();
+            Assert.True(thread.Join(TimeSpan.FromSeconds(60)), "the thread started after the step never finished");
+            Assert.True(onThread is null, $"a failed cells read on a thread started after the step threw: {onThread}");
+            Assert.False(activeOnThread, "a thread started after the step sees the startup flag on");
+            Assert.False(StartupReads.Active, "the startup flag is still on, on the flow that ran the step");
+            Assert.True(MapData.IsLoadedForTest(map), $"map {map} was not cached after a failed read on a later thread");
+
+            Assert.Equal(2, sink.Lines.Count(l => l.Line.Contains(
+                $"!!! map_cells read failed for map {map} — its edits are not applied this load", StringComparison.Ordinal)));
+            Assert.False(sink.Has("NOT STARTING"), "a read after the step was treated as a startup read");
+        }
+        finally
+        {
+            Restore();
+        }
+    }
+
     /// <summary>After startup nothing changes: a map first loaded in play (or after <c>@reload</c> cleared the
     /// cache) whose saved cells cannot be read is logged as before, loads without them and is cached, and nothing
     /// throws. The failure is a database without <c>map_cells</c>, which fails at once.
     ///
-    /// <para>Red if the startup behaviour leaked past the step: the load threw instead.</para></summary>
+    /// <para>Red if a cells read outside the step threw instead. This fact runs no step first, so a flag left on by
+    /// the step is pinned by <see cref="TheStartupFlagEndsWithTheStepOnTheFlowThatRanItAndOnThreadsStartedAfter"/>,
+    /// not here.</para></summary>
     [Fact]
     public void AFailedCellsReadAfterStartupIsLoggedAndTheMapLoadsWithoutThem()
     {

@@ -182,10 +182,14 @@ public sealed class StartupReadException : Exception
 /// fails where it always could, and now stops there.</para>
 ///
 /// <para><b>After startup nothing changes.</b> The flag that turns a failed read into a stop is an
-/// <see cref="AsyncLocal{T}"/> set only for the call to <see cref="Run{T}"/>, so only the code that call runs
-/// sees it (the step starts no thread or task of its own): not a map first loaded in play or after
-/// <c>@reload</c>, and not the world's threads, which <c>TkListener.RunAsync</c> starts after the step has
-/// returned. Those reads log and go on, as before.</para>
+/// <see cref="AsyncLocal{T}"/> set only for the reads after the database confirmation, and put back before
+/// <see cref="Run{T}"/> returns, so it is not seen by a map first loaded in play or after <c>@reload</c>, nor by the
+/// world's threads, which <c>TkListener.RunAsync</c> starts after the step has returned. Those reads log and go on,
+/// as before. The confirmation runs outside the flag (its failure is turned into the stop by its own catch): it
+/// opens the process's first database connection, where Microsoft.Data.Sqlite builds its pool-prune timer, and a
+/// timer keeps the context it was created on. Inside the flag the step starts no thread, task or timer of its
+/// own: <c>TkListener</c>'s and <c>World</c>'s constructors make no <c>Thread</c>, <c>Timer</c>, <c>Task.Run</c> or
+/// thread-pool call.</para>
 /// </summary>
 public static class StartupReads
 {
@@ -220,12 +224,17 @@ public static class StartupReads
     internal static (T? Built, StartupReadException? Failure) Read<T>(Action confirmDatabase, Func<T> build)
         where T : class
     {
+        // The confirmation runs before the flag is set: its own catch already turns a failure into the stop, and it
+        // opens the process's first database connection, at which the provider builds its pool-prune timer. A
+        // timer captures the context it was created on, so a flag set here first would ride on that timer for the
+        // life of the process.
+        try { confirmDatabase(); }
+        catch (Exception e) { return (null, new StartupReadException("the database (its initialization and schema)", e)); }
+
         bool outer = Starting.Value;
         Starting.Value = true;
         try
         {
-            try { confirmDatabase(); }
-            catch (Exception e) { throw new StartupReadException("the database (its initialization and schema)", e); }
             Doors.LoadUnlocks();
             Boards.MigrateFromJsonIfNeeded();
             return (build(), null);
