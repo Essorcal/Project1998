@@ -5530,9 +5530,11 @@ public sealed partial class Session
         return _pcSpellTarget?.ReceiveFate(s =>
         {
             s.ReceiveFlush(endHolds: true);
-            s.AssertStateHeld("_statusFlags");
+            // Ended through the guarded helper: a deadline already past, which HasStatusFlag reads as gone and the
+            // save's capture (CaptureTimedEffects) skips, so it is not written and does not come back at a relog.
             bool ended = false;
-            foreach (var key in flags) ended |= s._statusFlags.Remove(key);
+            foreach (var key in flags)
+                if (s.HasStatusFlag(key)) { s.SetStatusFlagUntil(key, 0); ended = true; }
             if (ended) s.MarkDirty();
             s.BroadcastFx(s._char.Id, anim, sound);
         }) ?? false;
