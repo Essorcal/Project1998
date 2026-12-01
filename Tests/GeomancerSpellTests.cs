@@ -365,18 +365,20 @@ public sealed class GeomancerSpellTests
     }
 
     /// <summary>At level 98 (and below) the experience outcomes are a quarter of the level's span, rounded up, both ways,
-    /// never a share of what is held (RTK <c>reveal_fate.lua:178-185</c>, :193-204). Red with the share rule at every
-    /// level.</summary>
+    /// never a share of what is held (RTK <c>reveal_fate.lua:178-185</c>, :193-204); a loss bigger than what they hold
+    /// leaves 0 (:200-201). Red with the share rule at every level, and the last case with the floor at 0 taken out. (At
+    /// 99 the floor cannot be reached: half of what is held, rounded up, is never more than it.)</summary>
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void AtNinetyEightExperienceIsAQuarterOfTheLevelsSpan(bool good)
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    public void AtNinetyEightExperienceIsAQuarterOfTheLevelsSpan(bool good, bool little)
     {
         int path = Content.PathIdForClass("Warrior");
         uint prev = Content.ExpToNext(path, 97), here = Content.ExpToNext(path, 98);
         uint quarter = (uint)Math.Ceiling((here - prev) * 0.25);
-        uint held = prev + quarter + 1;
-        int y = good ? CY : CY + 6;
+        uint held = little ? 1_000u : prev + quarter + 1;
+        int y = good ? CY : little ? CY + 12 : CY + 6;
         var (target, tOut, tc) = Player(RevealSpanMap, CX + 3, y, name: Letters("Nearly"), configure: ch =>
         {
             ch.ClassName = "Warrior"; ch.Level = 98; ch.Exp = held;
@@ -388,7 +390,7 @@ public sealed class GeomancerSpellTests
                         $"span 98 {Session.FateExpSpan(path, 98)} (want {here - prev}), at 99 {Session.FateExpSpan(path, 99)}");
             Drive(target, good ? 2 : 1, 6);
             Reveal(caster, target, cOut, tOut, answer: 1);
-            uint want = good ? held + quarter : held - quarter;
+            uint want = good ? held + quarter : held > quarter ? held - quarter : 0;
             Assert.True(tc.Exp == want && tc.Level == 98,
                         $"exp {held} -> {tc.Exp} (want {want}; a quarter of the span {quarter}; the share of what is held " +
                         $"{(good ? Math.Ceiling(held * 0.25) : Math.Ceiling(held * 0.5))}), level {tc.Level}");
