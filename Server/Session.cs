@@ -490,6 +490,10 @@ public sealed partial class Session
         // populates _char, so saving it would clobber the real record with defaults.
         if (_enteredWorld && Volatile.Read(ref _replaced) == 0)
         {
+            // The session has ended: its spell waits stop here, for this write and for any later one (the next
+            // login's kick of the departed session, which is also the retry if this write fails). See
+            // Session.FreezeWaits.
+            FreezeWaits();
             _dirty = true;
             // Fenced (#168). A capture that throws (a value the serializer rejects) re-dirties and rethrows out
             // of CaptureAndWrite; left alone it escaped the teardown with the save lost and nothing saying so in

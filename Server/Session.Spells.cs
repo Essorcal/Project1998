@@ -1964,7 +1964,13 @@ public sealed partial class Session
     internal bool LuaRoll(double pct) => Random.Shared.Next(100) < pct;
     /// <summary>Uniform integer in [lo, hi] INCLUSIVE. Same Random.Shared stream as LuaRoll so all spell
     /// randomness stays on one sequence — don't reach for Lua's math.random, which is a separate generator.</summary>
-    internal int LuaRollRange(int lo, int hi) => hi <= lo ? lo : Random.Shared.Next(lo, hi + 1);
+    internal int LuaRollRange(int lo, int hi) =>
+        hi <= lo ? lo : RollRangeForTest is { } driven ? Math.Clamp(driven(lo, hi), lo, hi) : Random.Shared.Next(lo, hi + 1);
+
+    /// <summary>Test seam: when set, THIS session's <see cref="LuaRollRange"/> answers from it (clamped into the range)
+    /// instead of the shared stream, so a fact drives a roll rather than sampling it (Reveal fate's sign and outcome). One
+    /// session's own field, so a fact running beside others moves no one else's rolls. Null outside the test host.</summary>
+    internal Func<int, int, int>? RollRangeForTest;
     internal double LuaDebuffChance(SpellDef sp, uint? targetId)
     {
         var fx = Content.FxFor(sp);
@@ -3038,11 +3044,16 @@ public sealed partial class Session
     // conversation (DropWaitingDialog, RTK's freeAsync) and sends one box; it writes nothing else of theirs. No new lock.
 
     /// <summary>Ask the caster for a line of text inside a cast (<c>ctx:ask</c>, RTK <c>inputSeq</c>); a submitted answer
-    /// runs <paramref name="verb"/> for this caster and spell, with the text as <c>ctx.answer</c>.</summary>
-    internal void LuaAsk(SpellDef sp, string prompt, string verb, string? carry = null, string? item = null, bool plain = false)
+    /// runs <paramref name="verb"/> for this caster and spell, with the text as <c>ctx.answer</c>. The box carries the
+    /// portrait <see cref="SpellDialogPortrait"/> reads from <paramref name="look"/>, <paramref name="color"/>,
+    /// <paramref name="item"/> and <paramref name="plain"/>, none by default: RTK's input box draws the script's
+    /// <c>npcGraphic</c> (<c>clif_inputseq</c>, <c>clif_input</c>), which Read karma's and Scouting trip's scripts set to 0,
+    /// Merchant's to an item and Geomancer's to an item or a creature (Reveal fate's Woodland Angel).</summary>
+    internal void LuaAsk(SpellDef sp, string prompt, string verb, string? carry = null, string? item = null, bool plain = false,
+                         int look = 0, int color = 0)
     {
         if (string.IsNullOrEmpty(verb)) return;
-        _ = RunSpellAnswerAsync(sp, prompt ?? "", verb, carry ?? "", SpellDialogPortrait(0, 0, item, plain));
+        _ = RunSpellAnswerAsync(sp, prompt ?? "", verb, carry ?? "", SpellDialogPortrait(look, color, item, plain));
     }
 
     private async Task RunSpellAnswerAsync(SpellDef sp, string prompt, string verb, string carry, DialogPortrait portrait)
@@ -5417,8 +5428,9 @@ public sealed partial class Session
     // The engine half of the Geomancer verbs in game-data/spell_verbs.lua: legends on a named player (the five
     // recognitions, P10), a creature on the caster's own tile (Exhume, P6), the end and the time left of a run on the
     // caster (Exhume's and Good earth's beats, P2), Good earth's traps around the caster (P8) and what one does to a player
-    // who steps on it, and Soften skin's curse on the target RTK's engine aims it at. Reveal fate stays as it is today,
-    // casting nothing (the project owner's choice, 2026-11-16), so nothing here is its.
+    // who steps on it, Soften skin's curse on the target RTK's engine aims it at, and Reveal fate's outcomes (the project
+    // owner's "Fate rolls the sign", 2026-11-30: the named player accepts, the server rolls the sign, every outcome lands
+    // on them).
     //
     // LOCKS. As the Ranger half: a verb runs on the caster's packet thread (or, for an answer or a menu pick, the caster's
     // handler thread), inside the caster's monitor and the Lua gate, never World._lock. Every write to another player is
@@ -5427,7 +5439,11 @@ public sealed partial class Session
     // replaced is given nothing. The caster's own writes to the world (the creature, the traps) refuse a caster who is gone
     // (CasterGone, #423's review, F1). A creature and a trap are written through World's
     // own methods, which take World._lock inside. A player who steps on a Good earth trap is written on their own walk
-    // thread, inside their own monitor, as the Pit trap's player is. No new lock.
+    // thread, inside their own monitor, as the Pit trap's player is. Reveal fate's question goes to the named player as
+    // Engrave's offer does (ctx:menuTarget, Merchant's hand-off), so their answer runs the next step on THEIR handler
+    // thread, inside their own monitor and the Lua gate: the outcome is written there, on themselves (ReceiveFate, the
+    // monitor already held), and the Geomancer's tally and "declined" line are the writes to another player, entered by
+    // StateRank (ReceiveMarkCount, LuaTellTargetLine). No new lock.
 
     /// <summary>A legend on the player <see cref="LuaResolveNamedPcTarget"/> resolved, wherever they stand
     /// (<c>ctx:legendTarget</c>; the recognitions' <c>target:removeLegendbyName</c>, then
@@ -5472,6 +5488,176 @@ public sealed partial class Session
         if (_pcSpellTarget is not { } target) return "";
         var want = (names ?? "").Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         return target.WithState(() => string.Join("|", want.Where(target.HasLegend)));
+    }
+
+    /// <summary>Make THIS player the step's player target (<c>ctx:targetSelf</c>): Reveal fate's answer runs on the named
+    /// player's own session, and its outcomes are the <c>target*</c> primitives below, so they aim at the one who answered.
+    /// Never a lookup by name, which after a second login would find the new session rather than the one answering.</summary>
+    internal void LuaTargetSelf()
+    {
+        _approachPlace = null;
+        _pcSpellTarget = this;
+    }
+
+    /// <summary>Is this player married (RTK <c>target.partner ~= 0</c>; <see cref="Character.Spouse"/>)? One bare read of a
+    /// string reference, as <see cref="LuaKarma"/> reads karma; never written here.</summary>
+    internal bool LuaMarried => _char.Spouse.Length > 0;
+
+    /// <summary>Reveal fate's armour colour (<c>ctx:targetArmorColor</c>; RTK <c>target.armorColor = n</c>,
+    /// <c>target:updateState()</c>) on the player resolved: inside their own monitor, their war paint becomes
+    /// <paramref name="color"/>, redrawn and saved (<see cref="SetArmorColor"/>). False with no target, or one gone.</summary>
+    internal bool LuaTargetArmorColor(int color) => _pcSpellTarget?.ReceiveFate(s => s.SetArmorColor((byte)color)) ?? false;
+
+    /// <summary>Reveal fate's "creative" (<c>ctx:targetDuration</c>; RTK <c>target:setDuration("creative", 28800000)</c>) on
+    /// the player resolved: the named duration <paramref name="key"/> for <paramref name="ms"/>, in their own monitor, kept
+    /// through a relog with the timed effects as every setDuration here is. False with no target, or one gone.</summary>
+    internal bool LuaTargetDuration(string? key, int ms) =>
+        !string.IsNullOrEmpty(key) && ms > 0 && (_pcSpellTarget?.ReceiveFate(s => { s.SetStatusFlag(key, ms); s.MarkDirty(); }) ?? false);
+
+    /// <summary>Reveal fate's dispel (<c>ctx:dispelTarget</c>; RTK <c>Spells/NPCs/dispell.lua</c> on the player:
+    /// <c>flushDuration()</c>, <c>sendStatus()</c>, graphic 10, sound 34): inside their own monitor, the flush a won
+    /// Dispell makes (<see cref="ReceiveFlush"/>, the holds too, as the poet's Dispell passes), then
+    /// <paramref name="anim"/> and <paramref name="sound"/> over them. False with no target, or one gone.
+    /// <para>The named durations in <paramref name="endFlags"/> ('|' between them) end too, in the same section: RTK's
+    /// <c>flushDuration()</c> with no argument ends every duration of dispel level 0 or less
+    /// (<c>rtk/src/map/sl.c:6457</c>), Reveal fate's own <c>creative</c> among them (Spells.csv's <c>creative</c>,
+    /// dispel level 0), but the shared flush here leaves the status-flag store alone, where
+    /// <see cref="LuaTargetDuration"/> keeps <c>creative</c> (#431's review, F1). Only the flags this outcome names end:
+    /// what any other dispel clears is unchanged.</para></summary>
+    internal bool LuaDispelTarget(int anim, int sound, string? endFlags = null)
+    {
+        var flags = (endFlags ?? "").Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        return _pcSpellTarget?.ReceiveFate(s =>
+        {
+            s.ReceiveFlush(endHolds: true);
+            // Ended through the guarded helper: a deadline already past, which HasStatusFlag reads as gone and the
+            // save's capture (CaptureTimedEffects) skips, so it is not written and does not come back at a relog.
+            bool ended = false;
+            foreach (var key in flags)
+                if (s.HasStatusFlag(key)) { s.SetStatusFlagUntil(key, 0); ended = true; }
+            if (ended) s.MarkDirty();
+            s.BroadcastFx(s._char.Id, anim, sound);
+        }) ?? false;
+    }
+
+    /// <summary>Reveal fate's purse (<c>ctx:targetGold</c>; RTK <c>reveal_fate.lua:127-138</c>, on the target): their coins
+    /// <paramref name="delta"/>, never below 0 (the script sets 0 under 10,000), then the status and
+    /// <paramref name="line"/>, saved. False with no target, or one gone.</summary>
+    internal bool LuaTargetGold(long delta, string? line) =>
+        _pcSpellTarget?.ReceiveFate(s =>
+        {
+            s._char.Coins = (uint)Math.Clamp((long)s._char.Coins + delta, 0, uint.MaxValue);
+            s.SendStats();
+            if (!string.IsNullOrEmpty(line)) s.SendMiniText(line);
+            s.SaveChar();
+        }) ?? false;
+
+    /// <summary>Reveal fate's karma (<c>ctx:addTargetKarma</c>; RTK <c>Player.addKarma</c> or <c>removeKarma</c> on the
+    /// target): <see cref="AddKarma"/> or <see cref="RemoveKarma"/>, the karma graphic and RTK's line, saved. False with no
+    /// target, or one gone.</summary>
+    internal bool LuaTargetKarma(double delta) =>
+        _pcSpellTarget?.ReceiveFate(s => { if (delta >= 0) s.AddKarma(delta); else s.RemoveKarma(-delta); s.SaveChar(); }) ?? false;
+
+    /// <summary>Reveal fate's craft (<c>ctx:targetCraft</c>; RTK <c>reveal_fate.lua:143-176</c>, on the target): the first
+    /// saved registry key of <paramref name="keys"/> ('|' between them, in the script's order) whose value is above
+    /// <paramref name="above"/> takes <paramref name="delta"/>, and they read <paramref name="linePrefix"/> and the key;
+    /// none above it, nothing. No key here is set until crafting arrives. False with no target, or one gone.</summary>
+    internal bool LuaTargetCraft(string? keys, int above, int delta, string? linePrefix)
+    {
+        var list = (keys ?? "").Split('|', StringSplitOptions.RemoveEmptyEntries);
+        return _pcSpellTarget?.ReceiveFate(s =>
+        {
+            var registry = s.Quest(QuestState.Registry);
+            foreach (var key in list)
+            {
+                int v = registry.Get(key);
+                if (v <= above) continue;
+                registry.Set(key, v + delta);   // saves
+                s.SendMiniText((linePrefix ?? "") + key);
+                break;
+            }
+        }) ?? false;
+    }
+
+    /// <summary>Reveal fate's experience (<c>ctx:targetExp</c>; RTK <c>reveal_fate.lua:177-215</c>, on the target). Below
+    /// level 99, <paramref name="bandFraction"/> of their level's span (<see cref="FateExpSpan"/>), rounded up; at 99,
+    /// <paramref name="topFraction"/> of the experience they hold, rounded up (the script's <c>player.exp * .25</c> given
+    /// and <c>* .50</c> taken, :186-188 and :205-212; the project owner's "As RTK", 2026-12-01). A positive fraction gives
+    /// it (<see cref="AwardExp"/>, RTK's <c>giveXP</c>, levels included, and its cap at <see cref="uint.MaxValue"/> with
+    /// RTK's "You cannot gain any more experience until you sell some."); a negative one takes it, never below 0, the
+    /// level kept (as <see cref="DeathExpLoss"/> takes it). Then the status and <paramref name="line"/>. False with no
+    /// target, or one gone.</summary>
+    internal bool LuaTargetExp(double bandFraction, double topFraction, string? line) =>
+        _pcSpellTarget?.ReceiveFate(s => s.ApplyFateExp(bandFraction, topFraction, line ?? "")) ?? false;
+
+    /// <summary>The span of experience Reveal fate takes its share of below level 99, for a player of
+    /// <paramref name="level"/> on <paramref name="path"/>: this level's threshold less the last one's (RTK
+    /// <c>getXPforLevel(class, level) - getXPforLevel(class, level - 1)</c>, :179-183). 0 at 99, which has no threshold
+    /// of its own (LevelExp.csv stops at 98, as RTK's level table does), and where the table has nothing.</summary>
+    internal static ulong FateExpSpan(int path, int level)
+    {
+        if (level >= 99) return 0;
+        uint here = Content.ExpToNext(path, level);
+        uint prev = level > 1 ? Content.ExpToNext(path, level - 1) : 0;
+        return here > prev ? here - prev : 0;
+    }
+
+    private void ApplyFateExp(double bandFraction, double topFraction, string line)
+    {
+        AssertStateHeld(nameof(ApplyFateExp));
+        int path = CharBasePathId;
+        bool top = _char.Level >= 99;
+        double fraction = top ? topFraction : bandFraction;
+        double basis = top ? _char.Exp : FateExpSpan(path, _char.Level);
+        ulong amount = (ulong)Math.Ceiling(basis * Math.Abs(fraction));
+        if (fraction > 0) AwardExp((uint)Math.Min(amount, uint.MaxValue));
+        else if (amount > 0)
+        {
+            _char.Exp = amount >= _char.Exp ? 0 : _char.Exp - (uint)amount;
+            uint tnlNext = Content.ExpToNext(path, _char.Level);
+            _char.Tnl = tnlNext > _char.Exp ? tnlNext - _char.Exp : 0;
+            SaveChar();
+        }
+        SendStats();
+        if (line.Length > 0) SendMiniText(line);
+        Log.Info($"   -> FATE EXP: {_char.Name} {(fraction > 0 ? "+" : "-")}{amount} -> {_char.Exp}");
+    }
+
+    /// <summary>Reveal fate's endurance (<c>ctx:targetBaseVita</c>; RTK <c>reveal_fate.lua:216-226</c>, on the target): their
+    /// base vita (<see cref="Character.MaxHp"/>, RTK <c>baseHealth</c>) <paramref name="delta"/>, the stats recalculated and
+    /// saved. A loss the base vita cannot cover changes nothing and answers false, as the script returns there
+    /// (<c>if player.baseHealth &lt; 25 then return end</c>), so the verb ends before its tallies. False too with no target,
+    /// or one gone. RTK also copies the base vita into <c>registry["baseHealth"]</c>, which no script reads; no copy here,
+    /// as no base-vita change ported before keeps one.</summary>
+    internal bool LuaTargetBaseVita(int delta)
+    {
+        if (_pcSpellTarget is not { } target) return false;
+        bool landed = false;
+        bool present = target.ReceiveFate(s =>
+        {
+            if (delta < 0 && s._char.MaxHp < (uint)-delta) return;
+            s._char.MaxHp = (uint)((long)s._char.MaxHp + delta);
+            if (s._char.Hp > s.EffMaxHp) s._char.Hp = s.EffMaxHp;
+            s.SendStats();
+            s.SaveChar();
+            landed = true;
+        });
+        return present && landed;
+    }
+
+    /// <summary>One of Reveal fate's outcomes lands on THIS player: <paramref name="write"/> runs inside this player's own
+    /// monitor, unless they are logging out or a second login has replaced their session, when nothing is written and the
+    /// answer is false.
+    /// <para>Reveal fate's answer runs on this player's own handler thread (<see cref="LuaTargetSelf"/>), so the monitor is
+    /// the one already held and the entry is re-entrant; the test is asked under it, so a logout or a second login that
+    /// landed while the step waited at the Lua gate is seen (the <see cref="CasterGone"/> case). Each write saves or marks
+    /// this player for their next save itself.</para></summary>
+    private bool ReceiveFate(Action<Session> write)
+    {
+        using var _ = EnterState();   // #29: re-entrant on the answering player's own thread
+        if (_leaving || IsReplaced) return false;
+        write(this);
+        return true;
     }
 
     /// <summary>Exhume's creature (<c>ctx:spawnHere</c>; RTK <c>player:spawn(mob, player.x, player.y, 1, player.m)</c>,
@@ -7120,7 +7306,10 @@ public sealed partial class Session
     }
 
     // Per-spell cooldowns ("aether"), keyed by spell identifier -> earliest next-cast tick (ms). Mirrors RTK's
-    // player:setAether. Lightweight and session-local (resets on relog, like most timers here).
+    // player:setAether. Saved with the character as time left (CaptureTimedEffects writes Character.SpellWaits before
+    // every character write, RestoreTimedEffects re-arms them at arrival), so a wait survives a relog and runs down
+    // only while the character is logged in, as RTK's does. Nothing clears one early: death and @dispel
+    // (ClearAllTimedEffects) leave it running, and so does RTK's death (pc.c pc_diescript keeps an aether's slot).
     private readonly Dictionary<string, long> _aether = new();
     private bool OnCooldown(string key, out int secondsLeft)
     {
@@ -7129,7 +7318,9 @@ public sealed partial class Session
         { secondsLeft = (int)((until - Environment.TickCount64) / 1000); return true; }   // FLOOR, matching RTK — a sub-second remainder shows "0" (e.g. Invisible's 1s aether cast too fast)
         return false;
     }
-    private void SetCooldown(string key, int ms) => _aether[key] = Environment.TickCount64 + ms;
+    // A new wait marks the character dirty, so the dirty-gated writes (the autosave and the shutdown flush) carry it
+    // even when nothing else in the cast changed the character.
+    private void SetCooldown(string key, int ms) { _aether[key] = Environment.TickCount64 + ms; MarkDirty(); }
 
     // The world mob a cast should affect: an explicit target id if the client sent one, else the mob on the
     // tile the caster faces (like melee). World mobs only — session-local debug dummies aren't spell targets.

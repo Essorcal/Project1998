@@ -17,6 +17,11 @@ namespace Server;
 /// Wall-clock, not remaining-duration, is deliberate: a buff keeps ticking while you're logged off. That
 /// makes a quick relog lossless (the thing the player actually notices) without turning logout into a way
 /// to bank a fury, and without handing everyone free duration every time the server restarts.
+///
+/// Spell waits (the session's _aether) ride the same capture and restore but are the one exception: each is saved
+/// as the time it had left and runs down only while the character is logged in, as RTK's aethers do (the project
+/// owner chose "as RTK"; see Character.SpellWaits). So a wait and a buff cast together come back differently after
+/// a long absence: the buff is gone, the wait is where it stood.
 /// </summary>
 public sealed partial class Session
 {
@@ -27,10 +32,30 @@ public sealed partial class Session
     private static long TickToUnix(long tick) => NowUnixMs + (tick - Environment.TickCount64);
     private static long UnixToTick(long unix) => Environment.TickCount64 + (unix - NowUnixMs);
 
-    /// <summary>Snapshot the live timers into <c>_char.Effects</c>. Called by <c>CaptureAndWrite</c>
-    /// immediately before every character write (autosave, high-value save, shutdown flush, duplicate-login
-    /// kick) and under the session's state monitor, so the snapshot is never staler than the row it ships in
-    /// and cannot be taken while a buff is being added. Expired entries are dropped rather than written.</summary>
+    /// <summary>The moment this session ended (<c>Environment.TickCount64</c>), or 0 while it has not. Set once, under
+    /// the state monitor, by <see cref="FreezeWaits"/> from the logout teardown just before its final write. From then
+    /// on every capture of this session writes each spell wait as it stood at that moment rather than at the moment of
+    /// the capture, so a wait does not run down while the character is logged off even when a later write lands: the
+    /// next login's kick of this session parked in the departed table (<c>KickForReplacement</c>), which writes the
+    /// row again, and which is also the one retry a failed final write gets (a departed session is off its map, so no
+    /// sweep reaches it). As RTK, which stops the player's timers at the disconnect (pc.c pc_stoptimer).
+    /// A session replaced while still live (a second login while the first is online) never reaches the teardown's
+    /// save and is not frozen: it was online until the kick.</summary>
+    private long _waitsFrozenAt;
+
+    /// <summary>Stop this session's spell waits where they stand: see <see cref="_waitsFrozenAt"/>. Called by
+    /// <c>TearDownWorldState</c> under the state monitor; a second call keeps the first moment.</summary>
+    private void FreezeWaits()
+    {
+        AssertStateHeld("_waitsFrozenAt");
+        if (_waitsFrozenAt == 0) _waitsFrozenAt = Math.Max(1, Environment.TickCount64);
+    }
+
+    /// <summary>Snapshot the live timers into <c>_char.Effects</c>, and the running spell waits into
+    /// <c>_char.SpellWaits</c>. Called by <c>CaptureAndWrite</c> immediately before every character write (autosave,
+    /// high-value save, shutdown flush, duplicate-login kick), and by <c>FlushPair</c> for the paired save, under the
+    /// session's state monitor, so the snapshot is never staler than the row it ships in and cannot be taken while a
+    /// buff is being added. Expired entries are dropped rather than written.</summary>
     private void CaptureTimedEffects()
     {
         AssertStateHeld("_char.Effects");
@@ -68,13 +93,31 @@ public sealed partial class Session
         { e.MorphUntil = TickToUnix(_morphUntil); e.MorphLook = _morphLook; e.MorphColor = _morphColor; e.MorphKey = _morphKey; }
 
         _char.Effects = e;
+
+        // Spell waits ride the same capture, but as milliseconds LEFT rather than an absolute time: a wait runs down
+        // only while the character is logged in, as RTK's does (Character.SpellWaits). One that has run out is not
+        // written. A session that has ended counts from the moment it ended (_waitsFrozenAt), not from now.
+        long waitNow = _waitsFrozenAt != 0 ? _waitsFrozenAt : now;
+        var waits = new Dictionary<string, long>();
+        foreach (var (key, until) in _aether)
+            if (until > waitNow) waits[key] = until - waitNow;
+        _char.SpellWaits = waits;
     }
 
-    /// <summary>Re-arm the live timers from the loaded character. Runs in HandleArrival right after the load
+    /// <summary>Re-arm the live timers and the spell waits from the loaded character. Runs in HandleArrival right after the load
     /// and BEFORE the entry sequence draws us, so a restored morph/stealth is rendered by the normal
     /// SendSelfLook / ShowPlayer path instead of needing a second appearance push.</summary>
     private void RestoreTimedEffects()
     {
+        // Spell waits first, so a row with no Effects still gets them back: each is armed as now plus what was left
+        // at the save, so time logged off takes nothing from it. A row saved before waits were kept has none.
+        long nowTick = Environment.TickCount64;
+        _aether.Clear();
+        if (_char.SpellWaits is { } waits)
+            foreach (var (key, left) in waits)
+                if (left > 0) _aether[key] = nowTick + left;
+        _char.SpellWaits ??= new Dictionary<string, long>();
+
         var e = _char.Effects;
         if (e is null) { _char.Effects = new TimedEffects(); return; }
         long nowUnix = NowUnixMs;
@@ -126,11 +169,34 @@ public sealed partial class Session
         }
 
         int restored = _buffs.Count + _statusFlags.Count;
-        if (restored > 0 || _rageUntil > 0 || _crRageTier > 0 || _stealthUntil > 0 || _morphLook != 0 || _sancDeductUntil > 0)
-            Log.Info($"   -> restored timed effects: {_buffs.Count} buff(s), {_statusFlags.Count} ward flag(s)" +
+        if (restored > 0 || _aether.Count > 0 || _rageUntil > 0 || _crRageTier > 0 || _stealthUntil > 0 || _morphLook != 0 || _sancDeductUntil > 0)
+            Log.Info($"   -> restored timed effects: {_buffs.Count} buff(s), {_statusFlags.Count} ward flag(s), {_aether.Count} spell wait(s)" +
                      $"{(_rageUntil > 0 || _crRageTier > 0 ? ", fury" : "")}{(_sancDeductUntil > 0 || _cunningDeductUntil > 0 ? ", deduction" : "")}" +
                      $"{(_backstabUntil > 0 || _flankUntil > 0 ? ", stance" : "")}" +
                      $"{(_stealthUntil > 0 ? ", stealth" : "")}{(_morphLook != 0 ? $", morph({_morphLook})" : "")}");
+    }
+
+    /// <summary>The shutdown flush's write for one session (<c>World.AutoSaveLoop.SaveAll</c>, which
+    /// <c>TkListener.Shutdown</c> runs for a scheduled or deploy restart's <c>Environment.Exit(0)</c>, SIGTERM and
+    /// Ctrl+C). It is <see cref="FlushNow"/>, except that a session with a spell wait still running is marked dirty
+    /// first, so it is written even when nothing else marked it. The process exits after this flush without running
+    /// any session's teardown, so without it a clean session's saved time left would be as old as its last write,
+    /// and the time it spent online since would come back as wait after the restart. Every other graceful end
+    /// already writes the row whatever the flag says: the teardown's final save (a logout, a dropped connection, a
+    /// GM kick or ban once the closed connection unwinds the read loop) and the duplicate-login kick.
+    /// <para>The flag is set under the state monitor and the monitor is released before the flush, which takes it
+    /// again for its capture: the same snapshot-under-the-monitor, write-outside-it split as every
+    /// <see cref="FlushNow"/>. A flush from another thread in between captures the wait itself.</para></summary>
+    internal void FlushAtShutdown()
+    {
+        if (!_enteredWorld) return;
+        using (EnterState())
+        {
+            long now = Environment.TickCount64;
+            foreach (long until in _aether.Values)
+                if (until > now) { MarkDirty(); break; }
+        }
+        FlushNow();
     }
 
     /// <summary>An unconditional character write — the spellbook and legend edits that persist whether or
@@ -171,6 +237,10 @@ public sealed partial class Session
     ///
     /// <para>Failure restores BOTH dirty flags, so the next ordinary flush retries — the same contract
     /// <see cref="FlushNow"/> has, extended across the pair.</para>
+    ///
+    /// <para>Safe only when called inside the pair's own locked section (<see cref="WithStatePair"/>), as the trade's
+    /// <c>FinalizeTradeLocked</c> and #425's Engrave and Gambling settles call it: a caller outside that section can let a
+    /// session replaced by a newer login write its row over the newer one.</para>
     /// </summary>
     internal static bool FlushPair(Session a, Session b)
     {

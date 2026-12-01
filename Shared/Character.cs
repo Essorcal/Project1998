@@ -276,6 +276,14 @@ public sealed class Character
     // state is the session's own fields, and Session.CaptureTimedEffects refreshes this right before every
     // write, so the field is meaningless (and ignored) except at load time.
     public TimedEffects Effects = new();
+
+    // Spell waits (RTK "aethers") that were still running at the last save: spell key -> milliseconds LEFT. Not
+    // absolute times, unlike Effects: a wait runs down only while the character is logged in, as RTK's does (it
+    // saves each aether as time left, char_db.c memaethers_todb, and takes 1,000 off it a second in the player's
+    // own timer, pc.c bl_duratimer, which runs only while that player is online). Snapshot-only, like Effects:
+    // the live waits are the session's _aether, Session.CaptureTimedEffects refreshes this right before every
+    // write and Session.RestoreTimedEffects reads it at arrival. A row saved before this field existed has none.
+    public Dictionary<string, long> SpellWaits = new();
 }
 
 /// <summary>
@@ -284,6 +292,8 @@ public sealed class Character
 /// timer, so 40 seconds of Might left is still 40 seconds after a 10-second reconnect and is GONE after an
 /// hour offline. Storing "remaining" instead would let a player bank a fury by logging out, and would hand
 /// back free duration after every crash restart.
+///
+/// Spell waits are the exception and are not kept here: Character.SpellWaits stores each as time left.
 ///
 /// Mirrors the session's live fields (Server/Session.Spells.cs, Session.Items.cs), which stay on
 /// Environment.TickCount64 — a monotonic clock that can't be dragged around by an NTP step mid-session.

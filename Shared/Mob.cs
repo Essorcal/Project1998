@@ -146,6 +146,32 @@ public sealed class Mob
         if (Statuses is not null && Statuses.ContainsKey(category)) Statuses[category] = new MobStatus(0, "");
     }
 
+    /// <summary>End the status in <paramref name="category"/>'s slot fully, now, as if its time had run out: the slot
+    /// is freed (<see cref="ClearStatus"/>), every timed stat entry its spell put on this creature is reverted and
+    /// dropped (<see cref="Buffs"/>), and its repeating graphic stops (<see cref="FxRepeatUntil"/>). This is RTK's
+    /// <c>mob:setDuration(name, 0)</c>, which ends the duration and runs the spell's <c>uncast</c>
+    /// (<c>rtk/src/map/sl.c</c> mobl_setduration); a curse's <c>uncast</c> takes its armour back off.
+    /// <para>What belongs to the status is told apart by the spell key the slot holds. Every curse writes its slot, its
+    /// armour entry and its graphic under the one key (<c>sp.Key</c> at each curse's call into
+    /// <c>World.ApplyMobStatus</c> and <c>World.ApplyMobBuff</c>; the trap's own key for tripwire), so an armour entry
+    /// or a graphic under any other key (a Valor cast on the creature, a venom's flash, a sleep's drowse) is left as it
+    /// is. A slot with no key (a non-spell source) is only freed. Caller holds <c>World._lock</c>, as for every write to
+    /// these fields.</para></summary>
+    public void EndStatus(string category)
+    {
+        if (Statuses is null || !Statuses.TryGetValue(category, out var s)) return;
+        Statuses[category] = new MobStatus(0, "");
+        if (s.Key.Length == 0) return;
+        if (Buffs is { Count: > 0 })
+            for (int i = Buffs.Count - 1; i >= 0; i--)
+                if (Buffs[i].Key == s.Key)
+                {
+                    AdjustBuffField(Buffs[i].Stat, Buffs[i].Amount, -1);
+                    Buffs.RemoveAt(i);
+                }
+        if (FxRepeatUntil != 0 && FxRepeatKey == s.Key) FxRepeatUntil = 0;
+    }
+
     /// <summary>Damage amplifier left by a sleep-family hold: the next attack on this creature is multiplied
     /// by it, and lands the creature awake. NexusAtlas gives Doze 1.3x and Sleep 1.5x ("The next attack upon
     /// the target will do 1.3x the normal damage"). This IS RTK's <c>target.sleep = 1.3</c> and the
@@ -183,14 +209,18 @@ public sealed class Mob
     public int  FxRepeatEvery;
     public int  FxRepeatAnim;
     public int  FxRepeatSound;
+    // The spell key of the status that started the repeating effect ("" for none), so ending that status early
+    // (EndStatus) stops its own graphic and never another status's.
+    public string FxRepeatKey = "";
 
     /// <summary>Start (or replace) the repeating over-head effect. <paramref name="everyMs"/> is the cadence;
-    /// the first replay lands one cadence AFTER the cast, since the cast already drew frame one.</summary>
-    public void SetFxRepeat(int anim, int sound, int everyMs, long until, long now)
+    /// the first replay lands one cadence AFTER the cast, since the cast already drew frame one.
+    /// <paramref name="key"/> is the spell key of the status it belongs to.</summary>
+    public void SetFxRepeat(int anim, int sound, int everyMs, long until, long now, string key = "")
     {
-        if (anim <= 0 || everyMs <= 0) { FxRepeatUntil = 0; return; }
+        if (anim <= 0 || everyMs <= 0) { FxRepeatUntil = 0; FxRepeatKey = ""; return; }
         FxRepeatAnim = anim; FxRepeatSound = sound; FxRepeatEvery = everyMs;
-        FxRepeatUntil = until; FxRepeatNext = now + everyMs;
+        FxRepeatUntil = until; FxRepeatNext = now + everyMs; FxRepeatKey = key ?? "";
     }
 
     // Combat AI (RTK's mob_ai_normal.lua targeting: on_attacked sets the target, move/attack

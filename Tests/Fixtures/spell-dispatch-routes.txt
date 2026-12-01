@@ -95,6 +95,8 @@
 # verb=elementalist_mark row, good_earth to verb=good_earth row, and soften_skin and earths_spite to verb=soften row.
 # stone_casing stays on verb=generic (RTK has no script for it), and so does reveal_fate (the project owner's choice,
 # 2026-11-16: kept off, as it is today). No other line changed.
+# Reveal fate (2026-11-30) then moved reveal_fate to verb=reveal_fate row (the project owner's "Fate rolls the sign":
+# the named player accepts, the server rolls the sign, every outcome lands on them). No other line changed.
 # Re-record with P1998_SPELL_ROUTES_OUT (see the fact's doc). The header a re-record writes is the
 # fact's own, which names only spirit_blade, so carry this history over by hand.
 absorb_rogue	2084	verb=drain row
@@ -735,7 +737,7 @@ return_of_life_warrior	1083	verb=arch_heal
 return_spell	408	verb=return_home row
 return_spirit_poet	4139	verb=revive
 reveal_alignment	31011	verb=generic
-reveal_fate	31101	verb=generic
+reveal_fate	31101	verb=reveal_fate row
 reveal_fortune	31009	verb=generic
 revitalize_poet	4069	verb=arch_heal
 river_of_blood_mage	3133	verb=arch_damage
