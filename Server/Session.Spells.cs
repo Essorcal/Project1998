@@ -2207,7 +2207,13 @@ public sealed partial class Session
     // Apply a categorized status to the resolved curse target (PC via _buffs+Category; mob via the timed-buff
     // path). stat/amount is the mechanical effect (e.g. armor -5 -> raises effective AC -> victim takes MORE
     // damage, our inverted-AC equivalent of RTK's cursing "armor += 5"); amount may be 0 for a pure blocker.
-    internal void LuaApplyCurse(string category, string stat, int amount, int durMs, SpellDef sp, StatusTarget target)
+    // On a creature, beatAnim is redrawn every beatMs while the curse holds (#447: the script's while_cast, which RTK's
+    // creature timer runs once a 1.5 s beat, rtk/src/map/mob.c mob_duratimer), the subpath curses' beat
+    // (LuaCurseAround, LuaCurseAimed): the slot, the armour and the graphic share the one key and the one end, so the
+    // graphic stops with the curse however it ends (its time, Mob.EndStatus). beatAnim 0 draws none. A player is
+    // unchanged: no beat on a player (ReceiveCurse).
+    internal void LuaApplyCurse(string category, string stat, int amount, int durMs, SpellDef sp, StatusTarget target,
+                                int beatAnim = 0, int beatMs = 0)
     {
         var (pc, mob, _) = target;
         var fx = Content.FxFor(sp);
@@ -2224,7 +2230,8 @@ public sealed partial class Session
         {
             // Occupy the category slot as well as applying the stat, so the next curse's checkIfCast can see
             // it. Neither a hold nor a blind — a curse only weakens, it doesn't stop the creature.
-            _world.ApplyMobStatus(mob, CatFamily(category), durMs, hold: false, blind: false, spellKey: sp.Key);
+            _world.ApplyMobStatus(mob, CatFamily(category), durMs, hold: false, blind: false,
+                                  fxAnim: beatAnim, fxSound: 0, fxEveryMs: beatMs, spellKey: sp.Key);
             if (!string.IsNullOrEmpty(stat) && amount != 0) _world.ApplyMobBuff(mob, stat, amount, durMs, sp.Key);
             if (fx is not null) BroadcastFx(mob.Id, anim, snd);
             Log.Info($"      (lua) {sp.Name} -> curse [{category}] {stat}{amount:+0;-0} on mob {mob.Id} '{mob.Name}' {durMs}ms");

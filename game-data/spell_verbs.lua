@@ -890,6 +890,24 @@ end
 -- "how often does the first cast get to decide the slot", not a damage-style dps knob.
 local CURSE_CHANCE = { curses = 75, minorcurses = 85, disheartens = 80 }
 
+-- The beat (#447): on a creature a base curse redraws its script's while_cast graphic once a creature-timer beat for as
+-- long as it holds, as the subpath curses' beat does (CURSE_AROUND_BEAT_* and SOFTEN_BEAT_ANIM below): RTK's
+-- mob_timer_spawns runs every 50 ms (rtk/src/map/map.c:1863) and runs mob_duratimer, which calls a duration's
+-- while_cast, on one step of its 30 (rtk/src/map/mob.c:644-655, :685-686, :488-492): every 1.5 s. Each key is
+-- here only because its own script's while_cast draws the graphic, read spell by spell (rtklua/Accepted/Spells/):
+-- mage/pestilence.lua:51-53; mage/hindrance.lua:51-57; mage/ju_jak_curse.lua:51-57; mage/vex.lua:51-57, :128-134,
+-- :205-211, :282-288; poet/scourge.lua:55-61, :136-142, :217-223, :298-304; NPCs/curse.lua:55-61; NPCs/chill.lua:57-63;
+-- NPCs/corrupt.lua:55-61; NPCs/taint.lua:55-61; NPCs/forsake.lua:55-61. A key not here draws none: the Dishearten
+-- family's script (poet/dishearten.lua) has no while_cast, and suppress_mage and deteriorate_poet have no RTK script
+-- at all (left for the project owner, so they stay as they were). A player is untouched: only a creature beats here.
+local CURSE_BEAT_ANIM = {
+  pestilence_mage = 34, hindrance_mage = 34, ju_jak_curse_mage = 34,
+  vex_mage = 34, deaths_face_mage = 34, unnatural_selection_mage = 34, flaw_mage = 34,
+  scourge_poet = 34, damage_will_poet = 34, drop_guard_poet = 34, unalign_armor_poet = 34,
+  curse = 34, chill = 34, corrupt = 34, taint = 34, forsake = 34,
+}
+local CURSE_BEAT_MS = 1500   -- RTK's creature-timer beat, as CURSE_AROUND_BEAT_MS and CREATURE_BEAT_MS
+
 function verbs.curse(ctx, row)
   local mana = row.mana or 0
   if not ctx:enoughMana(mana) then return false end
@@ -899,7 +917,8 @@ function verbs.curse(ctx, row)
   local ch = row.chance or CURSE_CHANCE[row.category] or 100
   if ch < 100 and not ctx:roll(ch) then ctx:debitMana(mana); ctx:say("Something went wrong."); return true end
   ctx:debitMana(mana)
-  ctx:applyCurse(row.category, row.stat or "", math.floor(tonumber(row.amount) or 0), row.duration or 200000)
+  ctx:applyCurse(row.category, row.stat or "", math.floor(tonumber(row.amount) or 0), row.duration or 200000,
+                 CURSE_BEAT_ANIM[ctx.spellKey] or 0, CURSE_BEAT_MS)
   return true
 end
 

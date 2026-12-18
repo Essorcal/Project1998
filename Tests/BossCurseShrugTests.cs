@@ -49,7 +49,8 @@ public sealed class BossCurseShrugTests
     }
 
     /// <summary>A curse as its verb lays it on a creature: the slot, then the armour, under the spell's key, and the
-    /// graphic every 1.5 s when <paramref name="beat"/> (the subpath curses' while_cast; the base curses have none).</summary>
+    /// graphic every 1.5 s when <paramref name="beat"/> (the curses' while_cast: the subpath curses' and, since #447, the
+    /// base curses' whose script draws one; BaseCurseBeatTests casts those for real).</summary>
     private void Curse(Mob mob, string key, int armour, bool beat, string slot = "curses")
     {
         Assert.True(_fx.World.ApplyMobStatus(mob, slot, CurseMs, hold: false, blind: false,
@@ -98,12 +99,12 @@ public sealed class BossCurseShrugTests
         if (mob.Alive) _fx.World.DespawnMob(map, mob);
     }
 
-    /// <summary>A base curse (Pestilence, armour +5, no beat) and the subpath curses with a beat (Insult +30, Soften
-    /// skin +35): after the shrug the boss's armour is back to what it was, the curse's entry is gone, its graphic has
-    /// stopped, and the shrug's own flash still played. Red on the base: the armour stayed (15, 40, 45) and the beat ran
-    /// on.</summary>
+    /// <summary>A base curse (Pestilence, armour +5, its beat since #447: <c>mage/pestilence.lua:51-53</c>) and the
+    /// subpath curses with a beat (Insult +30, Soften skin +35): after the shrug the boss's armour is back to what it was,
+    /// the curse's entry is gone, its graphic has stopped, and the shrug's own flash still played. Red on the base: the
+    /// armour stayed (15, 40, 45) and the beat ran on.</summary>
     [Theory]
-    [InlineData("pestilence_mage", 5, false)]
+    [InlineData("pestilence_mage", 5, true)]
     [InlineData("insult", 30, true)]
     [InlineData("soften_skin", 35, true)]
     public void AShruggedCurseEndsFully(string key, int armour, bool beat)

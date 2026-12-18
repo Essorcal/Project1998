@@ -446,9 +446,10 @@ public sealed class SpellContext
     public bool alreadyCast(string category) => _s.LuaAlreadyCastOnTarget(category, _sp, StatusTarget);
     /// <summary>Apply a categorized status to the resolved curse target: <paramref name="category"/> occupies the
     /// exclusivity slot; <paramref name="stat"/>/<paramref name="amount"/> is the effect (e.g. armor -5 → take more
-    /// damage). Plays fx + the target's flavor line.</summary>
-    public void applyCurse(string category, string stat, double amount, double durMs) =>
-        _s.LuaApplyCurse(category, stat, (int)System.Math.Round(amount), (int)durMs, _sp, StatusTarget);
+    /// damage). Plays fx + the target's flavor line. On a creature, <paramref name="beatAnim"/> is redrawn over it every
+    /// <paramref name="beatMs"/> while the curse holds (the script's while_cast; 0 draws none); a player draws none.</summary>
+    public void applyCurse(string category, string stat, double amount, double durMs, double beatAnim = 0, double beatMs = 0) =>
+        _s.LuaApplyCurse(category, stat, (int)System.Math.Round(amount), (int)durMs, _sp, StatusTarget, (int)beatAnim, (int)beatMs);
     /// <summary>Remove every active status of <paramref name="category"/> from the caster (RTK cure-by-category).</summary>
     public void cureCategory(string category) => _s.LuaCureCategory(category);
 
