@@ -1278,9 +1278,12 @@ public sealed partial class World
             case "dart" or "repeating" or "spear" or "death":
                 damageQueue.Add((mapId, mob, TrapDamage[trap.Kind], trap.OwnerId));
                 break;
-            case "snare": mob.FrozenUntil = Math.Max(mob.FrozenUntil, now + 75000); break;   // RTK: armor+20 debuff, simplified to a hold
-            case "sleep": mob.FrozenUntil = Math.Max(mob.FrozenUntil, now + 38000); break;
-            case "flash": mob.FrozenUntil = Math.Max(mob.FrozenUntil, now + 10000); break;    // RTK: blind.cast, simplified to a hold
+            case "snare": mob.Hold(now + 75000); break;      // RTK: armor+20 debuff, simplified to a hold
+            // A sleep, so a hit that wakes a cast sleep ends this one with it, as before (RTK sleep_trap.lua's own
+            // on_takedamage_while_cast ends it too, NPCs/trap/rogue_traps/sleep_trap.lua:48-50). It fills no slot, so
+            // a hit alone still does not end it here.
+            case "sleep": mob.Hold(now + 38000, sleep: true); break;
+            case "flash": mob.Hold(now + 10000); break;       // RTK: blind.cast, simplified to a hold
             case "poison":
                 mob.PoisonUntil = now + 1 + Random.Shared.Next(1500, 30001);   // RTK: 1 + random(1500,30000) for a MOB target
                 mob.PoisonNextTick = now + 1500;
@@ -2172,7 +2175,7 @@ public sealed partial class World
         {
             long now = Environment.TickCount64;
             if (mob.FrozenUntil > now) return false;
-            mob.FrozenUntil = now + durMs;
+            mob.Hold(now + durMs);
             return true;
         }
     }
@@ -2213,7 +2216,7 @@ public sealed partial class World
             mob.SetStatus(category, until, spellKey);
             // Take the LATER of any running hold and this one, so a short paralyze can't cut a long sleep
             // short — the two are different categories and are allowed to overlap.
-            if (hold)  mob.FrozenUntil = Math.Max(mob.FrozenUntil, until);
+            if (hold)  mob.Hold(until, sleep: category == Mob.SleepSlot);
             if (blind) { mob.BlindUntil = Math.Max(mob.BlindUntil, until); mob.TargetId = 0; }
             if (fxAnim > 0 && fxEveryMs > 0) mob.SetFxRepeat(fxAnim, fxSound, fxEveryMs, until, now, spellKey);
             return true;
@@ -2616,7 +2619,7 @@ public sealed partial class World
                     if (mob.HasStatus(BarrierHoldSlot, now))
                     {
                         if (mob.Statuses![BarrierHoldSlot].Until < until) mob.SetStatus(BarrierHoldSlot, until, spellKey);
-                        mob.FrozenUntil = Math.Max(mob.FrozenUntil, until);
+                        mob.Hold(until);
                         creaturesHeld++;
                     }
                     else if (ApplyMobStatus(mob, BarrierHoldSlot, durMs, hold: true, blind: false, spellKey: spellKey))
@@ -2843,7 +2846,7 @@ public sealed partial class World
                     // is a window to burst it down or back off, not an untouchable enrage.
                     mob.SecondWindUsed = true;
                     mob.LastStandUntil = Environment.TickCount64 + boss.LastStandMs;
-                    mob.FrozenUntil = Math.Max(mob.FrozenUntil, mob.LastStandUntil);
+                    mob.Hold(mob.LastStandUntil);
                     EndCursesLocked(mob);   // RTK mob:removeDuras(curses): each ends fully, armour and graphic
                     _deferredFx.Add((mapId, mob.Id, mob.X, mob.Y, LastStandAnim, boss.Sound));
                 }
@@ -2874,12 +2877,13 @@ public sealed partial class World
             // stuck-mob retarget in Tick — so zapping something always drags its aggro onto you, wall or no
             // wall, however unreachable you are.
             if (!died && attackerId != 0) { mob.TargetId = attackerId; mob.TargetMobId = 0; }
-            // Being hit wakes a sleeping creature (RTK sleep.lua on_takedamage_while_cast). Paralyze
-            // deliberately does NOT clear here — a paralyzed mob stays held while you beat on it.
-            if (!died && mob.HasStatus("sleeps", Environment.TickCount64))
-            {
-                mob.ClearStatus("sleeps"); mob.FrozenUntil = 0; mob.FxRepeatUntil = 0;
-            }
+            // Being hit wakes a sleeping creature (RTK sleep.lua on_takedamage_while_cast). It ends the sleep and
+            // only the sleep (Mob.Wake, #445): a paralysis, a slow, a barrier or the Last Stand this same blow may
+            // have just begun stays held to its own end, and only the sleep's own repeating graphic stops. It used to
+            // zero the whole hold and whatever graphic was running, which let a boss slept and then hit into Last
+            // Stand walk and fight through its 8 s heal.
+            long wakeNow = Environment.TickCount64;
+            if (!died && mob.HasStatus(Mob.SleepSlot, wakeNow)) mob.Wake(wakeNow);
             // …unless it's PREY, which has no fight in it: being hurt by anything (a spell, a trap, a swing)
             // panics it instead. Tick clears the TargetId set just above before it can ever be acted on; this
             // is what makes a spell as alarming as a sword. A pure MISS never reaches here — Session.ResolveSwing
