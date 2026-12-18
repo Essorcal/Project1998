@@ -526,6 +526,10 @@ public class ReplacedSessionWorldTests
         switch (blow)
         {
             case Blow.MobSwing:
+                // The flush below runs the regen step on the collection's shared World, whose clock stands wherever
+                // earlier facts left it. Started from 0, this flush is never a regen beat, so the replaced victim's
+                // vita is the kick's and not the kick's plus a beat (#434).
+                _fx.World.RegenClockMsForTest = 0;
                 var q = new World.TickQueues();
                 q.Hits.Add((map, brute, victim));
                 _fx.World.FlushTickForTest(q);
