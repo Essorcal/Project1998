@@ -236,7 +236,8 @@ public sealed class Mob
     // playing for as long as they hold rather than firing once at cast. This is RTK's `while_cast` hook: venom
     // re-sends its animation on every 1500ms poison tick, and doze/sleep re-send theirs on every spell-timer
     // tick. Without it a 50-second hold looks identical to a fizzle after the first frame.
-    // 0 = nothing repeating. FxRepeatEvery is the cadence in ms.
+    // 0 = nothing repeating. FxRepeatEvery is the cadence in ms, kept on average whatever the heartbeat: each
+    // replay is timed from when the last one was due (Cadence.NextDue).
     public long FxRepeatUntil;
     public long FxRepeatNext;
     public int  FxRepeatEvery;
