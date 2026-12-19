@@ -482,7 +482,7 @@ public sealed class VowHalvesTests : IClassFixture<SessionFixture>
             var answer = LastMenu(bOut, $"{d} proposes marriage. Do you accept?");
             Assert.Equal(2, answer.Count);
 
-            OnOwnThread(() => bS.Receive(MenuFrame(1)));
+            OnOwnThread(() => bS.Receive(MenuFrame(2)));
             Assert.True(Vowed(bS, d, married: false, keepsakes: 0), $"B is not engaged to D: {VowState(bS)}");
             Assert.True(Vowed(dS, b, married: false, keepsakes: 0), $"D is not engaged to B: {VowState(dS)}");
         }
@@ -2278,7 +2278,7 @@ public sealed class VowHalvesTests : IClassFixture<SessionFixture>
             pWire.Clear();
             bWire.Clear();
 
-            OnOwnThread(() => bS.Receive(MenuFrame(2)));   // "I must decline."
+            OnOwnThread(() => bS.Receive(MenuFrame(1)));   // "I must decline."
             var pSent = pWire.Sent();
             var bSent = bWire.Sent();
             var pLines = pWire.Lines();

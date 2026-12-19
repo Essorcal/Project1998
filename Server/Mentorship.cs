@@ -176,16 +176,19 @@ public sealed partial class Session
     /// <c>StateRank</c> from inside the protégé's, as the proposal's decline takes the proposer's. Where the mentor
     /// ranks first, <c>EnterState</c> drops the protégé's monitor while it waits and retakes it, and nothing of the
     /// protégé's is mid-write then: the bind's writes are done before the accept line. The protégé's own line stays
-    /// under the protégé's monitor.</para></summary>
+    /// under the protégé's monitor.</para>
+    /// <para><b>The decline is listed first</b> (#435; owner, 2026-12-23), where RTK lists the "yes" first
+    /// (mentor.lua:171-175). A menu reply names no box, so a first pick already on its way to a box this offer
+    /// replaces is taken as its answer, and it should decline. Only a pick of 2 binds.</para></summary>
     internal async Task PromptMentorship(Session mentor)
     {
         string who = mentor.Snapshot().Name;
         int accept = await DlgMenu(MarriageVirtualNpc,
             $"{who} would like to offer you mentorship. Do you accept?",
-            new[] { "Yes! I need guidance.", "No, I must decline." });
+            new[] { "No, I must decline.", "Yes! I need guidance." });
 
         string me = _char.Name;
-        if (accept != 1)
+        if (accept != 2)
         {
             mentor.WithState(() => mentor.SendMiniText($"{me} regretably must decline."));
             return;
