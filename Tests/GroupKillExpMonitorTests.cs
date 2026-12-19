@@ -18,23 +18,24 @@ public sealed class GroupKillExpMonitorTests
     [Fact]
     public void GroupKillPaysEachMemberUnderTheirOwnStateMonitor()
     {
+        ushort map = SessionFixture.FreshMap();
         var (killer, _, killerCharacter) = _fx.PlayerWith("GroupExpKiller", c =>
         {
             c.Level = 1;
             c.Mark = 0;
             c.Totem = 4;
-        });
+        }, map);
         var (member, _, memberCharacter) = _fx.PlayerWith("GroupExpMember", c =>
         {
             c.Level = 1;
             c.Mark = 0;
             c.Totem = 4;
             c.Grouped = true;
-        });
+        }, map, x: 6);
         FormParty(killer, member);
 
         var error = Record.Exception(() =>
-            killer.WithState(() => killer.AwardKillExp(10, SessionFixture.HomeMap, 5, 10, "monitor_test_mob")));
+            killer.WithState(() => killer.AwardKillExp(10, map, 5, 10, "monitor_test_mob")));
 
         Assert.Null(error);
         Assert.Equal((uint)8, killerCharacter.Exp);
@@ -51,24 +52,25 @@ public sealed class GroupKillExpMonitorTests
     [Fact]
     public void GroupKillPaysWhenTheMemberOutranksTheKiller()
     {
+        ushort map = SessionFixture.FreshMap();
         var (member, _, memberCharacter) = _fx.PlayerWith("DescendExpMember", c =>
         {
             c.Level = 1;
             c.Mark = 0;
             c.Totem = 4;
             c.Grouped = true;
-        });
+        }, map);
         var (killer, _, killerCharacter) = _fx.PlayerWith("DescendExpKiller", c =>
         {
             c.Level = 1;
             c.Mark = 0;
             c.Totem = 4;
-        });
+        }, map, x: 6);
         Assert.True(member.StateRank < killer.StateRank);
         FormParty(killer, member);
 
         var error = Record.Exception(() =>
-            killer.WithState(() => killer.AwardKillExp(10, SessionFixture.HomeMap, 5, 10, "descend_test_mob")));
+            killer.WithState(() => killer.AwardKillExp(10, map, 5, 10, "descend_test_mob")));
 
         Assert.Null(error);
         Assert.Equal((uint)8, killerCharacter.Exp);
@@ -104,6 +106,7 @@ public sealed class GroupKillExpMonitorTests
     [Fact]
     public void AShareLandingAfterTheMembersTeardownIsKeptAcrossAFastReLogin()
     {
+        ushort map = SessionFixture.FreshMap();
         const string memberName = "LateShareMember";
         string key = CharacterStore.Key(memberName);
         var (member, _, memberCharacter) = _fx.PlayerWith(memberName, c =>
@@ -112,13 +115,13 @@ public sealed class GroupKillExpMonitorTests
             c.Mark = 0;
             c.Totem = 4;
             c.Grouped = true;
-        });
+        }, map);
         var (killer, _, _) = _fx.PlayerWith("LateShareKiller", c =>
         {
             c.Level = 1;
             c.Mark = 0;
             c.Totem = 4;
-        });
+        }, map, x: 6);
         Assert.True(member.StateRank < killer.StateRank);
         var online = _fx.World.Online;
         var relogin = new Session(new RecordingOutbound($"recorder:{memberName}:relogin"), 2005, _fx.Store, _fx.World);
@@ -142,7 +145,7 @@ public sealed class GroupKillExpMonitorTests
             Assert.True(memberHeld.Wait(TimeSpan.FromSeconds(30)), "the member's thread never took its monitor");
 
             var killerThread = new Thread(() => killerError = Record.Exception(() =>
-                killer.WithState(() => killer.AwardKillExp(10, SessionFixture.HomeMap, 5, 10, "late_share_mob")))) { IsBackground = true };
+                killer.WithState(() => killer.AwardKillExp(10, map, 5, 10, "late_share_mob")))) { IsBackground = true };
             killerThread.Start();
 
             // Parked on the member's monitor, with the member already in its eligible list.
@@ -188,32 +191,33 @@ public sealed class GroupKillExpMonitorTests
     [Fact]
     public void AReplacedMemberIsNotPaidAndDoesNotShrinkTheShare()
     {
+        ushort map = SessionFixture.FreshMap();
         var (killer, _, killerCharacter) = _fx.PlayerWith("ReplacedShareKiller", c =>
         {
             c.Level = 1;
             c.Mark = 0;
             c.Totem = 4;
-        });
+        }, map);
         var (replaced, _, replacedCharacter) = _fx.PlayerWith("ReplacedShareGone", c =>
         {
             c.Level = 1;
             c.Mark = 0;
             c.Totem = 4;
             c.Grouped = true;
-        });
+        }, map, x: 6);
         var (other, _, otherCharacter) = _fx.PlayerWith("ReplacedShareOther", c =>
         {
             c.Level = 1;
             c.Mark = 0;
             c.Totem = 4;
             c.Grouped = true;
-        });
+        }, map, x: 7);
         FormParty(killer, replaced);
         FormParty(killer, other);
 
         replaced.KickForReplacement();   // the same account logged in elsewhere; it is still in the party
 
-        killer.WithState(() => killer.AwardKillExp(10, SessionFixture.HomeMap, 5, 10, "replaced_share_mob"));
+        killer.WithState(() => killer.AwardKillExp(10, map, 5, 10, "replaced_share_mob"));
 
         Assert.Equal((uint)8, killerCharacter.Exp);
         Assert.Equal((uint)8, otherCharacter.Exp);
@@ -226,10 +230,11 @@ public sealed class GroupKillExpMonitorTests
     [Fact]
     public void SoloKillStillPaysTheFullReward()
     {
-        var (killer, _, character) = _fx.PlayerWith("SoloExpKiller", c => c.Totem = 4);
+        ushort map = SessionFixture.FreshMap();
+        var (killer, _, character) = _fx.PlayerWith("SoloExpKiller", c => c.Totem = 4, map);
 
         killer.WithState(() =>
-            killer.AwardKillExp(10, SessionFixture.HomeMap, 5, 10, "solo_monitor_test_mob"));
+            killer.AwardKillExp(10, map, 5, 10, "solo_monitor_test_mob"));
 
         Assert.Equal((uint)10, character.Exp);
         Assert.Equal(1, killer.KillCount("solo_monitor_test_mob"));
@@ -238,16 +243,17 @@ public sealed class GroupKillExpMonitorTests
     [Fact]
     public void OutOfRangeMemberGetsNeitherExperienceNorKillCredit()
     {
-        var (killer, _, killerCharacter) = _fx.PlayerWith("RangeExpKiller", c => c.Totem = 4);
+        ushort map = SessionFixture.FreshMap();
+        var (killer, _, killerCharacter) = _fx.PlayerWith("RangeExpKiller", c => c.Totem = 4, map);
         var (member, _, memberCharacter) = _fx.PlayerWith("RangeExpMember", c =>
         {
             c.Totem = 4;
             c.Grouped = true;
-        }, x: 20);
+        }, map, x: 20);
         FormParty(killer, member);
 
         killer.WithState(() =>
-            killer.AwardKillExp(10, SessionFixture.HomeMap, 5, 10, "range_monitor_test_mob"));
+            killer.AwardKillExp(10, map, 5, 10, "range_monitor_test_mob"));
 
         Assert.Equal((uint)10, killerCharacter.Exp);
         Assert.Equal(1, killer.KillCount("range_monitor_test_mob"));
@@ -264,11 +270,12 @@ public sealed class GroupKillExpMonitorTests
     [Fact]
     public void SoloKillFromAThreadHoldingNoMonitorPaysTheFullReward()
     {
-        var (killer, _, character) = _fx.PlayerWith("BareThreadSoloKiller", c => c.Totem = 4);
+        ushort map = SessionFixture.FreshMap();
+        var (killer, _, character) = _fx.PlayerWith("BareThreadSoloKiller", c => c.Totem = 4, map);
 
         Exception? captured = null;
         var thread = new Thread(() => captured = Record.Exception(() =>
-            killer.AwardKillExp(10, SessionFixture.HomeMap, 5, 10, "bare_solo_mob")));
+            killer.AwardKillExp(10, map, 5, 10, "bare_solo_mob")));
         thread.Start();
         thread.Join();
 
@@ -281,7 +288,7 @@ public sealed class GroupKillExpMonitorTests
     public void BareMemberAwardUnderAnotherSessionMonitorTripsTheGuard()
     {
         var (caller, _) = _fx.Player("BareAwardCaller");
-        var (member, _) = _fx.Player("BareAwardMember");
+        var (member, _) = _fx.Player("BareAwardMember", SessionFixture.FreshMap());
 
         var error = Record.Exception(() =>
             caller.WithState(() => member.AwardExp(1, killExp: true, totemTime: false)));

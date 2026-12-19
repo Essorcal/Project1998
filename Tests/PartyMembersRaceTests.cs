@@ -35,9 +35,10 @@ public sealed class PartyMembersRaceTests
     public void AGroupKillNeverThrowsWhileAMemberLeavesAndRejoinsOnAnotherThread()
     {
         const string mobKey = "party_race_mob";
-        var (killer, _, killerCharacter) = _fx.PlayerWith("RaceKiller", c => { c.Totem = 4; });
-        var (mate, _, _)  = _fx.PlayerWith("RaceMate",  c => { c.Totem = 4; c.Grouped = true; });
-        var (churn, _, _) = _fx.PlayerWith("RaceChurn", c => { c.Totem = 4; c.Grouped = true; });
+        ushort map = SessionFixture.FreshMap();
+        var (killer, _, killerCharacter) = _fx.PlayerWith("RaceKiller", c => { c.Totem = 4; }, map);
+        var (mate, _, _)  = _fx.PlayerWith("RaceMate",  c => { c.Totem = 4; c.Grouped = true; }, map, x: 6);
+        var (churn, _, _) = _fx.PlayerWith("RaceChurn", c => { c.Totem = 4; c.Grouped = true; }, map, x: 7);
         SessionFixture.FormParty(killer, mate);
         SessionFixture.FormParty(killer, churn);
 
@@ -73,7 +74,7 @@ public sealed class PartyMembersRaceTests
         {
             for (int i = 0; i < Kills; i++)
             {
-                killer.WithState(() => killer.AwardKillExp(0, SessionFixture.HomeMap, 5, 10, mobKey));
+                killer.WithState(() => killer.AwardKillExp(0, map, 5, 10, mobKey));
                 paid++;
             }
         }
@@ -92,7 +93,7 @@ public sealed class PartyMembersRaceTests
 
         // ...and a kill resolved on the quiet side of the churn still pays.
         uint before = killerCharacter.Exp;
-        killer.WithState(() => killer.AwardKillExp(10, SessionFixture.HomeMap, 5, 10, mobKey));
+        killer.WithState(() => killer.AwardKillExp(10, map, 5, 10, mobKey));
         Assert.True(killerCharacter.Exp > before, $"the killer was not paid ({before} -> {killerCharacter.Exp})");
     }
 

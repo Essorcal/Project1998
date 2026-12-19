@@ -37,6 +37,13 @@ public sealed class SessionFixture
         Store = new CharacterStore(Path.Combine(TestProcessState.StateDirectory, "chars"));
     }
 
+    /// <summary>A map number no other fact has stood anyone on, with no Maps.csv row. For a fact that pays
+    /// experience: a player this fixture made stays on their tile after their fact ends, and an award is refused
+    /// while another living player shares the receiver's tile (#442), so the default tile pays only its first
+    /// visitor.</summary>
+    public static ushort FreshMap() => (ushort)Interlocked.Increment(ref _freshMap);
+    private static int _freshMap = 64_199;
+
     /// <summary>A session with no socket, standing on <paramref name="map"/> and registered with the world so
     /// the id lookups handlers do (<c>World.Online.ById</c>) can find it. Returns its recorder with the
     /// world-entry chatter already cleared, so a test sees only what its own packet caused.</summary>

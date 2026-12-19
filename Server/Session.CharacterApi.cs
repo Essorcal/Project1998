@@ -500,8 +500,10 @@ public sealed partial class Session : QuestState.ISessionStore
     /// that pays for a kill also records it, once, for the same set of people.</para>
     /// <para><b>SAFE TO CALL FROM ANY THREAD, HOLDING ANY OR NO SESSION MONITOR</b> (but never
     /// <c>World._lock</c>): the whole body runs inside <see cref="WithState(Action)"/>, and each member's
-    /// tally and payout inside that member's own. See the comment on the wrapper.</para></summary>
-    internal void AwardKillExp(uint reward, ushort mobMap, int mobX, int mobY, string? mobKey = null)
+    /// tally and payout inside that member's own. See the comment on the wrapper.</para>
+    /// <para><paramref name="tileRule"/> false (a GM's <c>@exp &lt;n&gt; kill</c> only) pays members who share a tile
+    /// too; see <see cref="AwardExp"/>.</para></summary>
+    internal void AwardKillExp(uint reward, ushort mobMap, int mobX, int mobY, string? mobKey = null, bool tileRule = true)
     {
         static long Eff(Session s) => s.CharLevel + s.CharMark * 10L;
 
@@ -550,7 +552,7 @@ public sealed partial class Session : QuestState.ISessionStore
             if (eligible.Count <= 1)   // solo, or nobody else in range: the killer's own monitor, held above
             {
                 TallyKill(mobKey);
-                AwardExp(reward, killExp: true);
+                AwardExp(reward, killExp: true, tileRule: tileRule);
                 return;
             }
 
@@ -581,7 +583,10 @@ public sealed partial class Session : QuestState.ISessionStore
                 {
                     m.TallyKill(mobKey);
                     KillExpGapProbeForTest?.Invoke(m);   // null except under test; see the field
-                    m.AwardExp(share, killExp: true, totemTime: anyTotem);
+                    // Each member's OWN tile is tested, inside AwardExp (RTK Scripts/exp.lua calls giveXP once per
+                    // member). A refusal there changes no other member's share, and the kill is tallied above
+                    // either way: RTK tallies it in clif.c:2469-2472, before onGetExp runs.
+                    m.AwardExp(share, killExp: true, totemTime: anyTotem, tileRule: tileRule);
                 });
             }
             Log.Info($"   -> group exp: {reward} -> {amount} x{eligible.Count} members " +
@@ -606,10 +611,33 @@ public sealed partial class Session : QuestState.ISessionStore
     /// <para>Exp stops at <see cref="uint.MaxValue"/> (4,294,967,295), RTK's cap: an award that reaches it reads
     /// "You cannot gain any more experience until you sell some." instead of the amount. See THE CAP below.</para>
     /// <para>Kill experience should go through <see cref="AwardKillExp"/> instead, which splits it across the
-    /// group first and then calls this once per member.</para></summary>
-    internal void AwardExp(uint amount, bool killExp = false, bool? totemTime = null)
+    /// group first and then calls this once per member.</para>
+    /// <para><paramref name="tileRule"/> asks for THE SHARED TILE test (below): kills, through
+    /// <see cref="AwardKillExp"/>, and Reveal fate's gain. It is off unless asked for, so a quest or NPC reward, most of
+    /// them paid once in a character's life, cannot be lost to someone standing at the same door. False comes back only
+    /// when that test refused the award; the Peasant wall and the cap answer true, each having said its own line.</para></summary>
+    internal bool AwardExp(uint amount, bool killExp = false, bool? totemTime = null, bool tileRule = false)
     {
-        if (amount == 0) return;
+        // THE SHARED TILE (RTK player.lua giveXP:4310-4319): no experience while another player stands on this
+        // one's tile. The whole award is refused, with graphic 246 over the receiver for everyone in range and
+        // RTK's line. First of all the tests, ahead of the wall and the cap and for an award of 0 too, because
+        // giveXP asks it before it calls giveXPStacked, which holds the others.
+        //
+        // Two stated departures (project owner, #442). Kills and Reveal fate only (2026-12-23): RTK's quest and NPC
+        // rewards go through giveXP too, and a stacked hand-in there loses its experience for good. And LIVING
+        // players only (2026-12-18): RTK's getObjectsInCell counts ghosts as well (sl.c:197-218), but there a ghost
+        // blocks a walker on all but five maps; here the living step onto a ghost on every map, and counting it
+        // would let the dead stop a hunter's experience. An invisible living player counts, as in RTK.
+        //
+        // PlayersAt takes World._lock for a moment, which comes after the session monitor this runs under
+        // (docs/common/Locking.md), so no caller may already hold it.
+        if (tileRule && _world.PlayersAt(_char.Map, _char.X, _char.Y).Any(p => !ReferenceEquals(p, this) && !p.IsDead))
+        {
+            PlayEffectOverSelf(SharedTileEffect);
+            SendMiniText("You cannot gain exp while on top of other players!");
+            return false;
+        }
+        if (amount == 0) return true;
         // THE PEASANT WALL (RTK player.lua giveXPStacked:4279). A Peasant at level 5 gains NOTHING — the Lua
         // returns before `player.exp = player.exp + get`, so the exp is refused outright, not banked for later.
         // That distinction is the whole point: banking it would let a walled Peasant hoard exp and then flood
@@ -619,7 +647,7 @@ public sealed partial class Session : QuestState.ISessionStore
         if (CharBasePathId == 0 && _char.Level >= 5)
         {
             SendMiniText("Upon attaining level five, choose a Hero's Path.  You will not progress until you choose a path.");
-            return;
+            return true;
         }
         // Totem time (RTK Scripts/exp.lua → Player.checkTotemTimeXP): kill exp earned during your totem's
         // six-hour window is multiplied by 1.05. Only combat kills opt in via killExp — quest/tutorial/NPC
@@ -650,7 +678,7 @@ public sealed partial class Session : QuestState.ISessionStore
             SendMiniText("You cannot gain any more experience until you sell some.");
             SendStats();
             SaveChar();
-            return;
+            return true;
         }
         // RTK player.lua giveXPStacked: every exp grant pops a status-box message, not just combat —
         // quest/tutorial/NPC rewards get the same notice retail players see on a kill.
@@ -686,7 +714,12 @@ public sealed partial class Session : QuestState.ISessionStore
         // while casting Ion Charge; the log shows 0x39 going out with no 0x2D having come in). 0x39 is now
         // strictly a RESPONSE to the client's own 0x2D request, which re-reads these values anyway.
         SaveChar();
+        return true;
     }
+
+    /// <summary>The graphic over a player whose award <see cref="AwardExp"/> refuses for sharing a tile
+    /// (RTK player.lua:4314, <c>sendAnimation(246)</c>).</summary>
+    private const int SharedTileEffect = 246;
 
     /// <summary>Hand a Warrior the Tiger Essence briefing the moment they qualify for it, with no NPC click —
     /// nexusatlas: "The Tutor <b>will eventually give</b> warriors a quest called Tiger Essence". The tutor's
