@@ -55,6 +55,10 @@ public sealed class TradeOpenRaceTests
 
     private static object? TradeOf(Session s) => TradeField.GetValue(s);
 
+    /// <summary>A map wide enough for the tiles used here. A character on a map with no Maps.csv row has a 12x12
+    /// one, and the view of a player standing past its edge is not the view of anyone in play (#170 reads it).</summary>
+    private static void OpenGround(Character c) { c.MapXs = 100; c.MapYs = 100; }
+
     private static byte[] Be32(uint v) => new[] { (byte)(v >> 24), (byte)(v >> 16), (byte)(v >> 8), (byte)v };
 
     private static byte[] OpenRequest(uint targetId) =>
@@ -237,9 +241,9 @@ public sealed class TradeOpenRaceTests
     public void AnOpenWithUsDuringTheDroppedWindowIsSeenInside()
     {
         // Rank order is creation order: the target below the opener, so the opener's pair descends.
-        var (target, targetOut) = _fx.Player("OpenGapOwnTarget", RaceMap, 20, 10);
-        var (opener, openerOut) = _fx.Player("OpenGapOwnOpener", RaceMap, 21, 10);
-        var (third, _) = _fx.Player("OpenGapOwnThird", RaceMap, 22, 10);
+        var (target, targetOut, _) = _fx.PlayerWith("OpenGapOwnTarget", OpenGround, RaceMap, 20, 10);
+        var (opener, openerOut, _) = _fx.PlayerWith("OpenGapOwnOpener", OpenGround, RaceMap, 21, 10);
+        var (third, _, _) = _fx.PlayerWith("OpenGapOwnThird", OpenGround, RaceMap, 22, 10);
         Assert.True(target.StateRank < opener.StateRank);
 
         var progress = new StallWatch.RoundCounter();
@@ -289,11 +293,12 @@ public sealed class TradeOpenRaceTests
     [Fact]
     public void AnOpenRacingTheTargetsDeathLeavesNoHalfOpenTrade()
     {
-        // The opener stands OUT of the victim's viewport. Beside it, Die()'s ResyncPeers would read the opener
+        // The opener stands OUT of the victim's viewport when the death runs: the open needs the two in view (#170),
+        // so the probe, past that gate, moves it there. Beside the victim, Die()'s ResyncPeers would read the opener
         // through its Snapshot and so block on the monitor the opener's handler holds, parking the death
         // before its own _trade check on ANY code, which would hide the unlocked open's defect.
         var (victim, _, victimChar) = _fx.PlayerWith("OpenDeathVictim", _ => { }, DeathMap, 5, 10);
-        var (opener, openerOut) = _fx.Player("OpenDeathOpener", DeathMap, 60, 60);
+        var (opener, openerOut) = _fx.Player("OpenDeathOpener", DeathMap, 6, 10);
 
         var progress = new StallWatch.RoundCounter();
         var killed = new ManualResetEventSlim();
@@ -301,6 +306,7 @@ public sealed class TradeOpenRaceTests
         Session.TradeOpenProbeForTest = initiator =>
         {
             if (!ReferenceEquals(initiator, opener)) return;
+            _fx.World.SetPlayerPosition(opener, 60, 60);
             var k = new Thread(() =>
             {
                 victim.ReceiveEnvironmentDamage(9999, "a cold tile, in a test");
@@ -346,7 +352,8 @@ public sealed class TradeOpenRaceTests
         int n = 0;
         (Session s, RecordingOutbound o) P(Action<Character>? shape = null, ushort map = RefusalMap)
         {
-            var (s, o, _) = _fx.PlayerWith($"OpenRefusal{++n}", shape ?? (_ => { }), map, (ushort)(5 + n % 40), 10);
+            var (s, o, _) = _fx.PlayerWith($"OpenRefusal{++n}", c => { OpenGround(c); shape?.Invoke(c); }, map,
+                                           (ushort)(5 + n % 40), 10);
             return (s, o);
         }
         void Busy_(Session a, Session b)

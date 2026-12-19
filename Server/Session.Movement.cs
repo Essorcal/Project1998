@@ -533,8 +533,13 @@ public sealed partial class Session
         TryOpenBoardSign();
 
         // The step is complete and the player stands on the new tile — run the after-step scripted tiles
-        // (foraging, mythic fall-rooms). A fall-room warps, so this must come last (nothing follows it).
+        // (foraging, mythic fall-rooms). A fall-room warps, so nothing that reads the step may follow it.
         OnScriptedTileStep();
+
+        // #170: an exchange ends when either trader leaves the other's view. Last, because taking the pair can drop
+        // our monitor: the step is committed, sent and acknowledged by now, and nothing below reads any of it. A
+        // fall-room has ended the exchange itself (EnterMap). No exchange: one field read.
+        if (_trade is { } trade) EndTradeIfOutOfView(trade);
     }
 
     // 5.33 turn (0x11 = "side"): the client reports a new facing but does NOT move. We update facing and
