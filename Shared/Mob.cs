@@ -60,6 +60,39 @@ public sealed class Mob
     // frozen and won't wander. 0 = not debuffed. World.Tick skips movement while frozen.
     public long FrozenUntil { get; internal set; }
 
+    /// <summary>The slot a sleep fills: the one hold a hit ends (<see cref="Wake"/>).</summary>
+    public const string SleepSlot = "sleeps";
+
+    /// <summary>The latest end of every hold on this creature that a waking hit does NOT end: a paralysis, a slow, a
+    /// barrier, a trap's hold, the viper stick's proc, Last Stand. <see cref="FrozenUntil"/> is the later of this and
+    /// a running sleep's end. Kept because some of those holds leave no other record (a trap's and the proc's fill no
+    /// slot, Last Stand's is <see cref="LastStandUntil"/>), and a sleep's end can hide all of them in the one field.
+    /// Written only through <see cref="Hold"/>; 0 = never held by anything but a sleep.</summary>
+    public long WakeKeepsUntil { get; private set; }
+
+    /// <summary>Hold this creature until <paramref name="until"/>, keeping the later of this and any running hold.
+    /// <paramref name="sleep"/> marks a sleep's hold, the one a hit ends; every other hold outlives the waking hit.
+    /// Caller holds <c>World._lock</c>, as for every write to these fields.</summary>
+    public void Hold(long until, bool sleep = false)
+    {
+        if (until > FrozenUntil) FrozenUntil = until;
+        if (!sleep && until > WakeKeepsUntil) WakeKeepsUntil = until;
+    }
+
+    /// <summary>A hit wakes the creature: its sleep ends and nothing else does. The sleep's slot is freed, the hold
+    /// falls back to the latest end of the creature's other holds (<see cref="WakeKeepsUntil"/>; 0 when none still
+    /// runs), and the repeating graphic stops only when it is the sleep's own (the slot's spell key). RTK's waking hit
+    /// is the sleep's <c>on_takedamage_while_cast</c>, <c>block:setDuration("sleep_mage", 0)</c>, which ends that one
+    /// duration (<c>rtklua/Accepted/Spells/mage/sleep.lua:50-52</c>); a paralysis is its own flag, which it leaves.
+    /// Caller holds <c>World._lock</c>.</summary>
+    public void Wake(long now)
+    {
+        string key = Statuses is not null && Statuses.TryGetValue(SleepSlot, out var s) ? s.Key : "";
+        ClearStatus(SleepSlot);
+        FrozenUntil = WakeKeepsUntil > now ? WakeKeepsUntil : 0;
+        if (FxRepeatUntil != 0 && FxRepeatKey == key) FxRepeatUntil = 0;
+    }
+
     // Set by a Rogue poison trap (RTK NPCs/trap/rogue_traps/poison_dart_trap.lua): a damage-over-time tick
     // that fires every 1500ms until PoisonUntil, dealing PoisonTickDam each time — capped so it can never
     // actually finish a kill (RTK: only ticks while current HP > the tick amount). World.Tick drives this.
