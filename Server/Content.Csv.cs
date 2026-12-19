@@ -1621,7 +1621,8 @@ public static partial class Content
             var q = Clean(col.Require("SplQuestion", ""));
             if (q.Equals("NO", StringComparison.OrdinalIgnoreCase)) q = "";
             bool canFail = col.Require("SplCanFail", "0") == "1";   // RTK magicdb_canfail — gates the deflect roll
-            spells.Add(new SpellDef(id, key, name, type, pth, lvl, align, q, canFail, mark));
+            int.TryParse(col.Require("SplDispel", "0"), out var dispel);   // RTK magicdb_dispel: what a won Dispell leaves
+            spells.Add(new SpellDef(id, key, name, type, pth, lvl, align, q, canFail, mark, dispel));
             col.Keep();
         }
         return spells;
