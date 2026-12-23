@@ -24,8 +24,11 @@ namespace Server;
 /// 3 = Sam san) — 150 of the 957 rows carry one and they all have <c>SplLevel</c> 0, which used to make them
 /// look like level-1 spells and land in every level-99 character's book alongside the base list. See
 /// <see cref="Content.MarkSpellLevel"/>.
+/// <c>Dispel</c> is RTK's dispel level (SplDispel, <c>magicdb_dispel</c>): a flush of level n ends the durations whose
+/// level is at most n, and a won Dispell flushes at 0. Six rows are above 0, Chung ryong's rage and Baekho's cunning
+/// (1) among them. Read by <c>Session.FlushDurations</c>.
 /// </summary>
-public sealed record SpellDef(int Id, string Key, string Name, byte Type, int PathId, int Level, int Alignment, string Question, bool CanFail = false, int Mark = 0)
+public sealed record SpellDef(int Id, string Key, string Name, byte Type, int PathId, int Level, int Alignment, string Question, bool CanFail = false, int Mark = 0, int Dispel = 0)
 {
     public bool NeedsTarget => Type == 2;   // client sends a target entity id (u32) when casting
     public bool NeedsPrompt => Type == 1;   // client sends the typed answer string when casting
