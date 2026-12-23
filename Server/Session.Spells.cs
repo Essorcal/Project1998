@@ -2305,10 +2305,15 @@ public sealed partial class Session
     /// on a fraction of one. Drawn fresh every tick, so the rhythm never settles into a pattern.</summary>
     private int NextPoisonGap()
     {
-        if (_poisonTickMin <= 0 || _poisonTickMax < _poisonTickMin) return World.PoisonTickMs;
+        if (!PoisonGapIsItsOwn) return World.PoisonTickMs;
         int steps = (_poisonTickMax - _poisonTickMin) / 1000;
         return _poisonTickMin + 1000 * Random.Shared.Next(steps + 1);
     }
+
+    /// <summary>Did the poison bring its own min/max gap, instead of the fixed <see cref="World.PoisonTickMs"/> beat? Such a
+    /// gap runs from the beat that fired the last tick, as it always has; the fixed beat runs from when that tick was due
+    /// (<see cref="TickPoison"/>, #446). Toxic spray on a player is one of these: its min and max are both 1,000 ms.</summary>
+    private bool PoisonGapIsItsOwn => _poisonTickMin > 0 && _poisonTickMax >= _poisonTickMin;
 
     /// <summary>Is this player currently venomed?</summary>
     internal bool Poisoned => _poisonUntil > Environment.TickCount64;
@@ -2391,16 +2396,25 @@ public sealed partial class Session
     /// reordering it. The one race is benign and deliberate: a venom applied between this read and the
     /// return makes the tick skip that player for ONE beat (333 ms), never lose them, because
     /// <c>_poisonNextTick</c> is already a whole gap away and the next beat reads the new value. The
-    /// decision this method acts on is still the guarded one — the test below the monitor is unchanged.</para></summary>
-    internal void TickPoison()
+    /// decision this method acts on is still the guarded one — the test below the monitor is unchanged.</para>
+    /// <para><b>When the next tick is due.</b> On the fixed beat, one <see cref="World.PoisonTickMs"/> after this one was
+    /// due, so a venom of 160 s ticks 106 times and not 95 or 96 (<see cref="Cadence.NextDue"/>, #446: at most one tick a
+    /// call, and a whole gap from now after a stall). RTK's player timer re-arms the same way
+    /// (<c>rtk/src/map/pc.c:195</c>). A poison with its own min/max gap draws it from the beat that fired this tick, as
+    /// before.</para></summary>
+    /// <param name="clock">A test's own reading of the clock; null, as the heartbeat calls it, reads
+    /// <c>Environment.TickCount64</c> once the monitor is held.</param>
+    internal void TickPoison(long? clock = null)
     {
         if (Volatile.Read(ref _poisonUntil) == 0) return;   // the common case: no monitor entered at all
         using var _ = EnterState();   // #29: cross-thread entry into this session's state
         if (_poisonUntil == 0) return;
-        if (!Poisoned) { CurePoison(); return; }
+        long now = clock ?? Environment.TickCount64;
+        if (now >= _poisonUntil) { CurePoison(); return; }
         if (IsDead) { CurePoison(); return; }
-        if (Environment.TickCount64 < _poisonNextTick) return;
-        _poisonNextTick = Environment.TickCount64 + NextPoisonGap();
+        if (now < _poisonNextTick) return;
+        _poisonNextTick = PoisonGapIsItsOwn ? now + NextPoisonGap()
+                                            : Cadence.NextDue(_poisonNextTick, World.PoisonTickMs, now);
 
         int dam = Math.Min(_poisonPerTick, Math.Max(0, (int)_char.Hp - 1));   // never the killing blow
         if (_poisonFxAnim > 0) BroadcastStatusFx(_poisonFxAnim);
