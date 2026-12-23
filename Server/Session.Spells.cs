@@ -5528,19 +5528,13 @@ public sealed partial class Session
     /// Dispell makes (<see cref="ReceiveFlush"/>, the holds too, as the poet's Dispell passes), then
     /// <paramref name="anim"/> and <paramref name="sound"/> over them. False with no target, or one gone.
     /// <para>Reveal fate's own <c>creative</c> (<see cref="LuaTargetDuration"/>) ends with that flush, as every named
-    /// duration of dispel level 0 does (#443), so the outcome names nothing. <paramref name="endFlags"/> ('|' between
-    /// them) names durations to end besides, in the same section, whatever their level; no script passes any today.</para></summary>
-    internal bool LuaDispelTarget(int anim, int sound, string? endFlags = null)
-    {
-        var flags = (endFlags ?? "").Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        return _pcSpellTarget?.ReceiveFate(s =>
+    /// duration of dispel level 0 does (#443).</para></summary>
+    internal bool LuaDispelTarget(int anim, int sound) =>
+        _pcSpellTarget?.ReceiveFate(s =>
         {
             s.ReceiveFlush(endHolds: true);
-            foreach (var key in flags)
-                if (s.HasStatusFlag(key)) s.SetStatusFlagUntil(key, 0);   // as FlushDurations ends one
             s.BroadcastFx(s._char.Id, anim, sound);
         }) ?? false;
-    }
 
     /// <summary>Reveal fate's purse (<c>ctx:targetGold</c>; RTK <c>reveal_fate.lua:127-138</c>, on the target): their coins
     /// <paramref name="delta"/>, never below 0 (the script sets 0 under 10,000), then the status and
@@ -6143,12 +6137,14 @@ public sealed partial class Session
     private bool BackstabStance => Environment.TickCount64 < _backstabUntil;
     private bool FlankStance    => Environment.TickCount64 < _flankUntil;
     private bool FourWayStance  => Environment.TickCount64 < _fourWayUntil;
-    // The tier of Baekho's Cunning that grants each stance. A MIRROR of the `back`, `flank` and `four` columns of CUNNING
-    // in spell_verbs.lua, which is what arms them; read only by FlushDurations, to tell Cunning's own stances from an
-    // ordinary one. Keep the two in step (DispellFlagTests casts every tier). CunningKey names both the run's duration and
-    // the registry slot its tier is kept in, as RTK's script does.
+    // What each tier of Baekho's Cunning grants: the tier each stance begins at, and the whole-swing multiplier by tier. A
+    // MIRROR of the `back`, `flank`, `four` and `rage` columns of CUNNING in spell_verbs.lua, which is what arms them; read
+    // only by FlushDurations, to give a running Cunning its own stances and multiplier back. Keep the two in step
+    // (DispellFlagTests casts every tier). CunningKey names both the run's duration and the registry slot its tier is kept
+    // in, as RTK's script does.
     private const string CunningKey = "baekhos_cunning";
     private const int CunningBackstabTier = 2, CunningFlankTier = 3, CunningFourWayTier = 4;
+    private static readonly int[] CunningRage = { 4, 5, 6, 7, 8 };
 
     // Rage-tier timer (RTK player.rage — Wolf's/Tiger's/Dragon's Fury, Baekho's Rage): swingDamage.lua
     // multiplies the ENTIRE player swing by max(player.rage,1), so this is the single biggest melee
@@ -6888,12 +6884,21 @@ public sealed partial class Session
         _sancDeductUntil = 0;      _sancDeduct = 1.0; _sancDeductName = "";   // a running Cunning's own re-asserts
 
         _stealthUntil = 0;
-        // The stances: an ordinary Backstab or Flank ends, and a running Cunning's own stand to its deadline. RTK keeps one
-        // flag for both (player.backstab): the ordinary stance's uncast clears it, and the next pc_calcstat runs Cunning's
-        // recast, which sets it again (Spells/Subpaths/Baekho/baekhos_cunning.lua:110-151). Here the settled state is set
-        // at once, also where an ordinary cast had overwritten Cunning's timer.
+        // What a running Cunning shares with other spells: the stances and the multiplier. An ordinary Backstab, Flank or
+        // fury ends, and Cunning's own stand to its deadline. RTK keeps one flag for each stance and one player.rage: the
+        // other spell's uncast clears it, and the next pc_calcstat runs Cunning's recast, which sets it again
+        // (Spells/Subpaths/Baekho/baekhos_cunning.lua:110-151). Here the settled state is set at once, also where the other
+        // cast had overwritten Cunning's timer.
         int cunning = HasStatusFlag(CunningKey) ? Quest(QuestState.Registry).Get(CunningKey) : 0;
         long cunningUntil = cunning > 0 ? _statusFlags[CunningKey] : 0;
+        // The one fury that can meet a Cunning is Skill up, which asks for no free slot: cast over a Cunning that outlived
+        // leaving Baekho for a Merchant, Ranger or Spy, it took the slot; cast before one, it left its tier there, which
+        // would charge a wear-out price Cunning does not have.
+        if (cunning > 0 && Content.SpellByKey(CunningKey) is { } own && (!furyStays || _rageName == own.Name))
+        {
+            _rageUntil = cunningUntil; _rageName = own.Name; _crRageTier = 0;
+            _rageAmount = CunningRage[Math.Min(cunning, CunningRage.Length) - 1];
+        }
         _backstabUntil = cunning >= CunningBackstabTier ? cunningUntil : 0;
         _flankUntil    = cunning >= CunningFlankTier    ? cunningUntil : 0;
         _fourWayUntil  = cunning >= CunningFourWayTier  ? cunningUntil : 0;

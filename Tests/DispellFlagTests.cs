@@ -23,7 +23,8 @@ namespace Tests;
 public sealed class DispellFlagTests
 {
     private const ushort FlagMap = 63780, WardMap = 63781, SancMap = 63782, RageMap = 63783, SwordsMap = 63784,
-                         CunningMap = 63785, StanceMap = 63786, KeepMap = 63787, LineMap = 63788, FullMap = 63789;
+                         CunningMap = 63785, StanceMap = 63786, KeepMap = 63787, LineMap = 63788, FullMap = 63789,
+                         SkillUpMap = 63790;
     private const int TenMinutes = 600_000;
     private const uint Mana = 400_000, Hp = 10_000;
 
@@ -297,6 +298,47 @@ public sealed class DispellFlagTests
         finally { _fx.World.LeaveMap(v, StanceMap); }
     }
 
+    /// <summary>Skill up and Cunning share the rage slot, and a player can hold both: a Baekho whose Cunning still runs is
+    /// cleansed by the Dog, admitted to Merchant, Ranger or Spy, and casts Skill up, which asks for no free slot; or the
+    /// other way about. RTK keeps the two durations apart (<c>Subpaths/Spy/skill_up.lua:15</c> ends the lesser furies only,
+    /// and Cunning is not one): its flush ends Skill up (level 0) and Cunning's recast sets the multiplier again. So at every
+    /// tier, in either order, a won Dispell leaves Cunning's own multiplier on Cunning's deadline, and nothing of Skill up:
+    /// no line in the box, and no tier left to charge a price when Cunning lapses. Red without the multiplier given back
+    /// (Skill up last), or with Skill up's tier left behind (Cunning last).</summary>
+    [Theory]
+    [InlineData(1, 4, true)] [InlineData(1, 4, false)]
+    [InlineData(2, 5, true)] [InlineData(2, 5, false)]
+    [InlineData(3, 6, true)] [InlineData(3, 6, false)]
+    [InlineData(4, 7, true)] [InlineData(4, 7, false)]
+    [InlineData(5, 8, true)] [InlineData(5, 8, false)]
+    public void ASkillUpOverACunningGivesTheMultiplierBack(int tier, int rage, bool skillUpLast)
+    {
+        var (v, _, vc) = Player(SkillUpMap, "baekhos_cunning");
+        vc.Spells.Add(Content.SpellByKey("skill_up_spy")!.Id);
+        try
+        {
+            if (!skillUpLast) Climb(v, "skill_up_spy", 2, slot: 1);
+            Climb(v, "baekhos_cunning", tier);
+            if (skillUpLast) Climb(v, "skill_up_spy", 2, slot: 1);
+            Assert.Equal(skillUpLast ? 7 : rage, SpellCastSupport.Rage(v).Amount);   // Skill up 2 is x7
+
+            Dispell(v, SkillUpMap);
+
+            Assert.Equal(FlagUntil(v, "baekhos_cunning"), Tick(v, RageUntilField));
+            for (int relog = 0; relog < 2; relog++)
+            {
+                Assert.Equal((rage, 0), (SpellCastSupport.Rage(v).Amount, v.LuaCrRageTier));
+                Assert.Single(Box(v).Split('\t'), l => l.StartsWith("Baekho's cunning ", StringComparison.Ordinal));
+                Assert.DoesNotContain("Skill up", Box(v));
+                Relog(v);
+            }
+            v.WithState(() => RageUntilField.SetValue(v, Environment.TickCount64 - 1));
+            v.RegenTick(0, regenDue: false);
+            Assert.Equal(Hp, vc.Hp);
+        }
+        finally { _fx.World.LeaveMap(v, SkillUpMap); }
+    }
+
     // ===== what else stays ======================================================================================
 
     /// <summary>Propose's wait stays, both halves (the owner's one exception: RTK's level for it is 0), and so do a spell
@@ -394,14 +436,14 @@ public sealed class DispellFlagTests
         throw new InvalidOperationException("no Dispell won in forty casts");
     }
 
-    /// <summary>Cast the spell in slot 0 <paramref name="tiers"/> times, its wait and the action budget cleared between.</summary>
-    private static void Climb(Session s, string key, int tiers)
+    /// <summary>Cast the spell in <paramref name="slot"/> <paramref name="tiers"/> times, its wait and the action budget cleared between.</summary>
+    private static void Climb(Session s, string key, int tiers, int slot = 0)
     {
         for (int i = 0; i < tiers; i++)
         {
             SpellCastSupport.ClearAether(s, key);
             s.WithState(() => { NextActionTick.SetValue(s, 0L); ActionCount.SetValue(s, 0); });
-            s.Receive(SpellCastSupport.CastFrame(0));
+            s.Receive(SpellCastSupport.CastFrame(slot));
         }
     }
 

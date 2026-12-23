@@ -356,7 +356,7 @@ end
 -- Session.SwingTargets rolls it. Tier 5's "Super Sanctuary" is the 85% deduction, not a targeting change,
 -- so `four` simply stays on. (SkaDemon's mana column is rounded poet-facing guidance -- 4100/16000/42000/
 -- 130000, "be ready to spire accordingly" -- so Melalye's measured minima below are kept.)
--- (Session.FlushDurations mirrors the tiers at which `back`, `flank` and `four` begin; change them there too.)
+-- (Session.FlushDurations mirrors `rage` and the tiers at which `back`, `flank` and `four` begin; change them there too.)
 local CUNNING = {
   [1] = { mana = 3000,   rage = 4, ded = 1.00, back = false, flank = false, four = false,  --  0% reduction
           msg = "You feel your fighting skills improve." },
