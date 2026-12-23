@@ -5618,7 +5618,7 @@ public sealed partial class Session
         double basis = top ? _char.Exp : FateExpSpan(path, _char.Level);
         ulong amount = (ulong)Math.Ceiling(basis * Math.Abs(fraction));
         bool refused = false;
-        if (fraction > 0) refused = !AwardExp((uint)Math.Min(amount, uint.MaxValue));
+        if (fraction > 0) refused = !AwardExp((uint)Math.Min(amount, uint.MaxValue), tileRule: true);
         else if (amount > 0)
         {
             _char.Exp = amount >= _char.Exp ? 0 : _char.Exp - (uint)amount;

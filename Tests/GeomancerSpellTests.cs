@@ -412,8 +412,8 @@ public sealed class GeomancerSpellTests
     /// cannot gain exp while on top of other players!". RTK goes on to print "You have gained some experience!" (:190);
     /// dropping that is the project owner's decision (2026-12-23). The rest of the cast stands: the outcome's box and both
     /// tallies. The loss is not an award and is unchanged, line and all (:203, :211). Both sides of level 99.
-    /// <para>Red, for the gains, without the tile test in <c>Session.AwardExp</c>, and with <c>ApplyFateExp</c> printing its
-    /// line after a refusal.</para></summary>
+    /// <para>Red, for the gains, without the tile test in <c>Session.AwardExp</c>, with <c>ApplyFateExp</c> not asking for
+    /// it, and with <c>ApplyFateExp</c> printing its line after a refusal.</para></summary>
     [Theory]
     [InlineData(true, 98)]
     [InlineData(true, 99)]

@@ -253,10 +253,10 @@ public sealed partial class Session
         // uint, not int: the grant feeds AwardExp, and a negative one has no meaning there.
         if (!uint.TryParse(a.Word(0), out var n) || n == 0)
         { Refuse($"exp is {_char.Exp:N0}. {a.Usage()}"); return; }
-        // tileRule off in both forms: a staff grant pays wherever the caller stands (#442). RTK's own /exp
-        // (speech.lua:354-359, :486-489) writes player.exp directly and never reaches giveXP's tile test.
+        // tileRule off for `kill`: a staff grant pays wherever the caller stands (#442), as the bare form does. RTK's
+        // own /exp (speech.lua:354-359, :486-489) writes player.exp directly and never reaches giveXP's tile test.
         if (a.Is(1, "kill")) AwardKillExp(n, _char.Map, _char.X, _char.Y, tileRule: false);
-        else AwardExp(n, tileRule: false);
+        else AwardExp(n);
     }
 
     // "@dura <name|id> <n>" — set an item's current durability, bag first then worn, clamped to the item's

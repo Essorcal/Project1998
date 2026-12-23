@@ -9,7 +9,7 @@ using Xunit;
 namespace Tests;
 
 /// <summary>
-/// No experience while sharing a tile with another living player (#442; RTK <c>rtklua/Accepted/player.lua:4310-4319</c>,
+/// No experience from a kill or Reveal fate while sharing a tile with another living player (#442; RTK <c>rtklua/Accepted/player.lua:4310-4319</c>,
 /// <c>Player.giveXP</c>):
 /// <code>
 /// local pc = player:getObjectsInCell(player.m, player.x, player.y, BL_PC)
@@ -20,8 +20,10 @@ namespace Tests;
 /// end
 /// player:giveXPStacked(amount, bonus)
 /// </code>
-/// <para>One stated departure (project owner, 2026-12-18): only LIVING players count. RTK's
-/// <c>getObjectsInCell</c> lists ghosts too (<c>rtk/src/map/sl.c:197-218</c>).</para>
+/// <para>Two stated departures here (project owner). Only LIVING players count (2026-12-18): RTK's
+/// <c>getObjectsInCell</c> lists ghosts too (<c>rtk/src/map/sl.c:197-218</c>). Quest and NPC rewards always pay
+/// (2026-12-23): RTK sends them through <c>giveXP</c> as well, and a stacked hand-in there loses its experience. So
+/// <c>AwardExp</c> tests the tile only when its caller asks (<c>tileRule</c>).</para>
 /// <para>Each fact stands its players on a map of its own (<see cref="SessionFixture.FreshMap"/>), so nobody an earlier
 /// fact left behind is on the tile. "Red" below names the part of the change whose removal turns the fact red. Reveal
 /// fate's half is in <see cref="GeomancerSpellTests"/>, beside its other experience facts.</para>
@@ -59,7 +61,7 @@ public sealed class SharedTileExpTests
         uint award = Content.ExpToNext(1, 1) + 5;
 
         bool paid = true;
-        s.WithState(() => { paid = s.AwardExp(award); });
+        s.WithState(() => { paid = s.AwardExp(award, tileRule: true); });
 
         Assert.False(paid);
         Assert.Equal((0u, (byte)1), (c.Exp, c.Level));
@@ -74,7 +76,7 @@ public sealed class SharedTileExpTests
 
         // The other player steps off: the same award pays, level and all.
         other.WithState(() => _fx.World.SetPlayerPosition(other, X + 1, Y));
-        s.WithState(() => { paid = s.AwardExp(award); });
+        s.WithState(() => { paid = s.AwardExp(award, tileRule: true); });
         Assert.True(paid);
         Assert.Equal((award, (byte)2), (c.Exp, c.Level));
     }
@@ -89,7 +91,7 @@ public sealed class SharedTileExpTests
         Player(map, X + 1, Y);
         o.Clear();
 
-        s.WithState(() => s.AwardExp(100));
+        s.WithState(() => s.AwardExp(100, tileRule: true));
 
         Assert.Equal(100u, c.Exp);
         Assert.Equal(new[] { "100 experience!" }, SpellCastSupport.MiniTexts(o));
@@ -109,7 +111,7 @@ public sealed class SharedTileExpTests
         Assert.True(hidden.IsInvisible);
         o.Clear();
 
-        s.WithState(() => s.AwardExp(100));
+        s.WithState(() => s.AwardExp(100, tileRule: true));
 
         Assert.Equal(0u, c.Exp);
         Assert.Equal(new[] { Refusal }, SpellCastSupport.MiniTexts(o));
@@ -131,7 +133,7 @@ public sealed class SharedTileExpTests
         Assert.Equal((who == "ghost", who == "replaced"), (other.IsDead, other.IsReplaced));
         o.Clear();
 
-        s.WithState(() => s.AwardExp(100));
+        s.WithState(() => s.AwardExp(100, tileRule: true));
 
         Assert.Equal(100u, c.Exp);
         Assert.Equal(new[] { "100 experience!" }, SpellCastSupport.MiniTexts(o));
@@ -143,7 +145,8 @@ public sealed class SharedTileExpTests
     /// line, and still has the kill, which RTK tallies before it runs the experience script (<c>clif.c:2469-2474</c>). The
     /// other two are paid the THREE-member share, ceil(10 x 0.67339) = 7, not the two-member 8: the refused member still
     /// counts toward the group's size. The killer or another member may be the stacked one.
-    /// <para>Red without the test in <c>AwardExp</c> (the stacked member takes 7), with a stacked member left out of
+    /// <para>Red without the test in <c>AwardExp</c>, or with the group branch of <c>AwardKillExp</c> not asking for it (the
+    /// stacked member takes 7), with a stacked member left out of
     /// the eligible list (8 each, and no kill credit), and with a refused member's tally skipped.</para></summary>
     [Theory]
     [InlineData(false)]
@@ -172,7 +175,7 @@ public sealed class SharedTileExpTests
     }
 
     /// <summary>A lone hunter's kill on a shared tile: no experience, and the kill still counts. Red without the test in
-    /// <c>AwardExp</c>.</summary>
+    /// <c>AwardExp</c>, and with the solo branch of <c>AwardKillExp</c> not asking for it.</summary>
     [Fact]
     public void ALoneKillOnASharedTileIsTalliedAndNotPaid()
     {
@@ -190,7 +193,7 @@ public sealed class SharedTileExpTests
     /// <summary>The tile is asked first, as <c>giveXP</c> asks it before it calls <c>giveXPStacked</c>, which holds the
     /// Peasant wall and the cap. Stacked, a walled Peasant and a player at the cap read only the refusal; alone, each
     /// reads its own line, and that is not a refusal by the tile (<c>AwardExp</c> answers true). An award of 0 is refused
-    /// too in RTK, and alone says nothing.
+    /// too in RTK, and alone says nothing; Reveal fate can send one.
     /// <para>Red with the tile test moved below each: the wall's line, the cap's line, and no line for 0.</para></summary>
     [Theory]
     [InlineData("wall")]
@@ -211,7 +214,7 @@ public sealed class SharedTileExpTests
             uint before = c.Exp;
 
             bool paid = false;
-            s.WithState(() => { paid = s.AwardExp(which == "zero" ? 0u : 100u); });
+            s.WithState(() => { paid = s.AwardExp(which == "zero" ? 0u : 100u, tileRule: true); });
 
             Assert.Equal(!stacked, paid);
             string[] want = stacked ? new[] { Refusal } : which switch
@@ -225,16 +228,21 @@ public sealed class SharedTileExpTests
         }
     }
 
-    /// <summary>A quest hand-in on a shared tile loses the experience and nothing else, as RTK's does
-    /// (<c>NPCs/tutorial/main_tutorial_npc.lua:377-381</c>: the items go, <c>giveXP(150)</c> returns nothing, the stage
-    /// moves on). The tutor's third task: the chestnuts and the rose are taken, the chain is at stage 4 and his thanks
-    /// opens. Red without the test in <c>AwardExp</c> (150 experience).</summary>
+    // ---- quest and NPC rewards always pay ------------------------------------------------------------------------
+    // RTK refuses these (each goes through giveXP); paying them is the project owner's decision (2026-12-23). All four
+    // are red with AwardExp's tileRule on by default, and the three NPC ones with NpcContext.AwardExp asking for it.
+
+    /// <summary>A quest hand-in on a shared tile pays in full. The tutor's third task (RTK
+    /// <c>NPCs/tutorial/main_tutorial_npc.lua:377-381</c>) carries a level-1 player 100 short of level 2 over the line: 150
+    /// experience, the amount line, the level, and no refusal or graphic. The items go and the chain moves on.</summary>
     [Fact]
-    public void ARefusedQuestRewardLeavesTheRestOfTheStep()
+    public void AQuestRewardPaysInFullOnASharedTile()
     {
         ushort map = SessionFixture.FreshMap();
+        uint held = Content.ExpToNext(1, 1) - 100;
         var (s, o, c) = Player(map, X, Y, ch =>
         {
+            ch.Exp = held;
             QuestState.Over(ch, NoviceQuest.Key).SetStage(NoviceQuest.Done);
             QuestState.Over(ch, TutorialQuest.Key).SetStage(3);
             ch.Inventory.Add(new InvItem(0, Content.ItemByKey("chestnut")!.Id, 5));
@@ -242,22 +250,93 @@ public sealed class SharedTileExpTests
         });
         Player(map, X, Y);
         o.Clear();
-        var tutor = Content.NpcById(20)!;
-        var mob = _fx.World.NpcsNear(tutor.Map, tutor.X, tutor.Y, 0).First(m => m.NpcDefId == tutor.Id);
 
-        s.WithState(() => { _ = TutorialQuest.Def.Talk(new NpcContext(s, mob, tutor)); });
+        s.WithState(() => { _ = TutorialQuest.Def.Talk(At(s, 20)); });
 
-        Assert.Equal(0u, c.Exp);
-        Assert.Contains(Refusal, SpellCastSupport.MiniTexts(o));
+        Assert.Equal((held + 150, (byte)2), (c.Exp, c.Level));
+        AssertPaid(o, s, "150 experience!");
         Assert.Empty(c.Inventory);
         Assert.Equal(4, QuestState.Over(c, TutorialQuest.Key).Stage);
-        Assert.Contains("Perfect! A Rose for my love", Encoding.ASCII.GetString(Assert.Single(o.BodiesOf(ServerOp.NpcDialog))));
     }
+
+    /// <summary>A C#-scripted reward: the Mythic Rat's lesser alliance (<c>MythicAlliance.cs</c>; RTK
+    /// <c>NPCs/mythic/mythic_alliance_npc.lua:184</c>) pays its 10,000,000 on a shared tile. It is paid once.</summary>
+    [Fact]
+    public void ALesserAlliancePaysOnASharedTile()
+    {
+        ushort map = SessionFixture.FreshMap();
+        var mine = MythicAlliance.ByNpc(125)!;
+        var foe = MythicAlliance.ByName(mine.Enemy)!;
+        var bosses = foe.BossPairs().First();
+        var (s, o, c) = Player(map, X, Y, ch =>
+        {
+            ch.Level = 99;
+            QuestState.Over(ch, mine.QuestKey).SetStage(1);
+            for (int i = 0; i < MythicAlliance.Required; i++)
+            {
+                KillTrack.Push(ch.KillTrack, bosses.KeyBoss);
+                KillTrack.Push(ch.KillTrack, bosses.ItemBoss);
+            }
+            ch.Inventory.Add(new InvItem(0, Content.ItemByKey(foe.ItemDrop)!.Id, foe.ItemTribute));
+            ch.Inventory.Add(new InvItem(1, Content.ItemByKey(foe.KeyDrop)!.Id, foe.KeyTribute));
+        });
+        Player(map, X, Y);
+        o.Clear();
+
+        s.WithState(() => { _ = MythicAllianceAbility.Instance.OnSay(At(s, 125), foe.Animal); });
+
+        Assert.Equal(10_000_000u, c.Exp);
+        AssertPaid(o, s, "10,000,000 experience!");
+        Assert.Contains(c.Legends, l => l.Name == mine.LegendKey);
+    }
+
+    /// <summary>A Lua-scripted reward, through <c>ctx:awardExp</c>: the Old dog's Restore (<c>npc_dialog.lua</c>
+    /// <c>OldDogNpc</c>; RTK <c>NPCs/wilderness/old_dog.lua:47</c>) pays its 50,000,000 on a shared tile. It is the largest
+    /// reward here, and paid once.</summary>
+    [Fact]
+    public void TheOldDogPaysOnASharedTile()
+    {
+        ushort map = SessionFixture.FreshMap();
+        var (s, o, c) = Player(map, X, Y, ch =>
+        {
+            ch.ClassName = "Poet";
+            ch.Level = 99;
+            ch.Legends.Add(new Legend(3, 128, "Dog linguist", "dog_linguist"));
+            QuestState.Over(ch, QuestState.Registry).Set("poet_restore", 1);
+            ch.Kills["tiger_storm"] = 1;
+        });
+        Player(map, X, Y);
+        o.Clear();
+
+        s.WithState(() => { _ = NpcScript.RunAsync(At(s, 210), "OldDogNpc"); });
+
+        Assert.Equal(50_000_000u, c.Exp);
+        AssertPaid(o, s, "50,000,000 experience!");
+        Assert.Contains(c.Legends, l => l.Name == "avenged_treachery_against_the_dogs");
+    }
+
+    /// <summary>The coordinate lesson, the one reward that calls <c>AwardExp</c> itself and not through an NPC
+    /// (<c>Session.Navigation.cs</c>; no RTK counterpart): 50, once, on a shared tile.</summary>
+    [Fact]
+    public void TheCoordinateLessonPaysOnASharedTile()
+    {
+        ushort map = SessionFixture.FreshMap();
+        var (s, o, c) = Player(map, X, Y, ch => QuestState.Over(ch, QuestState.Registry).Set("newbie_area_quest", 5));
+        Player(map, X, Y);
+        o.Clear();
+
+        s.WithState(() => CoordinateLesson.Invoke(s, new object[] { (ushort)4714, (ushort)21, (ushort)20 }));
+
+        Assert.Equal(50u, c.Exp);
+        AssertPaid(o, s, "50 experience!");
+    }
+
+    // ---- staff tools ---------------------------------------------------------------------------------------------
 
     /// <summary>A GM's <c>@exp</c> pays on a shared tile in both forms: it is a staff tool, and RTK's own <c>/exp</c>
     /// writes <c>player.exp</c> without <c>giveXP</c> (<c>rtklua/Accepted/speech.lua:354-359</c>). The kill form pays a
-    /// stacked member too. Red with <c>tileRule: false</c> taken off either call in <c>ExpCmd</c>, or not passed on by
-    /// either branch of <c>AwardKillExp</c>.</summary>
+    /// stacked member too. Red with <c>ExpCmd</c>'s bare call asking for the tile test, with <c>tileRule: false</c>
+    /// taken off its kill call, and with either branch of <c>AwardKillExp</c> asking for the test regardless.</summary>
     [Theory]
     [InlineData("@exp 10", false, 10u, 0u)]
     [InlineData("@exp 10 kill", false, 10u, 0u)]
@@ -278,8 +357,8 @@ public sealed class SharedTileExpTests
 
     /// <summary>A practice dummy (<c>@spawn</c>, <c>@cre</c>: a staff command's creature only its spawner sees) pays its
     /// vita in experience on a shared tile, as before, with its "(+N exp)" line true. RTK has no such creature. The swing
-    /// can miss, so it is thrown until one lands. Red with <c>tileRule: false</c> taken off <c>ResolveSwing</c>'s dummy
-    /// award.</summary>
+    /// can miss, so it is thrown until one lands. Red with <c>ResolveSwing</c>'s dummy award asking for
+    /// the tile test.</summary>
     [Fact]
     public void AStaffDummyPaysOnASharedTile()
     {
@@ -308,6 +387,23 @@ public sealed class SharedTileExpTests
         typeof(Session).GetMethod("SpawnMonster", BindingFlags.Instance | BindingFlags.NonPublic)!;
     private static readonly MethodInfo ResolveSwing =
         typeof(Session).GetMethod("ResolveSwing", BindingFlags.Instance | BindingFlags.NonPublic)!;
+
+    private static readonly MethodInfo CoordinateLesson =
+        typeof(Session).GetMethod("TryNewbieCoordinateLesson", BindingFlags.Instance | BindingFlags.NonPublic)!;
+
+    /// <summary>The dialog context an NPC's script gets for this player, over the NPC the world spawned.</summary>
+    private NpcContext At(Session s, int npcId)
+    {
+        var def = Content.NpcById(npcId)!;
+        return new NpcContext(s, _fx.World.NpcsNear(def.Map, def.X, def.Y, 0).First(m => m.NpcDefId == def.Id), def);
+    }
+
+    private static void AssertPaid(RecordingOutbound o, Session s, string amountLine)
+    {
+        Assert.Contains(amountLine, SpellCastSupport.MiniTexts(o));
+        Assert.DoesNotContain(Refusal, SpellCastSupport.MiniTexts(o));
+        Assert.DoesNotContain(RefusalGraphic, Graphics(o, s));
+    }
 
     private const string GmName = "cmdgm";   // the roster name every GM-command class writes (see GmExpCommandTests)
 

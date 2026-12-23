@@ -612,21 +612,25 @@ public sealed partial class Session : QuestState.ISessionStore
     /// "You cannot gain any more experience until you sell some." instead of the amount. See THE CAP below.</para>
     /// <para>Kill experience should go through <see cref="AwardKillExp"/> instead, which splits it across the
     /// group first and then calls this once per member.</para>
-    /// <para>False only when THE SHARED TILE refused the award (below). The Peasant wall and the cap answer true:
-    /// each has said its own line. <paramref name="tileRule"/> false skips that one test, for the staff tools no
-    /// player rule covers (<c>@exp</c>, and the practice dummies the staff commands spawn).</para></summary>
-    internal bool AwardExp(uint amount, bool killExp = false, bool? totemTime = null, bool tileRule = true)
+    /// <para><paramref name="tileRule"/> asks for THE SHARED TILE test (below): kills, through
+    /// <see cref="AwardKillExp"/>, and Reveal fate's gain. It is off unless asked for, so a quest or NPC reward, most of
+    /// them paid once in a character's life, cannot be lost to someone standing at the same door. False comes back only
+    /// when that test refused the award; the Peasant wall and the cap answer true, each having said its own line.</para></summary>
+    internal bool AwardExp(uint amount, bool killExp = false, bool? totemTime = null, bool tileRule = false)
     {
         // THE SHARED TILE (RTK player.lua giveXP:4310-4319): no experience while another player stands on this
         // one's tile. The whole award is refused, with graphic 246 over the receiver for everyone in range and
         // RTK's line. First of all the tests, ahead of the wall and the cap and for an award of 0 too, because
         // giveXP asks it before it calls giveXPStacked, which holds the others.
         //
-        // LIVING players only, a stated departure (project owner, 2026-12-18, #442). RTK's getObjectsInCell counts
-        // ghosts as well (sl.c:197-218), but there a ghost blocks a walker on all but five maps; here the living
-        // step onto a ghost on every map, and counting it would let the dead stop a hunter's experience. An
-        // invisible living player counts, as in RTK. PlayersAt takes World._lock for a moment, which comes after the session monitor
-        // this runs under (docs/common/Locking.md), so no caller may already hold it.
+        // Two stated departures (project owner, #442). Kills and Reveal fate only (2026-12-23): RTK's quest and NPC
+        // rewards go through giveXP too, and a stacked hand-in there loses its experience for good. And LIVING
+        // players only (2026-12-18): RTK's getObjectsInCell counts ghosts as well (sl.c:197-218), but there a ghost
+        // blocks a walker on all but five maps; here the living step onto a ghost on every map, and counting it
+        // would let the dead stop a hunter's experience. An invisible living player counts, as in RTK.
+        //
+        // PlayersAt takes World._lock for a moment, which comes after the session monitor this runs under
+        // (docs/common/Locking.md), so no caller may already hold it.
         if (tileRule && _world.PlayersAt(_char.Map, _char.X, _char.Y).Any(p => !ReferenceEquals(p, this) && !p.IsDead))
         {
             PlayEffectOverSelf(SharedTileEffect);
