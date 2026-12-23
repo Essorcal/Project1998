@@ -3648,7 +3648,11 @@ grid's reply stays pending after either, and a pick from that grid still complet
 (`Server/Session.Shop.cs:233-235`). RTK frees a waiting script on the same NPC click, NPC speech and
 floor-NPC step (`sl_async_freeco`); its scripted tiles and map-entry scripts instead stay silent while a script
 waits, where ours drop the conversation and fire. Not changed: a reply still answers whichever prompt is pending,
-since its echoed entity id is not matched to the box it came from.
+since its echoed entity id is not matched to the box it came from. So a pick already on its way to one box can answer a
+question another player has just put in its place. Engrave's and Gambling's offers, Propose, the mentorship offer and
+Reveal fate therefore list the declining option first, so that a stray first pick declines (RTK lists the accepting one
+first in all but Reveal fate, whose question it does not have); a stray second pick still accepts. The wedding's
+question to the fiancé keeps "I do" first, and Engrave's naming-policy question to the engraver keeps "Yes" first.
 
 ### Server-side design — async dialog + composable abilities
 

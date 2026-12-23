@@ -3385,6 +3385,9 @@ end
 --     flow ends there, with the scripts' own lines where they check (Engrave's "That character is no longer online.",
 --     Gambling's "One of the parties logged."), and no gold or item moves. RTK's objects keep a raw pointer to the
 --     departed session (rtk/src/map/sl.c, typel_pushinst), which Gambling's own nil test can never catch.
+--   * Engrave's offer and Gambling's two list No before Yes (the project owner, 2026-12-23), where RTK lists Yes first
+--     (engrave.lua:31-35, gambling.lua:67-71 and :130-134): the 4.95 client's menu reply names no box, so a first pick
+--     already on its way to a box the offer replaces is taken as the answer, and it should decline (as Reveal fate).
 --   * RTK's popUp is the 0x0A message box of type 8, which this server has never shown on the 4.95 client; here it is
 --     the box with no button every spell box here uses, with no portrait (ctx:popUp, popUpNamed).
 --   * Engrave's item list tells two rows of one name apart as the bank's list does, "<name> (2)": the window answers
@@ -3510,7 +3513,7 @@ end
 -- box "You must enter a positive number."; an empty answer ends it silently (RTK's nil < 1 raises). Each ends it, as the
 -- script stops there. Aimed at a creature, nothing more. Then the customer, found again by name (gone: nothing more),
 -- has their waiting conversation dropped and is asked in their own box, "<engraver> is offering you their engraving
--- services for <fee> gold. Are you willing to pay this amount?", Yes or No. Asked of the engraver themselves, the box
+-- services for <fee> gold. Are you willing to pay this amount?", No then Yes. Asked of the engraver themselves, the box
 -- shows and its answer does nothing: RTK's own script drops it (its freeAsync on the caster, then its end).
 function verbs.engrave_fee(ctx, row)
   local typed = ctx.answer
@@ -3520,7 +3523,7 @@ function verbs.engrave_fee(ctx, row)
   if cost < 1 then ctx:dialog("You must enter a positive number.", 0, 0, ENGRAVE_ICON); return false end
   if ctx.carried == "" or not ctx:pcTargetNamed(ctx.carried) then return false end
   local nextStep = ctx.targetIsSelf and "" or "engrave_offer"
-  ctx:menuTarget(engrave_offer_text(ctx.name, cost), "Yes|No", nextStep, ctx.name .. "|" .. string.format("%.0f", cost),
+  ctx:menuTarget(engrave_offer_text(ctx.name, cost), "No|Yes", nextStep, ctx.name .. "|" .. string.format("%.0f", cost),
                  ENGRAVE_ICON)
   return true
 end
@@ -3670,13 +3673,13 @@ function verbs.gambling_first(ctx, row)
 end
 
 -- The wager: the first gambler, found again by name (gone: nothing more), has their waiting conversation dropped and
--- reads the offer in their own box, Yes or No. The merchant named as the gambler: the box shows and its answer does
+-- reads the offer in their own box, No then Yes. The merchant named as the gambler: the box shows and its answer does
 -- nothing (RTK's own script drops it).
 function verbs.gambling_wager(ctx, row)
   local amount = GAMBLE_AMOUNTS[ctx.answer]
   if amount == nil or not ctx:pcTargetNamed(ctx.carried) then return false end
   local nextStep = ctx.targetIsSelf and "" or "gambling_accept"
-  ctx:menuTarget(gamble_offer_text(amount), "Yes|No", nextStep, ctx.name .. "|" .. string.format("%d", amount), GAMBLE_ICON)
+  ctx:menuTarget(gamble_offer_text(amount), "No|Yes", nextStep, ctx.name .. "|" .. string.format("%d", amount), GAMBLE_ICON)
   return true
 end
 
@@ -3697,7 +3700,7 @@ end
 
 -- The second gambler named, on the merchant's session: the typed gambler's refusals, and the first gambler again, "The
 -- person cannot gamble against themselves."; then the second gambler has their waiting conversation dropped and reads
--- the offer in their own box (the merchant named: the box, and nothing on its answer, as above).
+-- the offer in their own box, No then Yes (the merchant named: the box, and nothing on its answer, as above).
 function verbs.gambling_second(ctx, row)
   local first, amount = string.match(ctx.carried, "^([^|]*)|([^|]*)$")
   amount = tonumber(amount)
@@ -3708,7 +3711,7 @@ function verbs.gambling_second(ctx, row)
     return false
   end
   local nextStep = ctx.targetIsSelf and "" or "gambling_accept2"
-  ctx:menuTarget(gamble_offer_text(amount), "Yes|No", nextStep,
+  ctx:menuTarget(gamble_offer_text(amount), "No|Yes", nextStep,
                  first .. "|" .. ctx.name .. "|" .. string.format("%d", amount), GAMBLE_ICON)
   return true
 end
