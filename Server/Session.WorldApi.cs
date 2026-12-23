@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net.Sockets;
 using System.Text;
 using System.Threading.Channels;
@@ -192,6 +193,22 @@ public sealed partial class Session
 
     /// <summary>The single-entity form, for the callers that test one tile and are not in a sweep.</summary>
     private bool InView(int mx, int my, int pad) => CurrentView().Contains(mx, my, pad);
+
+    /// <summary>Whether two players stand on one map and each is inside the other's rect (#170, the exchange's
+    /// distance rule). Both ways, because the view stops at a map edge: a player at the edge sees further inward
+    /// than a player that far in sees back. At <see cref="ShowPad"/> it is where the clients first draw the two for
+    /// each other, at <see cref="HidePad"/> where they still show them.
+    /// <para>Call it under BOTH monitors (<see cref="WithStatePair"/>). A tile is only written under its owner's
+    /// monitor, so neither can move mid-answer. Without the peer's, the rect's two reads of one coordinate can
+    /// straddle a step near a map edge and put the view a tile off, which would end an exchange in plain
+    /// view.</para></summary>
+    private static bool InEachOthersView(Session a, Session b, int pad)
+    {
+        Debug.Assert(a.StateHeld && b.StateHeld, "the exchange's view test reads both players' tiles: take the pair");
+        return a._char.Map == b._char.Map
+            && a.InView(b._char.X, b._char.Y, pad)
+            && b.InView(a._char.X, a._char.Y, pad);
+    }
 
     /// <summary>Reconcile the mobs drawn on this client against what's in view: spawn (0x07) any that
     /// entered the camera rect, despawn (0x0E) any that left (with hysteresis so a mob loitering on the

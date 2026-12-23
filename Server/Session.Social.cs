@@ -232,6 +232,12 @@ public sealed partial class Session
     // Rules ported from RTK: FLAG_EXCHANGE gate on the target, same map, not already trading, not dead; any
     // offer change un-confirms both sides (RTK gets that free from escrow — see Session.Exchange.cs); finalize
     // re-validates each item is still actually held (TransferItems) since nothing is escrowed at offer time.
+    //
+    // NOT ported, because RTK has none: the distance rule (#170). RTK's exchange asks for the same map at the start
+    // (clif.c:14665-14667) and never looks again; clif_parsewalk (:4942-5220) does not mention it. Here an exchange
+    // opens only between two players who can see each other and ends when either leaves the other's view: the
+    // project owner's own rule for this server (Sources.csv owner-2026-12-18-trade-view). InEachOthersView is the
+    // test, EndTradeIfOutOfView the teardown.
 
     /// <summary>Start-of-trade path behind the profile window's "Exchange" button (0x4a type 0) and behind the
     /// hand gestures: RTK <c>clif_startexchange</c>'s gates, then the native window opens on BOTH sides, each
@@ -280,6 +286,9 @@ public sealed partial class Session
             if (IsDead) { refusal = "Spirits can't do that."; return; }
             if (_trade is not null) { refusal = "You are already trading."; return; }
             if (target.CharMap != CharMap) { refusal = Refuse; return; }
+            // #170: the strict rect, where the clients first draw the two for each other. The end is one tile wider
+            // (EndTradeIfOutOfView), so an exchange opened at the limit survives a step.
+            if (!InEachOthersView(this, target, ShowPad)) { refusal = Refuse; return; }
             if (target._trade is not null || target.IsDead || !target.WantsExchange || target._leaving)
             { refusal = Refuse; return; }   // (esp. their Exchange flag off)
 
@@ -333,6 +342,10 @@ public sealed partial class Session
         // confirm gate asks the same question earlier for the early answer. Both sides get the line every
         // other cancelled exchange gets; the replaced side's send is dropped on its closed connection.
         if (a.IsReplaced || b.IsReplaced) { EndTrade(trade, "Exchange cancelled."); return; }
+
+        // #170: and the view, for the same reason. The confirm's own test let go of the other side's monitor before
+        // this pair was taken, and their step can land in between.
+        if (!InEachOthersView(a, b, HidePad)) { EndTrade(trade, "Exchange cancelled."); return; }
 
         uint goldA = Math.Min(trade.OfferA.Gold, a._char.Coins);
         uint goldB = Math.Min(trade.OfferB.Gold, b._char.Coins);
@@ -400,6 +413,19 @@ public sealed partial class Session
     /// which already holds both — sees a re-entrant no-op.</para></summary>
     private static void EndTrade(Trade trade, string message, bool done = false) =>
         WithStatePair(trade.A, trade.B, () => EndTradeLocked(trade, message, done));
+
+    /// <summary>End the exchange if either player has left the other's view (#170; the project owner's rule, RTK has
+    /// none). The limit is <see cref="HidePad"/>, past which the client stops showing the other player, so it ends
+    /// as they vanish and not a tile before. Asked after each accepted step by either side (<c>HandleWalk</c>) and
+    /// at each confirm. Test and teardown are one critical section under both monitors, so two traders stepping at
+    /// once are judged on where both ended up: whichever takes the pair second sees both steps.
+    /// <para>May drop and retake the caller's monitor (<see cref="WithStatePair"/>): read nothing across it.</para></summary>
+    private static void EndTradeIfOutOfView(Trade trade) =>
+        WithStatePair(trade.A, trade.B, () =>
+        {
+            if (!trade.Ended && !InEachOthersView(trade.A, trade.B, HidePad))
+                EndTradeLocked(trade, "Exchange cancelled.", done: false);
+        });
 
     private static void EndTradeLocked(Trade trade, string message, bool done)
     {
@@ -491,7 +517,7 @@ public sealed partial class Session
 
     /// <summary>Get a live trade with <paramref name="target"/> to fold a handed item/gold into: reuse an
     /// existing trade with them, refuse if we're mid-trade with someone else, otherwise open a new one via
-    /// <see cref="TryStartTrade"/> (which applies RTK's Exchange-flag / same-map / alive gates and sends the
+    /// <see cref="TryStartTrade"/> (which applies the Exchange-flag / same-map / in-view / alive gates and sends the
     /// refusal itself). Returns null if no usable trade could be established.</summary>
     private Trade? OpenOrContinueTradeWith(Session target)
     {

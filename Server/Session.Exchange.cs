@@ -181,6 +181,13 @@ public partial class Session
         var mine  = trade.OfferOf(this);
         var other = trade.Other(this);
 
+        // #170: the walk's own test, asked again for a tile that changed without an accepted step (a refused step's
+        // snap-back takes the client's tile) and for a view that moved without one (F4, Ctrl+R). FIRST, because the
+        // pair it takes can drop our monitor: the trade may have ended in that gap, and the gate below then reads
+        // everything after it, with nothing giving the monitor up between the gate and the latch it guards.
+        EndTradeIfOutOfView(trade);
+        if (trade.Ended) return;
+
         // #57: re-ask TryStartTrade's gate. It used to be asked exactly once, when the window opened, and
         // nothing looked again — so a party who had warped away or been killed could still finalize. The
         // teardowns in Die() and Session.EnterMap close the window at the moment either of those happens;
