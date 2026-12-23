@@ -17,7 +17,7 @@ namespace Tests;
 /// <para><b>What "boots cleanly" means here.</b> No error line (<c>!!!</c>) and no <c>FATAL</c> anywhere in the
 /// log; the startup terrain line counts 2/2 maps, searched inside the profile only; and every warning written
 /// before that line is one of an explicit list. The profile carries five of the 68 tables, so the list is long
-/// and fixed: two lines for each table it does not carry, the 48 built-in spell-ladder rungs that find no spell
+/// and fixed: two lines for each table it does not carry, the 47 built-in spell-ladder rungs that find no spell
 /// without a <c>Spells.csv</c> (<c>Server/Content.Spells.cs</c>, <c>BuildSpellLadders</c>), and the "no maps
 /// and/or no mobs" line. A warning that is not on the list (a table the profile lost, a column a loader now
 /// requires, a new table the server reads) or a listed one that went missing turns this red.</para>
@@ -106,8 +106,8 @@ public class SyntheticProfileBootTests
     };
 
     /// <summary>Every rung of the built-in spell ladders, which name spell keys a profile without
-    /// <c>Spells.csv</c> does not have. Written between the <c>Spells.csv</c> and <c>spell_effects.csv</c>
-    /// opens, in the ladders' own order.</summary>
+    /// <c>Spells.csv</c> does not have. Written right after the <c>spell_effects.csv</c> open, which the
+    /// ladders' wait check reads, in the ladders' own order.</summary>
     private static readonly string[] LadderWarnings =
     [
         "spell ladder 1/heal_self: no spell keyed 'soothe' — rung ignored",
@@ -153,7 +153,6 @@ public class SyntheticProfileBootTests
         "spell ladder 4/heal_area: no spell keyed 'remedy_poet' — rung ignored",
         "spell ladder 4/heal_area: no spell keyed 'heavens_kiss_poet' — rung ignored",
         "spell ladder 4/heal_self: no spell keyed 'lay_hands_poet' — rung ignored",
-        "spell ladder 4/heal_self: no spell keyed 'fortify_poet' — rung ignored",
         "spell ladder 4/heal_target: no spell keyed 'recover_poet' — rung ignored",
         "spell ladder 4/heal_target: no spell keyed 'heal_poet' — rung ignored",
         "spell ladder 4/heal_target: no spell keyed 'revitalize_poet' — rung ignored",
@@ -168,7 +167,7 @@ public class SyntheticProfileBootTests
         foreach (string table in AbsentTables)
         {
             lines.Add($"{table}: file not found (<profile>/{table}) — the table is EMPTY");
-            if (table == "Spells.csv") lines.AddRange(LadderWarnings);
+            if (table == "spell_effects.csv") lines.AddRange(LadderWarnings);
         }
         foreach (string table in AbsentTables)
             lines.Add($"content: {table}: FILE NOT FOUND (<profile>/{table}) — nothing loaded" +
@@ -181,7 +180,7 @@ public class SyntheticProfileBootTests
     public async Task The_game_server_boots_on_the_synthetic_profile_and_stops_cleanly()
     {
         Assert.Equal(63, AbsentTables.Length);
-        Assert.Equal(48, LadderWarnings.Length);
+        Assert.Equal(47, LadderWarnings.Length);
 
         var manifest = SyntheticManifest.Read();
         string profile = manifest.Value("P1998_GAME_DATA");

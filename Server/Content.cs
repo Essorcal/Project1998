@@ -135,9 +135,12 @@ public static partial class Content
             MobByKeyIndex = IndexFirst(mobs, m => m.Key, StringComparer.OrdinalIgnoreCase);
             SpellByIdIndex = IndexFirst(spells, s => s.Id);
             SpellByKeyIndex = IndexFirst(spells, s => s.Key, StringComparer.OrdinalIgnoreCase);
-            LadderOf = BuildSpellLadders(
-                spells,
-                sp => snapshotBuilder.SpellFx.GetValueOrDefault(sp.Key));
+            // The effect table loads first and is handed to the ladder build, whose check that a rung has no wait
+            // reads it. The build used to run before the table was loaded, so the check saw no row on any startup or
+            // reload and never dropped a rung (#115).
+            var spellFx = LoadSpellFx(T(Spec(TableId.SpellEffects)));
+            SpellFx = spellFx;
+            LadderOf = BuildSpellLadders(spells, spellFx);
             // name -> id, first wins. BASE names go in first so a string that is one path's class name and
             // another's rank title (Paths.csv has a few) always resolves to the class, never the rank.
             var pathIdByName = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
@@ -149,7 +152,6 @@ public static partial class Content
                     if (ladder[m].Length > 0) { pathIdByName.TryAdd(ladder[m], id); pathRankByName.TryAdd(ladder[m], (id, m)); }
             PathIdByNameIndex = pathIdByName;
             PathRankByNameIndex = pathRankByName;
-            SpellFx = LoadSpellFx(T(Spec(TableId.SpellEffects)));
             SpellTexts = LoadSpellTexts(T(Spec(TableId.SpellText)));
             SpellCosts = LoadSpellCosts(T(Spec(TableId.SpellLearnCosts)));
             Mob5xPalettes = LoadMob5xPalettes(T(Spec(TableId.Mob5xPalettes)));   // (Look,Colour)->Palette, V533-only remap
