@@ -4972,6 +4972,12 @@ Ported rules (`Session.TryStartTrade` / `Session.Exchange.cs`):
   same map, and not already in another trade — any failure replies with the client's own literal *"That
   person refuses to exchange with you."* Exchanging with yourself gets RTK's line for it, *"You move your
   items from one hand to another, but quickly get bored."*
+- **Not ported, this server's own rule (#170):** an exchange opens only when each player is inside the other's
+  17×15 view (up to 8 tiles across, 7 up or down in open ground), else the same refusal, and ends with
+  *"Exchange cancelled."* on both sides once either is outside the other's drawn 19×17 (10 across, or 9 up or
+  down). Checked after each accepted step by either player and at each confirm. The view is the one that follows
+  the player, so a camera locked with F4 makes no difference (`Session.InEachOthersView`). RTK has no distance
+  rule: same map at the start (`clif.c:14665-14667`), and nothing in its walk.
 - Offering an item or gold **un-confirms both sides** — so a stale confirm can't sneak a changed offer
   through. RTK gets this for free from escrow (an escrowed offer can only grow) rather than resetting
   anything explicitly. There is no "un-confirm" packet, so a window that already latched its indicator keeps

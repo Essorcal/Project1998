@@ -17,7 +17,8 @@ namespace Tests;
 ///
 /// <para>The tiles, for two players in open ground: the view is 17x15 around its player, so each sees the other up to
 /// 8 tiles across and 7 up or down, and that is where an exchange opens. The client goes on showing a drawn player one
-/// tile further (19x17), so the exchange holds at 9 across or 8 up or down and ends at 10 or 9.</para>
+/// tile further (19x17), so the exchange holds at 9 across or 8 up or down and ends at 10 or 9. It is measured from
+/// where each stands: a camera locked with F4 is ignored (the project owner, 2026-12-23).</para>
 ///
 /// <para>Silent if wrong: a leash a tile short cancels exchanges between players looking at each other, one that
 /// never fires leaves the old behaviour, and neither raises anything.</para>
@@ -36,7 +37,8 @@ public sealed class TradeViewLeashTests
 
     /// <summary>Content-free map ids; no other class stands here. Every fact takes its players off again.</summary>
     private const ushort StepMap = 62350, EdgeMap = 62351, StartMap = 62352, ConfirmMap = 62353, FinalizeMap = 62354,
-                         HandMap = 62355, AckMap = 62356, BareMap = 62357, ParkMap = 62358, SmallMap = 62359;
+                         HandMap = 62355, AckMap = 62356, BareMap = 62357, ParkMap = 62358, SmallMap = 62359,
+                         LockMap = 62360;
 
     private static readonly FieldInfo TradeField =
         typeof(Session).GetField("_trade", BindingFlags.NonPublic | BindingFlags.Instance)!;
@@ -374,6 +376,166 @@ public sealed class TradeViewLeashTests
             AssertCancelledOnceAndNothingMoved(walker, partner);
         }
         finally { release.Set(); Leave(ParkMap, walker, partner); }
+    }
+
+    // ---- the camera lock (F4) makes no difference --------------------------------------------------------
+
+    /// <summary>Realm center, the real 0x1b/07 frame: the camera stays where it is while the player walks on.</summary>
+    private static void LockCamera(Trader t)
+    {
+        t.S.Receive(SessionFixture.Frame(ClientOp.Setting, new byte[] { 0x07, 0x00 }));
+        Assert.NotEqual(0, Convert.ToInt32(RealmField.GetValue(t.S)));
+    }
+
+    private static readonly FieldInfo RealmField =
+        typeof(Session).GetField("_realm", BindingFlags.NonPublic | BindingFlags.Instance)!;
+    private static readonly MethodInfo InEachOthersView =
+        typeof(Session).GetMethod("InEachOthersView", BindingFlags.NonPublic | BindingFlags.Static)!;
+    private static readonly MethodInfo CurrentView =
+        typeof(Session).GetMethod("CurrentView", BindingFlags.NonPublic | BindingFlags.Instance)!;
+    private static readonly MethodInfo FollowView =
+        typeof(Session).GetMethod("FollowView", BindingFlags.NonPublic | BindingFlags.Instance)!;
+
+    private static readonly int ShowPad = Pad("ShowPad"), HidePad = Pad("HidePad");
+    private static int Pad(string name) =>
+        (int)typeof(Session).GetField(name, BindingFlags.NonPublic | BindingFlags.Static)!.GetRawConstantValue()!;
+
+    /// <summary>Two players walk side by side until both are far off the screen a lock froze. The exchange holds all
+    /// the way and finalizes.</summary>
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void ALockedCameraDoesNotEndAnExchangeSideBySide(bool lockA, bool lockB)
+    {
+        var a = At(LockMap, 50, 50);
+        var b = At(LockMap, 50, 51);
+        try
+        {
+            if (lockA) LockCamera(a);
+            if (lockB) LockCamera(b);
+            OpenWithStake(a, b);
+            for (int i = 0; i < 20; i++) { Step(a, East); Step(b, East); }
+            Assert.Equal((70, 70), (a.C.X, b.C.X));              // the frozen screen ends at column 59
+            Assert.True(Trading(a) && Trading(b), "the camera lock ended an exchange between neighbours");
+            AssertFinalizes(a, b);
+        }
+        finally { Leave(LockMap, a, b); }
+    }
+
+    /// <summary>And one opens there, by the profile window's button and by the hand gesture, whichever side is locked,
+    /// and finalizes.</summary>
+    [Theory]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(true, true, false)]
+    [InlineData(true, false, true)]
+    [InlineData(false, true, true)]
+    [InlineData(true, true, true)]
+    public void ALockedCameraDoesNotRefuseAnExchangeSideBySide(bool lockA, bool lockB, bool byHand)
+    {
+        var a = At(LockMap, 50, 50);
+        var b = At(LockMap, 50, 51);
+        try
+        {
+            if (lockA) LockCamera(a);
+            if (lockB) LockCamera(b);
+            for (int i = 0; i < 20; i++) { Step(a, East); Step(b, East); }
+            Assert.Equal((70, 70), (a.C.X, b.C.X));
+            if (byHand)
+            {
+                Step(a, South);                                  // blocked by b: turns to face them
+                a.S.Receive(SessionFixture.Frame(HandGoldIn, Be32(100)));
+                Assert.True(Trading(a) && Trading(b), "the gesture did not open an exchange");
+            }
+            else OpenWithStake(a, b);
+            AssertFinalizes(a, b);
+        }
+        finally { Leave(LockMap, a, b); }
+    }
+
+    /// <summary>A lock does not stretch the leash either. Both cameras are frozen where each still shows the other's
+    /// tile, and the gap is 10 across: the exchange ends, and a new one is refused.</summary>
+    [Fact]
+    public void ALockedCameraDoesNotKeepAnExchangeOpenOutOfView()
+    {
+        var a = At(LockMap, 50, 50);
+        var b = At(LockMap, 52, 50);
+        try
+        {
+            LockCamera(a);                                       // frozen on columns 41 to 59, drawn
+            LockCamera(b);                                       // 43 to 61
+            for (int i = 0; i < 6; i++) Step(a, West);
+            Assert.Equal(44, a.C.X);
+            OpenWithStake(a, b);                                 // 8 across
+            Step(b, East);
+            Assert.True(Trading(a) && Trading(b), "a step inside the view ended the exchange");
+            Step(b, East);                                       // 10 across: columns 44 and 54
+            AssertCancelledOnceAndNothingMoved(a, b);
+
+            a.Out.Clear(); b.Out.Clear();
+            Exchange(a, ExcOpen, b);
+            Assert.False(Trading(a) || Trading(b), "an exchange opened out of view");
+            Assert.Equal(new[] { Refuse }, MiniTexts(a));
+        }
+        finally { Leave(LockMap, a, b); }
+    }
+
+    /// <summary>Side by side is in view on every map size, at every tile, with both cameras locked elsewhere. The two
+    /// axes are independent, so each size is walked along both at once.</summary>
+    [Fact]
+    public void NeighboursAreInViewOnEveryMapSizeWhereverTheCameraIsLocked()
+    {
+        var a = At(LockMap, 0, 0);
+        var b = At(LockMap, 99, 99);
+        try
+        {
+            LockCamera(a); LockCamera(b);
+            var bad = new List<string>();
+            foreach (int size in Enumerable.Range(2, 40).Append(100))
+            {
+                a.C.MapXs = a.C.MapYs = b.C.MapXs = b.C.MapYs = (ushort)size;
+                for (int i = 0; i + 1 < size; i++)
+                    foreach (var (ax, ay, bx, by) in new[] { (i, i, i + 1, i), (i, i, i, i + 1) })
+                    {
+                        Put(a, ax, ay); Put(b, bx, by);
+                        if (!See(a, b, ShowPad) || !See(a, b, HidePad)) bad.Add($"{size}: ({ax},{ay}) ({bx},{by})");
+                    }
+            }
+            Assert.True(bad.Count == 0, string.Join("; ", bad.Take(10)));
+        }
+        finally { Leave(LockMap, a, b); }
+    }
+
+    private static bool See(Trader a, Trader b, int pad)
+    {
+        bool seen = false;
+        Session.WithStatePair(a.S, b.S, () => seen = (bool)InEachOthersView.Invoke(null, new object[] { a.S, b.S, pad })!);
+        return seen;
+    }
+
+    /// <summary>With the camera unlocked the exchange's view is exactly the one the client is drawn by, on every map
+    /// size, at every tile: the lock ruling moved no distance.</summary>
+    [Fact]
+    public void WithTheCameraUnlockedTheExchangesViewIsTheScreensOwn()
+    {
+        var t = At(LockMap, 0, 0);
+        try
+        {
+            var fields = CurrentView.ReturnType.GetFields(BindingFlags.NonPublic | BindingFlags.Instance);
+            Assert.Equal(3, fields.Length);                      // the origin's two and the generation
+            foreach (int size in Enumerable.Range(1, 40).Append(100))
+            {
+                t.C.MapXs = t.C.MapYs = (ushort)size;
+                for (int i = 0; i < size; i++)
+                {
+                    Put(t, i, i);
+                    object screen = CurrentView.Invoke(t.S, null)!, trade = FollowView.Invoke(t.S, null)!;
+                    Assert.All(fields, f => Assert.Equal(f.GetValue(screen), f.GetValue(trade)));
+                }
+            }
+        }
+        finally { Leave(LockMap, t); }
     }
 
     private static int Acks(Trader t) => t.Out.BodiesOf(SelfWalkOut).Count + t.Out.BodiesOf(PositionOut).Count;

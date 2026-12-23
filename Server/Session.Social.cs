@@ -415,10 +415,11 @@ public sealed partial class Session
         WithStatePair(trade.A, trade.B, () => EndTradeLocked(trade, message, done));
 
     /// <summary>End the exchange if either player has left the other's view (#170; the project owner's rule, RTK has
-    /// none). The limit is <see cref="HidePad"/>, past which the client stops showing the other player, so it ends
-    /// as they vanish and not a tile before. Asked after each accepted step by either side (<c>HandleWalk</c>) and
-    /// at each confirm. Test and teardown are one critical section under both monitors, so two traders stepping at
-    /// once are judged on where both ended up: whichever takes the pair second sees both steps.
+    /// none). The limit is <see cref="HidePad"/>, past which a camera that follows its player stops showing the other,
+    /// so it ends as they vanish and not a tile before; a locked camera (F4) changes nothing. Asked after each
+    /// accepted step by either side (<c>HandleWalk</c>) and at each confirm. Test and teardown are one critical
+    /// section under both monitors, so two traders stepping at once are judged on where both ended up: whichever
+    /// takes the pair second sees both steps.
     /// <para>May drop and retake the caller's monitor (<see cref="WithStatePair"/>): read nothing across it.</para></summary>
     private static void EndTradeIfOutOfView(Trade trade) =>
         WithStatePair(trade.A, trade.B, () =>

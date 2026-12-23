@@ -182,9 +182,9 @@ public partial class Session
         var other = trade.Other(this);
 
         // #170: the walk's own test, asked again for a tile that changed without an accepted step (a refused step's
-        // snap-back takes the client's tile) and for a view that moved without one (F4, Ctrl+R). FIRST, because the
-        // pair it takes can drop our monitor: the trade may have ended in that gap, and the gate below then reads
-        // everything after it, with nothing giving the monitor up between the gate and the latch it guards.
+        // snap-back takes the client's tile). FIRST, because the pair it takes can drop our monitor: the trade may
+        // have ended in that gap, and the gate below then reads everything after it, with nothing giving the monitor
+        // up between the gate and the latch it guards.
         EndTradeIfOutOfView(trade);
         if (trade.Ended) return;
 
