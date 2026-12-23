@@ -290,7 +290,7 @@ public sealed partial class Session
             uint deadId = mob.Id;
             if (DeathDespawnMs <= 0) SendDespawn(deadId);   // 0x0E: remove the corpse from our client
             else _ = Task.Run(async () => { try { await Task.Delay(DeathDespawnMs); SendDespawn(deadId); } catch (Exception e) { Log.Error($"delayed corpse despawn of {deadId} threw", e); } });   // after the death beat
-            AwardExp((uint)mob.MaxHp, killExp: true);  // reward: exp equal to the mob's max HP (levels too)
+            AwardExp((uint)mob.MaxHp, killExp: true, tileRule: false);  // reward: exp equal to the mob's max HP (levels too); a staff-spawned dummy, so no tile rule
             SendMessage($"You defeated {mob.Name}. (+{mob.MaxHp} exp)");
             Log.Info($"   -> dummy {mob.Id} '{mob.Name}' defeated");
         }

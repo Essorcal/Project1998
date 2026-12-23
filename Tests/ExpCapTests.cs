@@ -174,7 +174,7 @@ public sealed class ExpCapTests
             c.Level = level;
             c.Exp = exp;
             c.Totem = 4;
-        });
+        }, map: SessionFixture.FreshMap());
         outbound.Clear();
         return (session, outbound, character);
     }

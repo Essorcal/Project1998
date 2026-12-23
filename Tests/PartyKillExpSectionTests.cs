@@ -53,18 +53,19 @@ public sealed class PartyKillExpSectionTests
         string mob = "gap_mob_" + suffix.ToLowerInvariant();
         string key = CharacterStore.Key(memberName);
 
+        ushort map = SessionFixture.FreshMap();
         Session killer, member;
         Character killerCharacter, memberCharacter;
         if (memberOutranksKiller)
         {
-            (member, _, memberCharacter) = _fx.PlayerWith(memberName, Grouped);
-            (killer, _, killerCharacter) = _fx.PlayerWith("GapKiller" + suffix, Solo);
+            (member, _, memberCharacter) = _fx.PlayerWith(memberName, Grouped, map, x: 6);
+            (killer, _, killerCharacter) = _fx.PlayerWith("GapKiller" + suffix, Solo, map);
             Assert.True(member.StateRank < killer.StateRank);
         }
         else
         {
-            (killer, _, killerCharacter) = _fx.PlayerWith("GapKiller" + suffix, Solo);
-            (member, _, memberCharacter) = _fx.PlayerWith(memberName, Grouped);
+            (killer, _, killerCharacter) = _fx.PlayerWith("GapKiller" + suffix, Solo, map);
+            (member, _, memberCharacter) = _fx.PlayerWith(memberName, Grouped, map, x: 6);
             Assert.True(member.StateRank > killer.StateRank);
         }
 
@@ -95,7 +96,7 @@ public sealed class PartyKillExpSectionTests
                 else Assert.True(arrival.Join(TimeSpan.FromSeconds(30)), "the arrival never finished inside the gap");
             };
 
-            killer.WithState(() => killer.AwardKillExp(10, SessionFixture.HomeMap, 5, 10, mob));
+            killer.WithState(() => killer.AwardKillExp(10, map, 5, 10, mob));
 
             Assert.NotNull(arrival);
             Assert.True(arrival!.Join(TimeSpan.FromSeconds(30)), "the arrival never finished");

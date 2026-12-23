@@ -5617,7 +5617,8 @@ public sealed partial class Session
         double fraction = top ? topFraction : bandFraction;
         double basis = top ? _char.Exp : FateExpSpan(path, _char.Level);
         ulong amount = (ulong)Math.Ceiling(basis * Math.Abs(fraction));
-        if (fraction > 0) AwardExp((uint)Math.Min(amount, uint.MaxValue));
+        bool refused = false;
+        if (fraction > 0) refused = !AwardExp((uint)Math.Min(amount, uint.MaxValue));
         else if (amount > 0)
         {
             _char.Exp = amount >= _char.Exp ? 0 : _char.Exp - (uint)amount;
@@ -5626,8 +5627,10 @@ public sealed partial class Session
             SaveChar();
         }
         SendStats();
-        if (line.Length > 0) SendMiniText(line);
-        Log.Info($"   -> FATE EXP: {_char.Name} {(fraction > 0 ? "+" : "-")}{amount} -> {_char.Exp}");
+        // A gain refused for sharing a tile has said so, and this line would contradict it. RTK prints it even then
+        // (reveal_fate.lua:190); dropping it is the project owner's decision (2026-12-23, #442).
+        if (line.Length > 0 && !refused) SendMiniText(line);
+        Log.Info($"   -> FATE EXP: {_char.Name} {(fraction > 0 ? "+" : "-")}{amount}{(refused ? " REFUSED (shared tile)" : "")} -> {_char.Exp}");
     }
 
     /// <summary>Reveal fate's endurance (<c>ctx:targetBaseVita</c>; RTK <c>reveal_fate.lua:216-226</c>, on the target): their

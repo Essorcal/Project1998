@@ -407,6 +407,45 @@ public sealed class GeomancerSpellTests
         finally { Leave(RevealSpanMap, target, caster); }
     }
 
+    /// <summary>Reveal fate on a player who shares their tile with another living player (#442). The gain goes through
+    /// <c>giveXP</c> (<c>reveal_fate.lua:185</c>, :188), so it is refused: no experience, and the player reads only "You
+    /// cannot gain exp while on top of other players!". RTK goes on to print "You have gained some experience!" (:190);
+    /// dropping that is the project owner's decision (2026-12-23). The rest of the cast stands: the outcome's box and both
+    /// tallies. The loss is not an award and is unchanged, line and all (:203, :211). Both sides of level 99.
+    /// <para>Red, for the gains, without the tile test in <c>Session.AwardExp</c>, and with <c>ApplyFateExp</c> printing its
+    /// line after a refusal.</para></summary>
+    [Theory]
+    [InlineData(true, 98)]
+    [InlineData(true, 99)]
+    [InlineData(false, 98)]
+    [InlineData(false, 99)]
+    public void OnASharedTileOnlyTheGainIsRefused(bool good, int level)
+    {
+        ushort map = SessionFixture.FreshMap();
+        int path = Content.PathIdForClass("Warrior");
+        uint held = Content.ExpToNext(path, 97) + 1_000;
+        uint loss = (uint)Math.Ceiling(level == 99 ? held * 0.5 : Session.FateExpSpan(path, 98) * 0.25);
+        var (target, tOut, tc) = Player(map, CX + 3, CY, name: Letters("Stacked"), configure: ch =>
+        {
+            ch.ClassName = "Warrior"; ch.Level = (byte)level; ch.Exp = held;
+        });
+        var (onTop, _, _) = Player(map, CX + 3, CY, name: Letters("Ontop"));
+        var (caster, cOut, cc) = Caster("reveal_fate", map, CX, CY);
+        try
+        {
+            Drive(target, good ? 2 : 1, 6);
+            Reveal(caster, target, cOut, tOut, answer: FateYes);
+            string outcome = good ? "You gain knowledge towards the next level." : "You lose knowledge towards the next level.";
+            string want = good ? "You cannot gain exp while on top of other players!" : "You have lost some experience!";
+            Assert.True(Boxes(tOut) is [{ } b] && b.Text == outcome && tc.Exp == (good ? held : held - loss) && tc.Level == level
+                        && Lines(tOut) == want && Reg(tc, "experienced_the_ba_gua") == 1
+                        && Reg(cc, "performed_ba_gua_experiences") == 1,
+                        $"boxes [{string.Join(" / ", Boxes(tOut))}], exp {held} -> {tc.Exp} (loss {loss}), level {tc.Level}, " +
+                        $"lines [{Lines(tOut)}], tallies {Reg(tc, "experienced_the_ba_gua")}/{Reg(cc, "performed_ba_gua_experiences")}");
+        }
+        finally { Leave(map, target, onTop, caster); }
+    }
+
     /// <summary>The floors. "Your coinpurse feels lighter." at a player with less than 10,000 leaves them 0, with the line.
     /// "You become weak and a bit faint." at a player with less than 25 base vita ends the script there, as written
     /// (<c>if player.baseHealth &lt; 25 then return end</c>): their vita stays, no tally moves on either side and no box goes
