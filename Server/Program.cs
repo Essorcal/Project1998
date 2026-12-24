@@ -55,6 +55,9 @@ AppDomain.CurrentDomain.UnhandledException += (_, e) =>
     else
         // Non-Exception payloads have no stack to carry.
         Log.Error($"FATAL unhandled exception (process dying): {e.ExceptionObject}");
+    // Flush here, as the login server's handler does: the runtime aborts once this returns and never raises
+    // ProcessExit, so TkListener's exit hook does not run and the line above would die in the queue.
+    Log.Shutdown();
 };
 TaskScheduler.UnobservedTaskException += (_, e) =>
     { Log.Warn("unobserved task exception", e.Exception); e.SetObserved(); };
