@@ -4,6 +4,7 @@ using System.Text.RegularExpressions;
 using Server;
 using Shared;
 using Xunit;
+using Xunit.Abstractions;
 
 namespace Tests;
 
@@ -23,17 +24,29 @@ public sealed class ObjectFlagsPublicationTests
 
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(60);
 
+    /// <summary>The longest the probe's threads run, whatever else happens.</summary>
+    private static readonly TimeSpan HardEnd = TimeSpan.FromSeconds(10);
+
+    private readonly ITestOutputHelper _out;
+
+    public ObjectFlagsPublicationTests(ITestOutputHelper output) => _out = output;
+
     /// <summary>
     /// The issue's probe: threads read flags for about 2 s while commits replace the table. Every read of an
     /// overridden object is one of the two committed values, every other object keeps its file value, and
     /// <c>Count</c> never moves.
     ///
     /// <para><b>What it cannot show.</b> It is green on the code before #127. There the table was already filled
-    /// before its reference was stored, and x64 neither tears a reference nor reorders those stores, so the
-    /// missing barrier has no symptom on this hardware; <see cref="EveryUseOfTheTableFieldIsAVolatileReadOrWrite"/>
-    /// is what holds the mechanism. What this does catch is a half-built table.</para>
+    /// before its reference was stored, and .NET's memory model already orders a reference store after the writes
+    /// behind it, so the plain reads and writes had no symptom to find;
+    /// <see cref="EveryUseOfTheTableFieldIsAVolatileReadOrWrite"/> is what holds the mechanism. What this does catch
+    /// is a half-built table.</para>
     /// <para>Falsification: publish the array in <c>Load</c> before the record loop fills it. Red, a reader sees 0
     /// or the file's own flag. That one is a race and only very likely red; the theory below is red every time.</para>
+    /// <para><b>Its end.</b> It runs 2 s, and on until a reader has seen both tables, but never past
+    /// <see cref="HardEnd"/>. Each reader keeps that limit on its own clock, so it holds even while the committing thread is
+    /// held up. A run cut short there (a stalled machine) proves less and is not red for it: time alone never fails
+    /// this fact. The output line says how much each run saw.</para>
     /// </summary>
     [Fact]
     public void ReadersOnlyEverSeeTheOldOrTheNewTableWhileCommitsReplaceIt()
@@ -48,21 +61,27 @@ public sealed class ObjectFlagsPublicationTests
             byte fileFlag = ObjectFlags.Flag(untouched);
             Assert.NotEqual(0, fileFlag);          // so an unfilled record cannot pass for it
 
+            // The rows for no object come first and are skipped. They only make the build's last step, applying the
+            // overrides, take about as long as the rest of it, so a table published too early stays wrong long
+            // enough for a reader to meet it.
+            var filler = Enumerable.Repeat((-1, (byte)0), 100_000);
             var tables = new[] { Old, New }
-                .Select(v => Prepared(overridden.Select(id => (id, v)).ToArray())).ToArray();
+                .Select(v => Prepared(filler.Concat(overridden.Select(id => (id, v))).ToArray())).ToArray();
             ObjectFlags.CommitOverrides(tables[0]);
 
+            var sw = Stopwatch.StartNew();
             int stop = 0;
             long sawOld = 0, sawNew = 0;
             string? wrong = null;
-            void Read()
+            void Read(int stride)
             {
-                for (int pass = 0; Volatile.Read(ref stop) == 0 && Volatile.Read(ref wrong) is null; pass++)
+                for (long pass = 0; Volatile.Read(ref stop) == 0 && Volatile.Read(ref wrong) is null && sw.Elapsed < HardEnd; pass++)
                 {
                     // A reader that never pauses finds the table gone the moment a commit drops it and queues for
-                    // the rebuild, so it could never arrive while one is under way. Pauses of uneven length can: up
-                    // to about 1 ms, against a rebuild of about 0.5 ms.
-                    Thread.SpinWait(pass % 97 * 400);
+                    // the rebuild, so it could never arrive while one is under way. Pauses of uneven length, up
+                    // to about 3 ms, outlast its start and can; each reader takes them in its own order, or all
+                    // three would keep step and queue together.
+                    Pause(TimeSpan.FromMicroseconds(pass * stride % 97 * 30));
                     foreach (int id in overridden)
                     {
                         byte f = ObjectFlags.Flag(id);
@@ -77,28 +96,42 @@ public sealed class ObjectFlagsPublicationTests
                 }
             }
 
-            var faults = new Exception?[3];
+            int[] strides = { 1, 36, 61 };
+            var faults = new Exception?[strides.Length];
             var readers = Enumerable.Range(0, faults.Length)
-                .Select(i => new Thread(() => faults[i] = Record.Exception(Read)) { IsBackground = true }).ToArray();
+                .Select(i => new Thread(() => faults[i] = Record.Exception(() => Read(strides[i]))) { IsBackground = true }).ToArray();
             foreach (var t in readers) t.Start();
 
-            // 2 s, longer only on a machine too busy to have let a reader see both tables by then. The pause keeps
-            // the rebuilds (one file read and one log line each) to a couple of hundred.
+            // The sleep keeps the rebuilds (one file read and one log line each) to a couple of hundred.
             int commits = 0;
-            var sw = Stopwatch.StartNew();
-            while (Volatile.Read(ref wrong) is null && sw.Elapsed < Patience &&
+            while (Volatile.Read(ref wrong) is null && sw.Elapsed < HardEnd &&
                    (sw.ElapsedMilliseconds < 2_000 || Interlocked.Read(ref sawOld) == 0 || Interlocked.Read(ref sawNew) == 0))
             {
                 ObjectFlags.CommitOverrides(tables[++commits % 2]);
                 Thread.Sleep(10);
             }
             Volatile.Write(ref stop, 1);
-            foreach (var t in readers) Assert.True(t.Join(Patience), "a reader never came back");
+            // Twice, because a stall of the whole process can use up one wait before the reader gets to run.
+            foreach (var t in readers) Assert.True(t.Join(Patience) || t.Join(Patience), "a reader never came back");
+            _out.WriteLine($"{sw.ElapsedMilliseconds} ms, {commits} commits, {sawOld} old and {sawNew} new reads");
 
             Assert.All(faults, Assert.Null);
             Assert.Null(wrong);
-            Assert.True(sawOld > 0 && sawNew > 0, $"{commits} commits, but {sawOld} old and {sawNew} new reads");
+            // Both tables really are what a read gives once their commit has returned, however short the run was.
+            foreach (var (table, flag) in new[] { (tables[0], Old), (tables[1], New) })
+            {
+                ObjectFlags.CommitOverrides(table);
+                Assert.All(overridden, id => Assert.Equal(flag, ObjectFlags.Flag(id)));
+            }
         });
+
+        // Not Thread.SpinWait: at these lengths the runtime cannot stop a thread inside one, and a garbage collection
+        // has to stop every thread. With three readers in it, one collection held the whole process for up to minutes.
+        static void Pause(TimeSpan length)
+        {
+            long start = Stopwatch.GetTimestamp();
+            while (Stopwatch.GetElapsedTime(start) < length) { }
+        }
     }
 
     /// <summary>
@@ -162,9 +195,10 @@ public sealed class ObjectFlagsPublicationTests
     }
 
     /// <summary>
-    /// The mechanism itself, read from the source because no run on x64 can show it missing (see the probe):
+    /// The mechanism itself, read from the source because no run can show it missing (see the probe):
     /// every use of <c>ObjectFlags._flags</c> outside its declaration is a <c>Volatile.Read</c> or a
-    /// <c>Volatile.Write</c>, as with <c>Content</c>'s snapshot. The field is private, so the file is all there is.
+    /// <c>Volatile.Write</c>, as with <c>Content</c>'s snapshot. The field is private, so the file holds every use in
+    /// the server. It does not hold <see cref="DoorSavingReloadTests"/>' one: that sets the field by reflection.
     /// <para>Falsification: read or write the field plainly at any one place, as every place did before #127.</para>
     /// </summary>
     [Fact]

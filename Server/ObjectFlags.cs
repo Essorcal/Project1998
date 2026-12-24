@@ -42,14 +42,15 @@ public static class ObjectFlags
 {
     public const byte Up = 1, Down = 2, Right = 4, Left = 8;
 
-    // Publication. Session and world threads read this reference with no lock while a reload replaces it, so
-    // every read is a Volatile.Read and every write a Volatile.Write, as Content publishes its snapshot. A table
+    // Publication. Session and world threads read this reference with no lock while a reload replaces it, so in
+    // the server every read is a Volatile.Read and every write a Volatile.Write, as Content publishes its snapshot
+    // (one test, DoorSavingReloadTests, sets the field by reflection to stand in for a missing table). A table
     // is filled, overrides included, before it is written here and never changed afterwards, so a reader that
     // sees the reference sees the whole table: the old one or the new one.
     //
-    // Every write is also made under _lock, which Load holds from its first look at this field to its publish.
-    // So Invalidate and CommitOverrides cannot land inside a rebuild: they wait for it and then drop its table,
-    // and a table built from the overrides of before a commit is never the cached one after it.
+    // Every write in the server is also made under _lock, which Load holds from its first look at this field to
+    // its publish. So Invalidate and CommitOverrides cannot land inside a rebuild: they wait for it and then drop
+    // its table, and a table built from the overrides of before a commit is never the cached one after it.
     private static byte[]? _flags;
     private static IReadOnlyList<(int Id, byte Flag)>? _overrides;
     private static readonly object _lock = new();
