@@ -454,7 +454,9 @@ public sealed partial class Session
         var def = Content.NpcById(npc.NpcDefId);
         Log.Info($"   -> NPC dialog: id={npc.Id} '{npc.Name}' def={npc.NpcDefId}");
         if (def is null) { SendScriptMessage(npc.Id, $"{npc.Name}\n\nGreetings, traveller.", NpcPortrait(npc), npc.Color); return; }
-        _ = RunNpcAsync(npc, def);   // fire-and-forget: suspends on the first prompt, resumes on the reply
+        _conversationStep++;         // see NoOtherBoxUp
+        try { _ = RunNpcAsync(npc, def); }   // fire-and-forget: suspends on the first prompt, resumes on the reply
+        finally { _conversationStep--; }
     }
 
     // Assemble the NPC's top menu from its abilities' entries and dispatch the pick. Identical for every
@@ -678,6 +680,46 @@ public sealed partial class Session
     /// go. Opening another prompt over it (<see cref="AwaitReply"/>) orphans the conversation that was waiting.</summary>
     internal bool DialogBusy => _dlgReply is not null;
 
+    /// <summary>When the last box went out that no reply has come back for (<c>Environment.TickCount64</c>), or 0:
+    /// every <c>0x30</c> sender sets it and a reply clears it. It is what covers a box that waits for nothing
+    /// (<see cref="LuaDialog"/>'s, with no button), which <see cref="DialogBusy"/> cannot see.</summary>
+    private long _unansweredBoxMs;
+
+    /// <summary>Above 0 while an NPC click or a dialog reply is running its script. The monitor alone does not say
+    /// so: a script that has to wait at the Lua gate lets the monitor go in the middle (<see cref="EnterScriptGate"/>).</summary>
+    private int _conversationStep;
+
+    /// <summary>How long after a box was sent a step stops being one the player may have made before it reached
+    /// them. A field only so that a fact need not wait it out.</summary>
+    internal int BoxGraceMs = 2000;
+
+    /// <summary>Can no other box be on this player's screen? For a box nobody asked for, which must cover nothing:
+    /// the Tiger Essence briefing (<see cref="PushTigerEssenceAsync"/>), which asks again until the answer is yes.
+    /// <list type="bullet">
+    /// <item>A conversation waiting on a reply, or a merchant window, is up. One closed by its close button counts
+    /// too, since the client says nothing of it: it is over when a reply, a map change or
+    /// <see cref="DropWaitingDialog"/> lets it go. Nothing is dropped from here.</item>
+    /// <item>After a reply with nothing sent since, the screen is clear: the client closes the box it answers.</item>
+    /// <item>A box no reply has come for may still be up, and the client never says when it is closed. What tells is
+    /// the player's next step, turn, swing or cast: an NPC box takes every key and click while it is up (a static
+    /// read of the 4.95 exe, not a live capture). It must come <see cref="BoxGraceMs"/> after the box, so that one
+    /// already on its way does not count.</item>
+    /// </list>
+    /// <para><paramref name="stepped"/> carries one look to the next: the step has to be there twice running, because
+    /// the time and the opcode of the last packet are written apart, and one look can catch a new time beside an old
+    /// opcode.</para></summary>
+    private bool NoOtherBoxUp(ref bool stepped)
+    {
+        AssertStateHeld(nameof(NoOtherBoxUp));
+        if (_conversationStep > 0 || DialogBusy || _shopReply is not null) { stepped = false; return false; }
+        if (_unansweredBoxMs == 0) return true;
+        bool before = stepped;
+        stepped = LastInboundMs - _unansweredBoxMs >= BoxGraceMs
+                  && LastInboundOp is ClientOp.Walk or ClientOp.WalkAlternate or ClientOp.Turn
+                                   or ClientOp.Attack or ClientOp.Cast;
+        return before && stepped;
+    }
+
     /// <summary>Drop the conversation still waiting on this player's reply, before something new starts: an NPC
     /// click (<see cref="HandleClickInfo"/>, F1 included), speech that reaches an NPC (<see cref="DispatchSpeech"/>),
     /// or a step onto a floor trigger (the event-cave and Forever Tree entrances and the step encounters, in
@@ -708,6 +750,7 @@ public sealed partial class Session
     {
         AssertStateHeld(nameof(DropWaitingDialog));
         if (_dlgReply is null && _shopReply is null) return;
+        _unansweredBoxMs = Environment.TickCount64;   // let go, not answered: its window may still be up (NoOtherBoxUp)
         _dlgReply = null;
         _shopReply = null;
         Log.Info($"   -> dropped the conversation waiting on {_char.Name} ({cause})");
@@ -1556,6 +1599,7 @@ public sealed partial class Session
             d.Add((byte)ob.Length);
             d.AddRange(ob);
         }
+        _unansweredBoxMs = Environment.TickCount64;
         SendMap(ServerOp.NpcDialog, _gameInc++, d.ToArray(), $"npc-menu(0x30) id={entityId} x{options.Count}");
     }
 
@@ -1582,6 +1626,7 @@ public sealed partial class Session
         d.Add(42);                         // '*' separator
         d.Add(0);                          // dialog3 length (unused)
         d.Add(0); d.Add(0);                // trailing pad (RTK advances len by +3 past dialog3)
+        _unansweredBoxMs = Environment.TickCount64;
         SendMap(ServerOp.NpcDialog, _gameInc++, d.ToArray(), $"npc-input(0x30) id={entityId}");
     }
 
@@ -1672,6 +1717,7 @@ public sealed partial class Session
         d.Add((byte)(next ? 1 : 0));       // [20] next button
         d.AddRange(PacketWriter.U16BEBytes((ushort)m.Length));  // [21..22] message length
         d.AddRange(m);                     // [23..] message text
+        _unansweredBoxMs = Environment.TickCount64;
         SendMap(ServerOp.NpcDialog, _gameInc++, d.ToArray(), $"npc-dialog(0x30) id={npcId} {m.Length}B head={p.Head}");
     }
 
@@ -1723,7 +1769,10 @@ public sealed partial class Session
 
         var tcs = _dlgReply;
         _dlgReply = null;
-        tcs?.TrySetResult(new DialogReply(kind, step, menuOrLen, input));
+        _unansweredBoxMs = 0;        // answered, so closed; the script below sets it again if it sends another
+        _conversationStep++;         // see NoOtherBoxUp
+        try { tcs?.TrySetResult(new DialogReply(kind, step, menuOrLen, input)); }
+        finally { _conversationStep--; }
     }
 
     // The client sends 0x4F when the player saves their profile from the edit box. Body (matches the

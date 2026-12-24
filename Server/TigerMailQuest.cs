@@ -72,7 +72,8 @@ namespace Server;
 /// Sonhi Desert to mean anything, and both are unported. See docs/common/Deferred-Work.md.</para>
 ///
 /// <para>State is RTK's single registry key (<see cref="QuestKey"/>) holding the level of the NEXT rung —
-/// 0 · 10 · 20 · 30 · 40 · 50 · 60 · <see cref="Done"/> — so nothing new is persisted.</para>
+/// 0 · 10 · 20 · 30 · 40 · 50 · 60 · <see cref="Done"/>. Beside it this server keeps two marks of its own for
+/// the briefing: <see cref="MetClaw"/>, and the level of the tutor's last upgrade nudge.</para>
 /// </summary>
 public static class TigerMailQuest
 {
@@ -108,8 +109,9 @@ public static class TigerMailQuest
     /// 66 / 76 / 86 / 96, and has nothing to do with Claw. See docs/common/Deferred-Work.md.</para></summary>
     public const int Done = 70;
 
-    /// <summary>Set the first time Claw actually engages a Warrior on "chongun" — BEFORE any level or
-    /// ingredient check, so it means "you have met him", not "you have made progress".
+    /// <summary>How far the Tiger Essence briefing has got with this player: 0, <see cref="Offered"/> or
+    /// <see cref="Released"/>. Claw sets Released the first time he actually engages a Warrior on "chongun" —
+    /// BEFORE any level or ingredient check, so it means "you have met him", not "you have made progress".
     ///
     /// <para>It exists to release the tutor's block (<c>TutorialQuest.TigerEssence</c>), which repeats the
     /// briefing on every click until the player has been to Chonsa Den. Keying that on
@@ -118,8 +120,20 @@ public static class TigerMailQuest
     /// asked and still be blocked out of the tutor forever. Meeting him is the thing the briefing is FOR.</para>
     ///
     /// <para>A slot of <see cref="QuestKey"/>'s namespace (<see cref="QuestState"/>). The level-up push
-    /// (<see cref="Session.PushTigerEssence"/>) stamps it too.</para></summary>
+    /// (<see cref="Session.PushTigerEssence"/>) writes it too: Offered when its first page goes out, Released
+    /// once its last page has been answered. Only Released ends the tutor's briefing; anything but 0 ends the
+    /// push. Before issue 448 the push wrote Released as it started, so an older character may carry it for a
+    /// briefing they never saw. Nothing tells those apart from a player who met Claw, so they are left as they
+    /// are.</para></summary>
     public const string MetClaw = "flag.met_claw";
+
+    /// <summary><see cref="MetClaw"/>: the push showed its first page and was not read to the end (closed early,
+    /// logged out, moved, replaced). It does not come again; the tutor gives the briefing.</summary>
+    public const int Offered = 2;
+
+    /// <summary><see cref="MetClaw"/>: the player met Claw, or read the push to its last page. Neither the push
+    /// nor the tutor briefs them again. 1, the value saved since the mark first existed.</summary>
+    public const int Released = 1;
 
     /// <summary>Claw's creature portrait (NPCs.csv 148 look/colour), for the pages where the voice from the
     /// cave answers instead of the tutor. <c>TigerMailQuestTests.TutorBriefingUsesClawsPortrait</c> pins it

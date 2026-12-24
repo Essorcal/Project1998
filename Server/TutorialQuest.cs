@@ -37,8 +37,8 @@ public static class TutorialQuest
     internal const string TalkedToTutor = "flag.talked_to_tutor";   // set by the librarian (NpcAbility.cs)
     private  const string HelpedHaguru  = "flag.helped_haguru";     // set by npc_dialog.lua
     private  const string VisitedYon    = "flag.visited_yon_and_weaved";
-    // Tiger-essence bookkeeping. The briefing itself needs none — it repeats until the player has been to
-    // Chonsa Den, and TigerMailQuest.MetClaw (stamped by Claw) is what ends it. This is only for the
+    // Tiger-essence bookkeeping. The tutor's briefing writes none — it repeats until TigerMailQuest.MetClaw is
+    // Released, by Claw or by a level-up push the player read to its last page. This is only for the
     // upgrade nudge, which must not re-fire every click while the player stands on a rung's level. A slot of
     // TigerMailQuest.QuestKey's namespace: the level the upgrade nudge last fired at.
     private const string NudgedAt = "level.nudged";
@@ -191,7 +191,9 @@ public static class TutorialQuest
     ///
     /// <para><b>This BLOCKS the tutorial chain, on purpose.</b> The briefing repeats on every click — dismiss
     /// it, click again, hear it again — until the player has actually been to Chonsa Den. That is RTK's
-    /// behaviour and it is the point: the tutor will not move on until you have gone to see the tiger.</para>
+    /// behaviour and it is the point: the tutor will not move on until you have gone to see the tiger. Hearing
+    /// him out does not end it either. The one other thing that does is the level-up push, read to its last page
+    /// (<see cref="TigerMailQuest.Released"/>): that player is not briefed here and the chain goes on.</para>
     ///
     /// <para>What it does NOT do is key that block on quest PROGRESS. RTK's condition is
     /// <c>quest["tiger_armor"] == 0</c>, which only clears once the first rung is actually claimed — so a
@@ -210,8 +212,10 @@ public static class TutorialQuest
     /// <para>This is the FALLBACK delivery, not the primary one: the briefing is normally pushed the moment
     /// the player qualifies, with no click at all (<see cref="Session.PushTigerEssence"/>). This is what
     /// catches everyone the push cannot reach — a character who was already past the gate when the feature
-    /// arrived, one rebuilt by <c>@lvl</c>/<c>@class</c>, or a player who dismissed the push and wants it
-    /// again. Both play <see cref="TigerMailQuest.Briefing"/>, so they cannot drift apart.</para></summary>
+    /// arrived, one rebuilt by <c>@lvl</c>/<c>@class</c>, or a player whose push was cut short: closed before its
+    /// last page, or lost to a logout or a map change (<see cref="TigerMailQuest.Offered"/>). The push does not
+    /// come to that player again, so they are briefed, and held, here like anyone else who has not met Claw.
+    /// Both play <see cref="TigerMailQuest.Briefing"/>, so they cannot drift apart.</para></summary>
     private static async Task<bool> TigerEssence(NpcContext ctx)
     {
         if (ctx.BasePathId != TigerMailQuest.WarriorPathId || ctx.Level < TigerMailQuest.MinLevel) return false;

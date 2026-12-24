@@ -688,43 +688,86 @@ public sealed partial class Session : QuestState.ISessionStore
         SaveChar();
     }
 
-    /// <summary>Hand a Warrior the Tiger Essence briefing the moment they qualify for it, with no NPC click —
+    /// <summary>Owe a Warrior the Tiger Essence briefing the moment they qualify for it, with no NPC click —
     /// nexusatlas: "The Tutor <b>will eventually give</b> warriors a quest called Tiger Essence". The tutor's
     /// own branch (<see cref="TutorialQuest"/>) plays the same script on demand and is the fallback for
-    /// everyone this cannot reach; see that method for why both exist.
+    /// everyone this cannot reach; see that method for why both exist. RTK has no such push.
     ///
-    /// <para>Fires once per character: <see cref="TigerMailQuest.MetClaw"/> is stamped here as well as by
-    /// Claw, so a player who dismisses the push is not shown it again on the next level — the tutor is where
-    /// they get it back. It is silent (and re-armed for the next level) while the player is sitting in another
-    /// MODAL box, because <c>AwaitReply</c> overwrites the pending prompt and would orphan whatever
-    /// conversation they were already in.</para></summary>
+    /// <para><b>It waits its turn.</b> This only marks the briefing as due. <see cref="PushTigerEssenceAsync"/>
+    /// sends page one from the thread pool, inside this player's monitor, so it cannot run before the action that
+    /// paid the experience has finished: a quest that pays and then speaks, or Reveal fate's outcome box, always
+    /// goes first. It then waits until no other box can be on the screen (<see cref="NoOtherBoxUp"/>). With none
+    /// up, a plain kill's case, it comes at once. The due mark is memory only: a player who logs out before it
+    /// had its turn is owed it again at their next level-up.</para>
+    ///
+    /// <para><b>It comes once, and is seen only when read to the end.</b> Page one going out saves
+    /// <see cref="TigerMailQuest.Offered"/>, which stops the push coming again on a later level; the last page's
+    /// reply saves <see cref="TigerMailQuest.Released"/>. A player who closes it early, logs out, is moved or has
+    /// it replaced half way stays at Offered, and the tutor gives them the whole briefing.</para></summary>
     private void PushTigerEssence()
     {
-        if (CharBasePathId != TigerMailQuest.WarriorPathId) return;
-        if (_char.Level < TigerMailQuest.MinLevel) return;
-        var tigerMail = Quest(TigerMailQuest.QuestKey);
-        if (tigerMail.Get(TigerMailQuest.MetClaw) == 1) return;
-        if (DialogBusy) return;                       // mid-conversation: leave it, the next level tries again
-
-        tigerMail.Set(TigerMailQuest.MetClaw, 1);
-        _ = PushTigerEssenceAsync();                  // fire-and-forget: suspends on each page, like OpenNpcDialog
+        if (_tigerDue || !TigerEssenceOwed()) return;
+        _tigerDue = true;
+        _ = Task.Run(PushTigerEssenceAsync);   // off this thread: the monitor makes it wait for the running handler
     }
+
+    private bool _tigerDue;   // the briefing waits for its turn; read and written under this player's monitor
+
+    /// <summary>A Warrior of the quest's level whom the push has not reached and who has not met Claw.</summary>
+    private bool TigerEssenceOwed()
+    {
+        if (CharBasePathId != TigerMailQuest.WarriorPathId) return false;
+        if (_char.Level < TigerMailQuest.MinLevel) return false;
+        return Quest(TigerMailQuest.QuestKey).Get(TigerMailQuest.MetClaw) == 0;
+    }
+
+    /// <summary>How often a briefing that has to wait looks again.</summary>
+    private const int TigerPollMs = 250;
 
     private async Task PushTigerEssenceAsync()
     {
         try
         {
-            // The speaker is the tutor, who is a city away — so the portrait is read off his NPCs.csv row
-            // rather than an on-screen mob. Both tutors (Ironheart 20 / Jadespear 49) share MainTutorialNpc's
-            // look, so either row answers; the player's own kingdom picks which, matching TutorialQuest's
-            // guild-hall choice.
-            var tutor = Content.NpcById(CharNation == 2 ? 49 : 20);
-            foreach (var (tiger, pages) in TigerMailQuest.Briefing)
-                await DlgPush(tiger ? TigerMailQuest.ClawLook  : tutor?.Look  ?? TigerMailQuest.ClawLook,
-                              tiger ? TigerMailQuest.ClawColor : tutor?.Color ?? TigerMailQuest.ClawColor,
-                              pages);
+            bool stepped = false;
+            while (true)
+            {
+                Task? pages = null;
+                bool over = WithState(() =>
+                {
+                    // Gone, met Claw meanwhile, or rebuilt off the path: nothing is owed any more.
+                    if (_leaving || IsReplaced || !TigerEssenceOwed()) { _tigerDue = false; return true; }
+                    if (!NoOtherBoxUp(ref stepped)) return false;
+                    _tigerDue = false;
+                    Quest(TigerMailQuest.QuestKey).Set(TigerMailQuest.MetClaw, TigerMailQuest.Offered);
+                    pages = TigerEssencePages();   // sends page one here, inside the monitor; the replies drive the rest
+                    return true;
+                });
+                if (pages is not null) await pages;   // a failure on any page is logged below
+                if (over) return;
+                await Task.Delay(TigerPollMs);
+            }
         }
-        catch (Exception e) { Log.Error($"tiger-essence briefing push threw for '{_char.Name}'", e); }
+        catch (Exception e)
+        {
+            WithState(() => _tigerDue = false);   // so that a later level-up can ask again, if it is still owed
+            Log.Error($"tiger-essence briefing push threw for '{_char.Name}'", e);
+        }
+    }
+
+    private async Task TigerEssencePages()
+    {
+        // The speaker is the tutor, who is a city away — so the portrait is read off his NPCs.csv row
+        // rather than an on-screen mob. Both tutors (Ironheart 20 / Jadespear 49) share MainTutorialNpc's
+        // look, so either row answers; the player's own kingdom picks which, matching TutorialQuest's
+        // guild-hall choice.
+        var tutor = Content.NpcById(CharNation == 2 ? 49 : 20);
+        foreach (var (tiger, pages) in TigerMailQuest.Briefing)
+            await DlgPush(tiger ? TigerMailQuest.ClawLook  : tutor?.Look  ?? TigerMailQuest.ClawLook,
+                          tiger ? TigerMailQuest.ClawColor : tutor?.Color ?? TigerMailQuest.ClawColor,
+                          pages);
+        // The last page's own reply resumed this, on the handler that delivered it. A page that is closed sends
+        // nothing, and a dropped one never resumes, so neither gets here.
+        Quest(TigerMailQuest.QuestKey).Set(TigerMailQuest.MetClaw, TigerMailQuest.Released);
     }
 
     /// <summary>Experience lost on death (RTK player.lua <c>deathExpLoss</c>). Below 99 the loss is a flat 20%
