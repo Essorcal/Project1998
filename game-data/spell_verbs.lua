@@ -171,9 +171,10 @@ function verbs.arch_targetbuff(ctx, row) return apply_buff(ctx, "target", 300000
 -- default is 1.0, doubling as the "is held" flag. Read as a bool it looks like a no-op, which is how it got
 -- missed. 1.0 = no amplification.
 --
--- The sleep's graphic repeats at the rate RTK runs a while_cast: every 1.5 s on a creature (mobRepeatMs; its creature
--- timer, rtk/src/map/mob.c mob_duratimer; the project owner, 2026-12-23, "1.5 s, as RTK") and every 1 s on a player
--- (repeatMs; rtk/src/map/pc.c:192 bl_duratimer), whom only the Doze family can hold.
+-- The sleep's graphic repeats every 1.5 s on a creature (mobRepeatMs), the rate RTK's creature timer runs a while_cast
+-- (rtk/src/map/mob.c mob_duratimer; the project owner, 2026-12-23, "1.5 s, as RTK"). On a player, whom only the Doze
+-- family can hold, repeatMs is set to RTK's 1 s (rtk/src/map/pc.c:192 bl_duratimer), but Session.TickSleep times each
+-- redraw from the heartbeat that drew the last one, so at 333 ms a beat it comes about every 1.33 s.
 local DEBUFF = {
   blind    = { cat = "blinds", hold = false, blind = true,  repeatMs = 0,    fallback = 60000, amp = 1.0 },
   paralyze = { cat = "paras",  hold = true,  blind = false, repeatMs = 0,    fallback = 20000, amp = 1.0 },

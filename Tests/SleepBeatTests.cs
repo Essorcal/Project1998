@@ -8,8 +8,9 @@ namespace Tests;
 
 /// <summary>
 /// How often the Doze and Sleep families (<c>verbs.arch_debuff</c> in <c>game-data/spell_verbs.lua</c>) redraw their
-/// graphic: every 1.5 s over a creature (the project owner, 2026-12-23, "1.5 s, as RTK") and every 1 s over a player, as
-/// before. RTK redraws it from the scripts' <c>while_cast</c> (<c>rtklua/Accepted/Spells/mage/sleep.lua:42-48</c>,
+/// graphic: every 1.5 s over a creature (the project owner, 2026-12-23, "1.5 s, as RTK"). Over a player the setting is
+/// 1 s, as before, and the graphic comes about every 1.33 s: <c>Session.TickSleep</c> times each redraw from the 333 ms
+/// heartbeat that drew the last one. RTK redraws it from the scripts' <c>while_cast</c> (<c>rtklua/Accepted/Spells/mage/sleep.lua:42-48</c>,
 /// <c>doze.lua:53-59</c> and their reskins), which a creature's timer runs every 1.5 s
 /// (<c>rtk/src/map/mob.c:653-655</c>, <c>:685-686</c>) and a player's every second (<c>rtk/src/map/pc.c:192</c>). One figure
 /// used to serve both.
@@ -59,7 +60,8 @@ public sealed class SleepBeatTests
         Assert.Fail($"{key} held no creature in {Tries} casts");
     }
 
-    /// <summary>The Doze family, the ones that can hold a player. Red with the creature's figure given to both: 1,500.</summary>
+    /// <summary>The Doze family, the ones that can hold a player, keep the 1,000 ms setting. This reads the setting, not the
+    /// rate it gives, which is about 1.33 s (the class note). Red with the creature's figure given to both: 1,500.</summary>
     [Theory]
     [InlineData("doze_mage")]
     [InlineData("voids_touch_mage")]
