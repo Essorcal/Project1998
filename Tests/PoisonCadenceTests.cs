@@ -107,7 +107,7 @@ public sealed class PoisonCadenceTests
     [Fact]
     public void APoisonOfTenIntervalsLandsNineTicksAndStops() => WithMob(mob =>
     {
-        long start = Venom(mob, 10 * Gap - 1);   // PoisonMob adds 1 ms to the length it is given
+        long start = Venom(mob, 10_000);   // a figure, which RTK's creature timer counts at 1.5 s for each 1,000
         Assert.Equal(start + 10 * Gap, mob.PoisonUntil);
         var ctx = _fx.World.MobTickContextForTest(MobMap);
         for (long t = Phase; t <= 20 * Gap; t += 333) World.MobAiTick.StepStatusBeats(ctx, mob, start + t);
@@ -233,10 +233,11 @@ public sealed class PoisonCadenceTests
         finally { _fx.World.DespawnMob(MobMap, mob); }
     }
 
-    /// <summary>Venom the creature for <paramref name="durMs"/> + 1 ms with a flash; when it landed.</summary>
-    private long Venom(Mob mob, int durMs)
+    /// <summary>Venom the creature with a flash, for the length RTK's creature timer gives <paramref name="figure"/> (half
+    /// as long again: <c>World.CreatureTimerMs</c>); when it landed.</summary>
+    private long Venom(Mob mob, int figure)
     {
-        Assert.True(_fx.World.PoisonMob(mob, 1_000, durMs, durMs, ownerId: 0, flatTick: 1, fxAnim: FlashAnim, spellKey: "cadence_venom"));
+        Assert.True(_fx.World.PoisonMob(mob, 1_000, figure, figure, ownerId: 0, flatTick: 1, fxAnim: FlashAnim, spellKey: "cadence_venom"));
         Assert.Equal(mob.PoisonNextTick, mob.FxRepeatNext);
         return mob.PoisonNextTick - Gap;
     }

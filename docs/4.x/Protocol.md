@@ -4192,7 +4192,9 @@ lives in `Server/Combat.cs` so both attack directions use one verified implement
     real snare is a +20 armor debuff and flash is a `blind.cast`, neither of which this server models as a
     distinct mechanic, a deliberate simplification rather than an oversight. Poison is a REAL
     damage-over-time (`Mob.PoisonUntil`/`PoisonNextTick`/`PoisonTickDam`/`PoisonOwnerId`, new fields on
-    `Shared.Mob`), ticking every 1500ms inside `World.Tick` for 1% of max HP (capped [1,1000]) — and, matching
+    `Shared.Mob`), ticking every 1500ms inside `World.Tick` for 1% of max HP (capped [1,1000]), with graphic 1
+    over the creature on each tick, for RTK's 1 + random(1500, 30000) as its creature timer counts it
+    (`World.CreatureTimerMs`, 1.5 s for each 1,000: 3 to 46.5 s, #446) — and, matching
     RTK exactly, a tick is skipped rather than allowed to land the kill (poison alone can never finish a
     mob off). **`spot_traps` (the trap-reveal spell) turned out to be a DOG/companion-pet spell**
     (`Spells.csv` `SplPthId=99`, `rtklua/Accepted/Spells/dog/spot_traps.lua`) that a player character never
