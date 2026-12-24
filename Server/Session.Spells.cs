@@ -7121,15 +7121,18 @@ public sealed partial class Session
     /// for a player who is not there, <see cref="ProposalPartnerNotOnline"/>, sent inside both monitors. The one going
     /// away reads nothing. A close that lands after this read, without the monitor, is not seen, as the wedding's rule
     /// says of itself. RTK has nothing to follow here: its Player object keeps a raw pointer to the departed
-    /// session.</para></summary>
+    /// session.</para>
+    /// <para><b>The decline is listed first</b> (#435; owner, 2026-12-23), where RTK lists the "yes" first
+    /// (propose.lua:81-85). A menu reply names no box, so a first pick already on its way to a box this question
+    /// replaces is taken as its answer, and it should decline. Only a pick of 2 engages.</para></summary>
     internal async Task PromptProposal(Session proposer, SpellDef propose)
     {
         int choice = await DlgMenu(MarriageVirtualNpc,
             $"{proposer.Snapshot().Name} proposes marriage. Do you accept?",
-            new[] { "Yes! I am madly in love.", "I must decline." });
+            new[] { "I must decline.", "Yes! I am madly in love." });
 
         string me = Snapshot().Name, them = proposer.Snapshot().Name;
-        if (choice == 1)
+        if (choice == 2)
         {
             var beloved = this;
             WithStatePair(beloved, proposer, () =>
