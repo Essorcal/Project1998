@@ -521,8 +521,11 @@ function verbs.stance_flank(ctx, row)    return arm_positional(ctx, "flank")    
 -- The creature half reuses the SAME poison engine the Rogue poison-dart trap drives (World.PoisonMob).
 --
 --   row.amount  per-tick cap, creature ("more damage per second to animals" -- MaxHp*1% per 1.5s tick)
---   row.base    random window lower bound, ms (creature)
---   row.duration        upper bound, ms -- RTK's usual 30000; Burn's window is a FIXED 75s (base = duration)
+--   row.base    random window lower bound (creature), as the script's setDuration figure
+--   row.duration        upper bound, both included -- the mage scripts' 1 + random(1500, 30000) is 1501 to 30001;
+--                 Burn's is a FIXED 75000 (base = duration). RTK's creature timer counts the figure, 1,000 off every
+--                 1.5 s and a part second as a whole one (World.CreatureTimerMs), so 30001 lasts 46.5 s and Burn
+--                 112.5 s (#446; the project owner, 2026-12-23, "As RTK, 1.5 times"). A player's window is row.pcDurMs.
 --   row.flat    > 0 swaps the creature's MaxHp*1% for a fixed per-tick amount (Burn alone works that way)
 --   row.pcDps     PLAYER damage per SECOND -- atlas 1000 read as a rate => 1500/tick. UNVERIFIED.
 --   row.pcPerTick PLAYER damage per TICK, overrides pcDps when set. The rival reading of the same
@@ -537,7 +540,7 @@ function verbs.stance_flank(ctx, row)    return arm_positional(ctx, "flank")    
 function verbs.venom(ctx, row)
   local mana = row.mana or 60
   if not ctx:enoughMana(mana) then return false end
-  if not ctx:applyVenom(row.amount or 1000, row.base or 1500, row.duration or 30000, row.flat or 0,
+  if not ctx:applyVenom(row.amount or 1000, row.base or 1501, row.duration or 30001, row.flat or 0,
                         row.pcDps or 1000, row.pcDurMs or 160000, row.pcPerTick or 0) then return false end
   ctx:debitMana(mana)
   return true

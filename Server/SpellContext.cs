@@ -277,7 +277,8 @@ public sealed class SpellContext
     public void armEnchant(double amount, double durMs = 0) => _s.LuaSetEnchant(amount);
 
     /// <summary>Apply a mob-only venom DoT (MaxHp×1% per 1.5s, per-tick clamped to <paramref name="tickCap"/>,
-    /// for 1 + random(<paramref name="lowMs"/>, <paramref name="highMs"/>) ms). False if no mob target or it's
+    /// for a figure from <paramref name="lowMs"/> to <paramref name="highMs"/> as RTK's creature timer counts it,
+    /// <c>World.CreatureTimerMs</c>: 1.5 times as long). False if no mob target or it's
     /// already venomed (a notice was sent) — the verb then spends no mana. <paramref name="flatTick"/> &gt; 0
     /// substitutes a FIXED per-tick amount for the percentage (Burn's hardcoded 1000).</summary>
     public bool applyVenom(double tickCap, double lowMs, double highMs, double flatTick = 0,

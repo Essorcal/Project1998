@@ -1285,10 +1285,14 @@ public sealed partial class World
             case "sleep": mob.Hold(now + 38000, sleep: true); break;
             case "flash": mob.Hold(now + 10000); break;       // RTK: blind.cast, simplified to a hold
             case "poison":
-                mob.PoisonUntil = now + 1 + Random.Shared.Next(1500, 30001);   // RTK: 1 + random(1500,30000) for a MOB target
-                mob.PoisonNextTick = now + 1500;
+                // RTK's figure for a creature is 1 + random(1500, 30000) (poison_dart_trap.lua:40), counted by its creature
+                // timer, and its while_cast_1500 draws graphic 1 on every beat, with the damage or without (:52-64).
+                mob.PoisonUntil = now + CreatureTimerMs(1 + Random.Shared.Next(1500, 30001));
+                mob.PoisonNextTick = now + PoisonTickMs;
                 mob.PoisonTickDam = Math.Clamp((int)(mob.MaxHp * 0.01), 1, 1000);
                 mob.PoisonOwnerId = trap.OwnerId;
+                // Under its own key, so that ending another status never stops it (Mob.EndStatus, Mob.Wake).
+                mob.SetFxRepeat(PoisonDartBeatAnim, 0, PoisonTickMs, mob.PoisonUntil, now, PoisonDartKey);
                 break;
             case "bladestorm":
             {
@@ -1314,6 +1318,9 @@ public sealed partial class World
                 break;
         }
     }
+
+    private const int PoisonDartBeatAnim = 1;                   // poison_dart_trap.lua:60, block:sendAnimation(1, 5)
+    private const string PoisonDartKey = "poison_dart_trap";    // the duration's name in RTK
 
     // ---- Geomancer's Good earth traps (RTK GoodEarthAsvTrapNpc, Spells/Subpaths/Geomancer/good_earth.lua:79-91) ----------
     // An unowned trap NPC on each open tile around the caster (Session.LuaSetTrapsAround), never drawn and never shown by
@@ -1480,8 +1487,10 @@ public sealed partial class World
     internal const int SpyTrapCastAnim = 1, TripwireBeatAnim = 34;
     private const int CreatureBeatMs = 1500;                    // RTK's creature duration timer, one 1,000 a beat
 
-    /// <summary>How long RTK's creature timer holds a setDuration <paramref name="figure"/>: 1,000 off every 1.5 s.</summary>
-    internal static int CreatureTimerMs(int figure) => figure / 1000 * CreatureBeatMs;
+    /// <summary>How long RTK's creature timer holds a setDuration <paramref name="figure"/>: 1,000 off every 1.5 s, until
+    /// nothing is left. A part second takes a whole beat: a duration of 3,001 is still running after the third
+    /// (<c>rtk/src/map/mob.c</c>, mob_duratimer: <c>duration -= 1000</c>, over when <c>duration &lt;= 0</c>).</summary>
+    internal static int CreatureTimerMs(int figure) => (figure + 999) / 1000 * CreatureBeatMs;
 
     /// <summary>Toxic spray's beat: 1% of <paramref name="baseVita"/>, rounded up as RTK's damage helper rounds
     /// (math.ceil), at least 1 and at most 1,000 (toxic_spray.lua:51-58).</summary>
@@ -1497,9 +1506,8 @@ public sealed partial class World
         {
             case ToxicSprayTrap:
             {
-                int ms = CreatureTimerMs(ToxicSprayMobFigure);
-                if (!PoisonMob(mob, ToxicSprayTickCap, ms - 1, ms - 1, trap.OwnerId, flatTick: ToxicSprayTick(mob.MaxHp),
-                               fxAnim: SpyTrapCastAnim, spellKey: ToxicSprayTrap)) return;
+                if (!PoisonMob(mob, ToxicSprayTickCap, ToxicSprayMobFigure, ToxicSprayMobFigure, trap.OwnerId,
+                               flatTick: ToxicSprayTick(mob.MaxHp), fxAnim: SpyTrapCastAnim, spellKey: ToxicSprayTrap)) return;
                 _deferredFx.Add((mapId, mob.Id, mob.X, mob.Y, SpyTrapCastAnim, 0));
                 return;
             }
@@ -2254,25 +2262,29 @@ public sealed partial class World
 
     /// <summary>Apply a venom/poison damage-over-time to a mob (RTK mage venom.lua family — the SAME engine the
     /// Rogue poison-dart trap drives, see <see cref="TriggerTrapLocked"/>'s "poison" case): ticks MaxHp*1% every
-    /// 1500ms for a random window (1 + random(<paramref name="lowMs"/>, <paramref name="highMs"/>)), the per-tick
-    /// damage clamped to [1, <paramref name="tickCap"/>] so it can never itself land the killing blow (World.Tick
-    /// only ticks while Hp > the tick amount). Returns false if the mob is already venomed (checkIfCast(venoms)).
+    /// 1500ms, the per-tick damage clamped to [1, <paramref name="tickCap"/>] so it can never itself land the
+    /// killing blow (World.Tick only ticks while Hp > the tick amount). Returns false if the mob is already venomed (checkIfCast(venoms)).
+    /// <para>How long: a figure drawn from <paramref name="lowFigure"/> to <paramref name="highFigure"/>, both included,
+    /// which are RTK's <c>setDuration</c> figures and not clock time. Its creature timer counts them
+    /// (<see cref="CreatureTimerMs"/>), so a figure of K seconds lasts 1.5 K seconds here and lands K - 1 ticks, the first
+    /// 1.5 s in and none at the end (#446; the project owner, 2026-12-23, "As RTK, 1.5 times").</para>
     /// <para><paramref name="flatTick"/> &gt; 0 replaces the proportional MaxHp*1% with a FLAT per-tick amount —
     /// RTK's Burn (Spells/NPCs/burn.lua) is the one member of this family whose while_cast deals a hardcoded
     /// 1000 rather than a percentage, and clamping a flat 1000 through <paramref name="tickCap"/> would silently
     /// weaken it against anything under 100k HP.</para></summary>
     /// <param name="fxAnim">Effect id to re-draw over the victim on every 1500ms tick, mirroring RTK's
     /// <c>while_cast_1500</c>, which calls <c>target:sendAnimation(1)</c> each time it deals damage — the
-    /// poison is meant to keep flashing for its whole window, not once at cast. 0 = no repeat (the trap
-    /// path, whose RTK script draws nothing per tick).</param>
-    public bool PoisonMob(Mob mob, int tickCap, int lowMs, int highMs, uint ownerId, int flatTick = 0,
+    /// poison is meant to keep flashing for its whole window, not once at cast. 0 = no repeat (Burn and the
+    /// weapon Venom, which have no graphic here; RTK's scripts draw 1 on each of theirs). The poison dart trap
+    /// starts its own.</param>
+    public bool PoisonMob(Mob mob, int tickCap, int lowFigure, int highFigure, uint ownerId, int flatTick = 0,
                           int fxAnim = 0, int fxSound = 0, string spellKey = "")
     {
         lock (_lock)
         {
             long now = Environment.TickCount64;
             if (mob.PoisonUntil > now) return false;                        // already venomed — RTK checkIfCast(venoms)
-            mob.PoisonUntil     = now + 1 + Random.Shared.Next(lowMs, highMs + 1);
+            mob.PoisonUntil     = now + CreatureTimerMs(Random.Shared.Next(lowFigure, highFigure + 1));
             mob.PoisonNextTick  = now + PoisonTickMs;
             mob.PoisonTickDam   = flatTick > 0 ? flatTick : Math.Clamp((int)(mob.MaxHp * 0.01), 1, tickCap);
             mob.PoisonOwnerId   = ownerId;

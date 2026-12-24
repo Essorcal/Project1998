@@ -1532,6 +1532,7 @@ public sealed partial class Session
     // mob is already venomed (checkIfCast(venoms)); the verb then spends no mana. Plays the spell's debuff fx.
     // flatTick > 0 makes each tick a FIXED amount instead of MaxHp*1% — RTK's Burn is the odd one out in this
     // family (a hardcoded 1000 per tick, see burn.lua while_cast).
+    // lowMs and highMs are the script's setDuration figures, which a creature counts at 1.5 times (World.PoisonMob).
     internal bool LuaApplyVenom(int tickCap, int lowMs, int highMs, SpellDef sp, uint? targetId, int flatTick = 0,
                                 int pcDps = 1000, int pcDurMs = 0, int pcPerTick = 0)
     {
@@ -2581,9 +2582,9 @@ public sealed partial class Session
     // the Lua gate from there, exactly as a cast does (the gate's slow path drops the monitor while it waits;
     // docs/common/Locking.md). A dead caster's runs go on, as RTK's do: its beat does not ask about the caster.
     //
-    // Times are clock time, as the venom's are (World.PoisonMob). RTK's own clock is not: mob_timer_spawns runs every
-    // 50 ms and counts a 30-step cycle, and mob_duratimer (timercheck % 20) takes 1,000 ms off a creature's duration
-    // once a cycle, every 1.5 s, so RTK's "5-20 s" lasts 7.5-30 s. Torment's verb turns each second of its roll into
+    // Times are clock time (a creature's venom is laid on by RTK's figure instead, which World.PoisonMob converts). RTK's
+    // own clock is not: mob_timer_spawns runs every 50 ms and counts a 30-step cycle, and mob_duratimer
+    // (timercheck % 20) takes 1,000 ms off a creature's duration once a cycle, every 1.5 s, so RTK's "5-20 s" lasts 7.5-30 s. Torment's verb turns each second of its roll into
     // RTK's 1.5 s (TORMENT_SECOND_MS), so it lasts 7.5-30 s here too, and it beats 4-20 times as RTK's does: one fresh
     // run in three lasts 1 s longer, so its beat at the roll's end lands (TORMENT_EARLY_STEPS).
     //
