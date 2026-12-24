@@ -62,8 +62,9 @@ namespace Server;
 /// <para><b>Two deliberate deviations from RTK,</b> both carried over from the dialog implementation and both
 /// about not losing items: (1) <b>no escrow</b> — RTK <c>pc_delitem</c>s an offered item out of your bag at
 /// offer time and <c>clif_exchange_close</c> puts it back, so an RTK crash mid-trade eats the goods. Here an
-/// offer is only a promise; <c>TransferItems</c> re-checks the sender still holds it at finalize and can only
-/// ever under-deliver. (2) <b>any offer change un-confirms both sides</b>, which RTK gets for free from escrow
+/// offer is only a promise. The finalizer asks, before anything moves, whether both sides still hold everything they
+/// offered and have room for everything they get; if not, it cancels and nothing moves (<c>HoldsOffer</c>,
+/// <c>InFullOrder</c>). (2) <b>any offer change un-confirms both sides</b>, which RTK gets for free from escrow
 /// (an escrowed offer can only grow). There is no "un-confirm" packet, and the client's own latch is not only an
 /// indicator: a window whose player has pressed OK keeps OK, the item button and the gold box disabled until it closes
 /// (4.95 <c>0x421460</c>, 5.33 <c>0x42bb40</c>; the OK press sets the flag at <c>0x42143e</c> / <c>0x42bb21</c>). So

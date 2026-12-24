@@ -5003,12 +5003,15 @@ Ported rules (`Session.TryStartTrade` / `Session.Exchange.cs`):
   flag and the transfer are one step under both sessions' monitors, and a confirm that a changed offer overtook
   on its way there is not kept: nothing moves, the exchange stays open, both windows get the ordinary
   `extra=1`, and the server logs it once.
-- **Deliberate simplification:** RTK escrows an item out of your bag the instant you offer it
-  (`pc_delitem`, restored by `clif_exchange_close`). This server does **not** — offering records a snapshot
-  (bag slot / item id / durability / custom name / amount); finalize (`TransferItems`) re-checks you still
-  actually hold that slot, and can only transfer LESS than promised (skipped silently) if you spent it
-  elsewhere mid-negotiation, never more. That keeps an interrupted trade from eating anything, at the cost
-  of one authentic behavior: an offered item is still usable until the trade closes.
+- **Deliberate difference: no escrow.** RTK takes an item out of your bag the instant you offer it (`pc_delitem`,
+  restored by `clif_exchange_close`), refuses one the other side has no room for (`clif_exchange_additem`,
+  `clif.c:14912`), and cancels a confirm the gold is short for (`clif.c:14738`). Here offering records a snapshot (bag
+  slot / item id / durability / custom name / owner / amount) and the item stays usable until the exchange closes,
+  so an interrupted exchange can eat nothing. Instead the finalize asks first (#459): both sides must still hold
+  everything they offered, in the slot it was offered from, and have room for everything they get (free slots, part-full
+  stacks, the carry cap, a purse of at most 4,294,967,295). If not, nothing moves and both read *"Exchange cancelled."*
+  The room a side's own goods free counts when the other bag can take those goods first; two full bags cannot
+  swap, as in RTK.
 - Finalizing (both sides confirm) moves gold and items in one `FinalizeTrade` call and closes both windows
   with the sub-5 `extra=0` half of the latch, carrying RTK's literal closing line, *"You exchanged, and gave
   away ownership of the items."*
