@@ -196,6 +196,51 @@ public sealed class TigerBriefingTests
     }
 
     /// <summary>
+    /// <b>A spoken script is one script too.</b> The player says "finish" to the Woodland Angel, whose Lua pays
+    /// (<c>npc_dialog.lua</c>, <c>npcs_say.WoodlandAngelNpc</c>) and then speaks. Another thread takes the Lua gate as
+    /// the payment is told to the player, so the script has to wait there with the monitor let go. Her words still come
+    /// first and the briefing after them.
+    /// <para>Red with <c>_conversationStep</c> taken out of <c>DispatchSpeech</c>.</para>
+    /// </summary>
+    [Fact]
+    public void ItDoesNotSlipIntoASpokenScriptThatIsWaiting()
+    {
+        var angel = Content.Npcs.Single(n => n.Key == "WoodlandAngelNpc");
+        var (first, _, c) = Warrior("Finisher", ch => QuestState.Over(ch, QuestState.Registry).Set("newbie_area_quest", 9));
+        Leave(first);
+        QuestState.Over(c, TigerMailQuest.QuestKey).Set(TigerMailQuest.MetClaw, 0);   // Leave ended the briefing
+        (c.Map, c.X, c.Y) = (angel.Map, angel.X, (ushort)(angel.Y + 1));
+
+        using var paid = new ManualResetEventSlim();
+        using var gateHeld = new ManualResetEventSlim();
+        var o = new RecordingOutbound($"recorder:{c.Name}:spoken");
+        var s = new Session(new PausingOutbound(o, () => SpellCastSupport.MiniTexts(o).Contains("50 experience!"), () =>
+        {
+            paid.Set();
+            Assert.True(gateHeld.Wait(Bound), "nothing took the Lua gate");
+        }), 2005, _fx.Store, _fx.World, c);
+        _fx.World.EnterMap(s, c.Map);
+        o.Clear();
+        try
+        {
+            var holder = new Thread(() =>
+            {
+                if (!paid.Wait(Bound)) return;
+                using (Session.EnterScriptGate()) { gateHeld.Set(); Thread.Sleep(Quiet); }
+            }) { IsBackground = true };
+            holder.Start();
+            OnOwnThread(() => s.Receive(Say("finish")));
+            Assert.True(holder.Join(Bound));
+            Assert.Equal(6, c.Level);
+            Assert.StartsWith("Good luck, I now leave you", Assert.Single(Boxes(o)).Text);
+
+            OnOwnThread(() => s.Receive(Next()));
+            WaitForPageOne(s, o);
+        }
+        finally { Leave(s); }
+    }
+
+    /// <summary>
     /// <b>A conversation left waiting is never dropped for the briefing</b>, whether its box is still up or was closed
     /// (the client says nothing of a close). A turn does not bring the briefing while it waits. A map change lets the
     /// conversation go, and the next turn then brings it.
@@ -338,6 +383,23 @@ public sealed class TigerBriefingTests
     // ---- harness ----------------------------------------------------------------------------------------------------
 
     private sealed record Box(uint Id, string Text);
+
+    /// <summary>A recorder that stops the sending thread once, right after the frame that makes
+    /// <paramref name="when"/> true.</summary>
+    private sealed class PausingOutbound(RecordingOutbound inner, Func<bool> when, Action pause) : IOutbound
+    {
+        private bool _done;
+        public string Remote => inner.Remote;
+        public int Capacity => inner.Capacity;
+        public int QueueDepth => inner.QueueDepth;
+        public void Close() => inner.Close();
+        public bool Send(byte[] frame)
+        {
+            bool sent = inner.Send(frame);
+            if (!_done && when()) { _done = true; pause(); }
+            return sent;
+        }
+    }
 
     /// <summary>Every 0x30 sent, in order: a text box, a menu and an input box carry their prompt at the same place.</summary>
     private static List<Box> Boxes(RecordingOutbound o) => o.BodiesOf(ServerOp.NpcDialog).Select(b =>
@@ -494,6 +556,10 @@ public sealed class TigerBriefingTests
     // ---- frames: the client's own bytes -------------------------------------------------------------------------------
 
     private static byte[] Turn() => SessionFixture.Frame(ClientOp.Turn, new byte[] { 0x01 });
+
+    /// <summary>Plain speech (0x0E): type 0, the length, the text.</summary>
+    private static byte[] Say(string text) =>
+        SessionFixture.Frame(ClientOp.Chat, new byte[] { 0, (byte)text.Length }.Concat(Encoding.ASCII.GetBytes(text)).ToArray());
 
     /// <summary>A text box's next arrow (0x3A kind 1, step 2).</summary>
     private static byte[] Next() => Reply(0x01, 0);

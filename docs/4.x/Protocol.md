@@ -720,11 +720,11 @@ entityId(u32) 00 00 00 02 00 00 00 00
 mapId(u16) width(u16) height(u16) flagA flagB nameLen name light(u16, e.g. 232=0x00E8)
 ```
 `flagA` is the render byte: **4 when the player's Weather setting is on, 5 when it is off**
-(`Server/Session.Dialog.cs:2310`), and a new character has Weather on (`Shared/Character.cs:210-212`, bit 6),
+(`Server/Session.Dialog.cs:2372`), and a new character has Weather on (`Shared/Character.cs:210-212`, bit 6),
 so most players get 4 (the `0x1F` weather block in §7.1 says why). `flagB` is the realm-centre byte, 0 or 1
-(`Server/Session.Dialog.cs:2311`; §10.5). Corrected 2026-10-24: this used to give `flagA(=05) flagB(=00)`.
+(`Server/Session.Dialog.cs:2373`; §10.5). Corrected 2026-10-24: this used to give `flagA(=05) flagB(=00)`.
 
-`nameLen` is one byte, and `SendMapInfo` writes it without a check (`Server/Session.Dialog.cs:2315`): a title
+`nameLen` is one byte, and `SendMapInfo` writes it without a check (`Server/Session.Dialog.cs:2377`): a title
 over 255 bytes would wrap it, and the byte would no longer match the name that follows. Nothing reaches that
 today. The title is the map's `map_index.csv` name with its SQL escapes undone (`Server/Content.Csv.cs:12-20`),
 at most 26 bytes in the shipped `game-data`. A map with no row gets `"Nexus"` from most callers (`MapTitle`,
@@ -1873,7 +1873,7 @@ writing). Server side, **`0x49`** (`@askpic`) makes a client re-read the file an
 the player reopening the profile editor. It is safe for the client, since the failure path still replies,
 but **the server stores the answer** like any profile save: `HandleChangeProfile` replaces the stored picture,
 clears it when `picSize = 0`, replaces the blurb with the one the answer carries
-(`Server/Session.Dialog.cs:1727-1760`) and answers with the profile-save message. So an `@askpic` on a player
+(`Server/Session.Dialog.cs:1785-1818`) and answers with the profile-save message. So an `@askpic` on a player
 with no valid file clears the picture the server held for them.
 
 Which palette the client draws the picture with is **not** pinned; the generator defaults to `Item.pal`
@@ -3632,7 +3632,7 @@ live capture (`briefs/reports/server-close-box-read-opus.md` §3.2-§3.5).
 
 **What lets go of a waiting prompt.** Since a close sends nothing, the server drops a conversation still waiting
 on the player's reply, without answering it, before any of these starts something new (`Session.DropWaitingDialog`,
-`Server/Session.Dialog.cs:707-714`):
+`Server/Session.Dialog.cs:753-761`):
 - an NPC click, F1's Central Functions menu included (`HandleClickInfo`, `:320` and `:334`);
 - speech that reaches an NPC with a speech handler in earshot, whether or not one answers (`DispatchSpeech`,
   `Server/Session.Social.cs:1060`);
@@ -3640,9 +3640,9 @@ on the player's reply, without answering it, before any of these starts somethin
   crow, Watcher and Gauntlet altar encounters (`Server/Session.Navigation.cs`).
 
 A map change lets the prompt go as well (`EnterMap`, `Server/Session.Navigation.cs:1469`), and a new prompt
-replaces it (`AwaitReply`, `Server/Session.Dialog.cs:774-781`). Dropped means the flow that awaited it never resumes:
+replaces it (`AwaitReply`, `Server/Session.Dialog.cs:826-833`). Dropped means the flow that awaited it never resumes:
 nothing after its await runs, nothing is taken or given, and nothing is thrown into it. A merchant grid's pending
-reply is a second one, and only `DropWaitingDialog` lets it go (`:712`): after any of the causes listed above, a late
+reply is a second one, and only `DropWaitingDialog` lets it go (`:759`): after any of the causes listed above, a late
 pick in a grid left behind buys or sells nothing. A map change and a new prompt clear the dialog's reply alone, so a
 grid's reply stays pending after either, and a pick from that grid still completes it and its merchant flow goes on
 (`Server/Session.Shop.cs:233-235`). RTK frees a waiting script on the same NPC click, NPC speech and
@@ -5560,7 +5560,7 @@ no-op. Four of the nine are fully decoded; five open a window whose body layout 
   `picSize(u16BE) pic[] blurbLen(u8) blurb[] 00` — byte-for-byte the packet it already sends when you save the
   profile editor, which `HandleChangeProfile` parses today. Any failure along the way still replies, with
   `picSize = 0`, so it is safe for the client; but the server stores the answer as a profile save, so a
-  `picSize = 0` answer clears the stored picture (§9.5a; `Server/Session.Dialog.cs:1727-1760`).
+  `picSize = 0` answer clears the stored picture (§9.5a; `Server/Session.Dialog.cs:1785-1818`).
 
 **`0x35` is the PAPER POPUP, not a mail reader.** Earlier notes had this wrong. Parse `0x468550` reads
 `00 width(u8) height(u8) 00 len(u16BE) text[len]` — four flag bytes then a length-prefixed message, which it

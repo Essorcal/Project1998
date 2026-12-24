@@ -388,13 +388,15 @@ All three are documented at their constants in `TigerMailQuest`; this is the sho
 nexusatlas: "The Tutor **will eventually give** warriors a quest called Tiger Essence." It is pushed the
 moment a Warrior reaches `TigerMailQuest.MinLevel` — no NPC, no click (`Session.PushTigerEssence`, fired from
 `AwardExp` after a real level-up, deliberately not from `LevelUp`, which the `@lvl`/`@class` rebuild replays
-dozens of times). The dialog goes out on the player's own entity id with the tutor's portrait read off his
+dozens of times). It waits until the action that paid the experience is over and no other box can be on the
+screen (`Session.NoOtherBoxUp`); one still waiting at a logout is due again at the next level-up. The dialog goes out on the player's own entity id with the tutor's portrait read off his
 NPCs.csv row, since he is typically a city away (`Session.DlgPush`).
 
 The tutor's click branch plays the SAME script (`TigerMailQuest.Briefing`, so they cannot drift) and exists
 for everyone the push cannot reach: characters already past the gate when this shipped, characters rebuilt by
-`@lvl`, and anyone who dismissed the push. The push fires once; the tutor repeats until you have been to
-Claw.
+`@lvl`, and anyone whose push was cut short (closed early, or lost to a logout, a map change or another box).
+The push comes once, and counts as seen only when its last page has been answered; that player the tutor does
+not brief. For everyone else he repeats it until they have been to Claw.
 
 ### Harden Armor lands on the Jade and Blood rungs only
 

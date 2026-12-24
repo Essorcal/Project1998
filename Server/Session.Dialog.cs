@@ -685,8 +685,12 @@ public sealed partial class Session
     /// (<see cref="LuaDialog"/>'s, with no button), which <see cref="DialogBusy"/> cannot see.</summary>
     private long _unansweredBoxMs;
 
-    /// <summary>Above 0 while an NPC click or a dialog reply is running its script. The monitor alone does not say
-    /// so: a script that has to wait at the Lua gate lets the monitor go in the middle (<see cref="EnterScriptGate"/>).</summary>
+    /// <summary>Above 0 while an NPC click, words an NPC hears or a dialog reply is running its script. The monitor
+    /// alone does not say so: a script that has to wait at the Lua gate lets the monitor go in the middle
+    /// (<see cref="EnterScriptGate"/>). The other ways a box starts need no count, because none of them pays
+    /// experience and then lets the monitor go before its box: an item handed to an NPC and the floor triggers pay
+    /// none, a map change sends no box, a merchant window's reply pays none, and a spell or item verb holds the gate
+    /// from its first line to its last, and the only one that pays and then speaks (Reveal fate) runs in a reply.</summary>
     private int _conversationStep;
 
     /// <summary>How long after a box was sent a step stops being one the player may have made before it reached
