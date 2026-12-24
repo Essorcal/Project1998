@@ -361,8 +361,10 @@ public sealed class DispellFlagTests
     /// flush changes nothing of either, in either order: the multiplier, its deadline and its name, Cunning's duration,
     /// reduction and stances, and the other's armour part. A player can hold Skill up with a Cunning (a Baekho cleansed by
     /// the Dog with it running, then admitted to Merchant, Ranger or Spy; or the other way about); Crossing swords with one
-    /// takes a GM. This turns round the fact that the flush ended Skill up and gave Cunning its multiplier back. Red, with
-    /// the climbing fury last, with its ladder binding not asked.</summary>
+    /// takes a GM. This turns round the fact that the flush ended Skill up and gave Cunning its multiplier back. With the
+    /// Cunning last, the fury ended as Cunning took over (#463): its armour part is gone and Crossing swords' tier 2 price,
+    /// a fifth of the vita, is paid before the flush, which takes no more. Red, with the climbing fury last, with its ladder
+    /// binding not asked.</summary>
     [Theory]
     [InlineData("skill_up_spy", 7, 0, 2, 5, true)]
     [InlineData("skill_up_spy", 7, 0, 2, 5, false)]
@@ -381,12 +383,14 @@ public sealed class DispellFlagTests
             Climb(v, "baekhos_cunning", tier);
             if (furyLast) Climb(v, fury, 2, slot: 1);
             var before = Both();
-            Assert.Equal((furyLast ? furyMult : rage, bare + ac), (before.Mult, before.Armor));
+            Assert.Equal((furyLast ? furyMult : rage, bare + (furyLast ? ac : 0)), (before.Mult, before.Armor));
+            uint vita = vc.Hp;
+            Assert.Equal(!furyLast && fury == "crossing_swords" ? 8_000u : Hp, vita);
 
             Dispell(v, SharedMap);
 
             Assert.Equal(before, Both());
-            Assert.Equal(Hp, vc.Hp);
+            Assert.Equal(vita, vc.Hp);
         }
         finally { _fx.World.LeaveMap(v, SharedMap); }
 

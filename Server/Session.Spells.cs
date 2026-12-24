@@ -1508,7 +1508,24 @@ public sealed partial class Session
     internal bool LuaOnCooldown(string key)          => OnCooldown(key, out _);
     internal void LuaSetCooldown(string key, int ms) => SetCooldown(key, ms);
     // Directly arm the rage multiplier (bypasses CastRage's "already raging" guard — Cunning sets its own tier).
-    internal void LuaSetRage(int amount, int durMs, string name)  { _rageAmount = amount; _rageUntil = Environment.TickCount64 + durMs; _rageName = name ?? ""; SendStats(); }
+    // A CLIMBING FURY STILL IN THE SLOT IS SETTLED FIRST (#463; the project owner, 2026-12-24: "Fix it, as RTK", and the same
+    // day for a fury that ran out). The slot keeps one name, and the name is what finds a climbing fury's price, so the
+    // fury is settled here, while its name is still in the slot: Skill up pays nothing and says nothing (RTK
+    // Subpaths/Spy/skill_up.lua:111-113), the priced ones pay their own ladder's price, once, and the armour part goes. Left
+    // in the slot, the tier was charged at the NEW fury's end by Chung Ryong's table, whatever fury it came from. Two casts
+    // get here with a tier up; a refused cast never does, since every verb calls ctx:rage after its last refusal:
+    //   * Baekho's cunning, over a fury that is running or has just run out. RTK gives each fury a duration of its own, so
+    //     there a priced one runs on under Cunning and pays when its own 938 s end; Cunning's own end costs nothing in
+    //     either (Subpaths/Baekho/baekhos_cunning.lua:152-161). Paid at the cast, nothing is owed afterwards for a death, a
+    //     relog or a Dispell to lose.
+    //   * A single-tier fury (stance_rage, lesser_fury), over a fury that has just run out and that no beat has settled yet.
+    //     Over a running one it is refused (ctx.rageActive).
+    internal void LuaSetRage(int amount, int durMs, string name)
+    {
+        if (_crRageTier > 0) ChungRyongRageWearOff();
+        _rageAmount = amount; _rageUntil = Environment.TickCount64 + durMs; _rageName = name ?? "";
+        SendStats();
+    }
     // Arm (on) or clear (off) a positional stance timer (backstab/flank) for durMs.
     internal void LuaStance(string name, bool on, int durMs)
     {
@@ -6289,7 +6306,9 @@ public sealed partial class Session
     private static string? RowRageLadder(string name) =>
         ClimbingFuryRow(name)?.GetValueOrDefault("category", "").Trim() is { Length: > 0 } ladder ? ladder : null;
 
-    // Called from RegenTick when the Chung Ryong fury lapses without being renewed: apply the tier's vita
+    // Called from RegenTick when the Chung Ryong fury lapses without being renewed, and from LuaSetRage and
+    // LuaSetCrRage when another cast takes the slot before that beat (Baekho's cunning takes it from a running fury
+    // too), which must be before the slot's name changes: apply the tier's vita
     // price (tier 6 leaves you at 1 vita/mana), drop the AC buff, and reset the tier. Floors at 1 — the fury
     // wearing off guts you but never outright kills.
     private void ChungRyongRageWearOff()
