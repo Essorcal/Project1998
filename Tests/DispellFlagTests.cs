@@ -206,7 +206,7 @@ public sealed class DispellFlagTests
     /// deadline and wait, one line in the buff box, through a relog too; no vita is taken at the flush, and it still charges
     /// its price, once, when it lapses by itself. An ordinary buff goes with the same flush. This turns round the fact that
     /// Crossing swords is stripped and owes nothing (the project owner's word of 2026-12-23): RTK ends all but Chung
-    /// Ryong's, which is level 1, and takes their price at once. Red for those six with the ladder binding not asked, and
+    /// Ryong's, which is level 1, and takes any price at once (Skill up has none). Red for those six with the ladder binding not asked, and
     /// for all at a tier with armour if that part is cleared with the buff list.</summary>
     [Theory]
     [MemberData(nameof(ClimbingFuries))]

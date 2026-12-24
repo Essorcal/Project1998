@@ -4111,8 +4111,8 @@ lives in `Server/Combat.cs` so both attack directions use one verified implement
     the Backstab/Flank stances. It leaves Chung Ryong's rage and Baekho's cunning (level 1) whole, the weapon
     enchant and the spell waits. Two departures from RTK, both the project owner's (#443): Propose's wait stays, and
     so does every other climbing fury (Crossing swords, Sonhi rage, Spirit of war, Skill up), which RTK ends, charging
-    its vita price at once. Player `Protection` isn't modeled (only mobs carry it), so that term is 0 for a PC
-    target — a known, minor simplification.
+    the vita price of the first three at once (Skill up has none). Player `Protection` isn't modeled (only mobs carry
+    it), so that term is 0 for a PC target — a known, minor simplification.
   - **Poet revive family** (Resurrect/Return Spirit/Ming-Ken Blessing/Death Undone, 4 spells): heals a dead/
     ghost player back to full in place, reusing the existing `ReviveAt` (Silver Thread no longer shares this
     path — as of 2026-08-06 it only warps; see §11k).
