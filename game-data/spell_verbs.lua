@@ -356,7 +356,7 @@ end
 -- Session.SwingTargets rolls it. Tier 5's "Super Sanctuary" is the 85% deduction, not a targeting change,
 -- so `four` simply stays on. (SkaDemon's mana column is rounded poet-facing guidance -- 4100/16000/42000/
 -- 130000, "be ready to spire accordingly" -- so Melalye's measured minima below are kept.)
--- (Session.FlushDurations mirrors `rage` and the tiers at which `back`, `flank` and `four` begin; change them there too.)
+-- (Session.FlushDurations mirrors the tiers at which `back`, `flank` and `four` begin; change them there too.)
 local CUNNING = {
   [1] = { mana = 3000,   rage = 4, ded = 1.00, back = false, flank = false, four = false,  --  0% reduction
           msg = "You feel your fighting skills improve." },
@@ -772,9 +772,10 @@ end
 --     cast pose and no mana. So the roll comes before the spend, and the false return keeps HandleCast's "You cast
 --     X." and pose back. No era source says a Dispell could fail at all; RTK is the only one for the line and cost.
 -- Only the target's own line, "<caster> casts X on you.", is for another player.
--- What a won roll ends is RTK's flushDuration() at level 0 (#443): the wards, potions, furies, stances, buffs and curses on
--- the target. What it leaves: a spell with a dispel level above 0 in Spells.csv (SplDispel: Chung Ryong's rage and Baekho's
--- cunning, which stay whole), Propose's wait, the spell waits and the weapon enchant. The rule is Session.FlushDurations.
+-- What a won roll ends is RTK's flushDuration() at level 0 (#443): the wards, potions, single-tier furies, stances, buffs and
+-- curses on the target. What it leaves: a spell with a dispel level above 0 in Spells.csv (SplDispel: Chung Ryong's rage and
+-- Baekho's cunning), the spell waits and the weapon enchant; and, where RTK does not, Propose's wait and every other fury
+-- bound to chungryong_rage below (the project owner). The rule is Session.FlushDurations.
 function verbs.cleanse(ctx, row)
   local cost = row.mana or 200
   if ctx.mp < cost then ctx:say("You do not have enough mana."); return false end
@@ -1443,7 +1444,8 @@ local CR_RAGE_DURATION_MS = 938000                        -- RTK `local duration
 -- Spirit of war (Chongun) are copies of RTK's Chung ryong rage, each its own script with its own lines and graphic and
 -- all three with the same numbers (RTK Spells/Subpaths/Do/crossing_swords.lua, Barbarian/sonhi_rage.lua,
 -- Chongun/spirit_of_war.lua). A SpellParams.csv row binds each to chungryong_rage and names its ladder in `category`;
--- a row with none (Chung Ryong's own) climbs CHUNG_RYONG_RAGE above exactly as it always has. The row's `duration` is
+-- a row with none (Chung Ryong's own) climbs CHUNG_RYONG_RAGE above exactly as it always has. That binding is also what
+-- makes a fury outlast a won Dispell (Session.ClimbingFuryRow; the project owner, 2026-12-23). The row's `duration` is
 -- the run, armed by the first cast only; the wait is the spell's spell_effects.csv aether, as Chung Ryong's is.
 --   * tiers: mult (the whole-swing rage), mana, and ac (an AC delta, RTK's sign: more AC is more damage taken, as
 --     Session.Items.cs's ARMOR SIGN note keeps it). rtk_rage's climb costs defence: the scripts' recast adds armor 5 a

@@ -8,7 +8,7 @@ namespace Tests;
 
 /// <summary>
 /// What a won Dispell ends and what it leaves (#443; the project owner, 2026-12-18: "As RTK, with one exception:
-/// Propose's wait is not removed.").
+/// Propose's wait is not removed."; and 2026-12-23: "All climbing furies should exempt from dispell.").
 ///
 /// <para>RTK's <c>flushDuration()</c> with no argument ends every duration whose spell has dispel level 0 or less and runs
 /// its uncast (<c>rtk/src/map/sl.c:6441-6496</c>, the test at <c>:6457</c>). The level is the Spells table's SplDispel
@@ -16,17 +16,17 @@ namespace Tests;
 /// never touched the status flags or the Sanctuary line's reduction, and ended every fury and stance, Chung Ryong's and
 /// Cunning's too. Nothing about either mistake is loud: a player stays immune, or loses a fury.</para>
 ///
-/// <para>Every fact runs a real flush: a poet's cast through the 0x0F frame (<see cref="Dispell"/>), or Reveal fate's dispel
+/// <para>The facts run a real flush: a poet's cast through the 0x0F frame (<see cref="Dispell"/>), or Reveal fate's dispel
 /// outcome (<c>Session.LuaDispelTarget</c>, as its verb calls it). Content-free maps no other class uses.</para>
 /// </summary>
 [Collection("world")]
 public sealed class DispellFlagTests
 {
-    private const ushort FlagMap = 63780, WardMap = 63781, SancMap = 63782, RageMap = 63783, SwordsMap = 63784,
+    private const ushort FlagMap = 63780, WardMap = 63781, SancMap = 63782, RageMap = 63783, SharedMap = 63784,
                          CunningMap = 63785, StanceMap = 63786, KeepMap = 63787, LineMap = 63788, FullMap = 63789,
-                         SkillUpMap = 63790;
+                         SingleMap = 63790;
     private const int TenMinutes = 600_000;
-    private const uint Mana = 400_000, Hp = 10_000;
+    private const uint Mana = 600_000, Hp = 10_000;
 
     /// <summary>What a deadline read right after it was set may have lost to a busy machine.</summary>
     private const long SlackMs = 60_000;
@@ -181,73 +181,132 @@ public sealed class DispellFlagTests
 
     // ===== the climbing furies ==================================================================================
 
-    /// <summary>Chung Ryong's rage (dispel level 1) stays whole: multiplier, tier, armour part and deadline, one line in the
-    /// buff box, through a relog too; and it still charges its wear-out price, once, when it lapses by itself. Tier 3: rage
-    /// x12, armour -5, a fifth of the vita. An ordinary buff goes with the same flush. Red with the fury ended by the flush,
-    /// or with its armour part cleared with the buff list.</summary>
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void ChungRyongsRageOutlastsAWonFlush(bool fate)
+    /// <summary>Every climbing fury, at tiers 1, 3 and 6: its whole-swing multiplier, its armour part (more is worse), the
+    /// vita left of 10,000 when the run lapses, and the line that says so.</summary>
+    public static TheoryData<string, int, int, int, int, bool> ClimbingFuries
     {
-        var (v, vOut, vc) = Player(RageMap, "chung_ryongs_rage");
+        get
+        {
+            var data = new TheoryData<string, int, int, int, int, bool>();
+            void Add(string key, params (int Tier, int Mult, int Ac, int Left)[] tiers)
+            {
+                foreach (var t in tiers)
+                    foreach (bool fate in new[] { false, true }) data.Add(key, t.Tier, t.Mult, t.Ac, t.Left, fate);
+            }
+            Add("chung_ryongs_rage", (1, 6, 0, 8_000), (3, 12, -5, 8_000), (6, 81, -50, 1));
+            foreach (var key in new[] { "crossing_swords", "sonhi_rage", "spirit_of_war" })
+                Add(key, (1, 6, 0, 8_000), (3, 12, 10, 8_000), (6, 50, 25, 1_000));
+            foreach (var key in new[] { "skill_up_merchant", "skill_up_ranger", "skill_up_spy" })
+                Add(key, (1, 6, 0, 10_000), (3, 9, 0, 10_000), (6, 14, 0, 10_000));
+            return data;
+        }
+    }
+
+    /// <summary>A climbing fury stays whole through a won Dispell and Reveal fate's outcome: multiplier, tier, armour part,
+    /// deadline and wait, one line in the buff box, through a relog too; no vita is taken at the flush, and it still charges
+    /// its price, once, when it lapses by itself. An ordinary buff goes with the same flush. This turns round the fact that
+    /// Crossing swords is stripped and owes nothing (the project owner's word of 2026-12-23): RTK ends all but Chung
+    /// Ryong's, which is level 1, and takes their price at once. Red for those six with the ladder binding not asked, and
+    /// for all at a tier with armour if that part is cleared with the buff list.</summary>
+    [Theory]
+    [MemberData(nameof(ClimbingFuries))]
+    public void AClimbingFuryOutlastsAWonFlush(string key, int tier, int mult, int ac, int left, bool fate)
+    {
+        var (v, vOut, vc) = Player(RageMap, key);
         try
         {
             int bare = v.ItemArmor;
-            Climb(v, "chung_ryongs_rage", 3);
-            long until = Tick(v, RageUntilField);
+            string name = Content.SpellByKey(key)!.Name;
+            Climb(v, key, tier);
+            Assert.Equal((mult, tier, bare + ac), (SpellCastSupport.Rage(v).Amount, v.LuaCrRageTier, v.ItemArmor));
+            long until = Tick(v, RageUntilField), wait = SpellCastSupport.AetherLeft(v, key);
+            Assert.True(wait > SlackMs);
             v.ReceiveCurse("might", 5, TenMinutes, "flush_probe", "Probe", "");
 
             Flush(v, RageMap, fate);
 
             Assert.Null(SpellCastSupport.BuffEntry(v, "flush_probe"));
             Assert.Equal(until, Tick(v, RageUntilField));
+            Assert.True(SpellCastSupport.AetherLeft(v, key) > wait - SlackMs);
+            Assert.Equal(Hp, vc.Hp);
             for (int relog = 0; relog < 2; relog++)
             {
-                Assert.Equal((12, 3, bare - 5), (SpellCastSupport.Rage(v).Amount, v.LuaCrRageTier, v.ItemArmor));
-                Assert.Single(Box(v).Split('\t'), l => l.StartsWith("Chung ryong's rage ", StringComparison.Ordinal));
+                Assert.Equal((mult, tier, bare + ac), (SpellCastSupport.Rage(v).Amount, v.LuaCrRageTier, v.ItemArmor));
+                Assert.Single(Box(v).Split('\t'), l => l.StartsWith(name + " ", StringComparison.Ordinal));
                 Relog(v);
             }
 
             vOut.Clear();
             v.WithState(() => RageUntilField.SetValue(v, Environment.TickCount64 - 1));
             for (int beat = 0; beat < 3; beat++) v.RegenTick(0, regenDue: false);
-            Assert.Equal(Hp * 8 / 10, vc.Hp);
+            Assert.Equal((uint)left, vc.Hp);
             Assert.Equal((0, bare), (v.LuaCrRageTier, v.ItemArmor));
-            Assert.Equal(new[] { "Chung Ryong's rage leaves you drained." }, SpellCastSupport.MiniTexts(vOut));
+            Assert.Equal(key == "chung_ryongs_rage" ? new[] { "Chung Ryong's rage leaves you drained." } : Array.Empty<string>(),
+                         SpellCastSupport.MiniTexts(vOut));
         }
         finally { _fx.World.LeaveMap(v, RageMap); }
     }
 
-    /// <summary>Crossing swords runs on the same tier field but is level 0: a won Dispell strips it, armour part and all, and
-    /// stripped it owes no price. Red with every climbing fury kept, or with the tier left set.</summary>
+    /// <summary>What exempts a fury is its binding to the climbing verb, so every row bound to it is covered, one added later
+    /// too: each is cast once and dispelled. Red with a list of keys that misses one.</summary>
     [Fact]
-    public void CrossingSwordsIsStrippedAndOwesNothing()
+    public void EveryFuryBoundToTheClimbingVerbOutlastsAWonDispell()
     {
-        var (v, _, vc) = Player(SwordsMap, "crossing_swords");
+        var bound = Content.SpellParams.Where(kv => kv.Value.GetValueOrDefault("verb", "") == "chungryong_rage")
+                                       .Select(kv => kv.Key).ToList();
+        Assert.True(bound.Count >= 7, $"only {bound.Count} rows are bound");
+        foreach (var key in bound)
+        {
+            var (v, _, _) = Player(RageMap, key);
+            try
+            {
+                Climb(v, key, 1);
+                var before = SpellCastSupport.Rage(v).Amount;
+                Assert.True(before > 1, $"{key} did not arm");
+                Dispell(v, RageMap);
+                Assert.True((before, 1) == (SpellCastSupport.Rage(v).Amount, v.LuaCrRageTier), $"{key} did not outlast the Dispell");
+            }
+            finally { _fx.World.LeaveMap(v, RageMap); }
+        }
+    }
+
+    /// <summary>A single-tier fury (level 0, on no ladder) still ends, the two on the lesser_fury verb as well, and stays
+    /// ended through a relog. Red with every fury kept.</summary>
+    [Theory]
+    [InlineData("tigers_fury_warrior", 3, false)]
+    [InlineData("baekhos_rage_rogue", 5, false)]
+    [InlineData("spirit_fury", 5, true)]
+    [InlineData("barbarian_rage", 3, false)]
+    [InlineData("protectors_fury", 3, false)]
+    [InlineData("golden_fist", 4, true)]
+    public void ASingleTierFuryStillEnds(string key, int mult, bool fate)
+    {
+        var (v, _, vc) = Player(SingleMap, key);
         try
         {
-            int bare = v.ItemArmor;
-            Climb(v, "crossing_swords", 3);
-            Assert.Equal((12, 3, bare + 10), (SpellCastSupport.Rage(v).Amount, v.LuaCrRageTier, v.ItemArmor));
+            Climb(v, key, 1);
+            Assert.Equal(mult, SpellCastSupport.Rage(v).Amount);
 
-            Dispell(v, SwordsMap);
+            Flush(v, SingleMap, fate);
 
-            Assert.Equal((1, 0, bare), (SpellCastSupport.Rage(v).Amount, v.LuaCrRageTier, v.ItemArmor));
-            Relog(v);
+            for (int relog = 0; relog < 2; relog++)
+            {
+                Assert.Equal((1, 0, ""), (SpellCastSupport.Rage(v).Amount, v.LuaCrRageTier, Box(v)));
+                Relog(v);
+            }
             for (int beat = 0; beat < 3; beat++) v.RegenTick(0, regenDue: false);
-            Assert.Equal((Hp, 0), (vc.Hp, v.LuaCrRageTier));
-            Assert.Equal("", Box(v));
+            Assert.Equal(Hp, vc.Hp);
         }
-        finally { _fx.World.LeaveMap(v, SwordsMap); }
+        finally { _fx.World.LeaveMap(v, SingleMap); }
     }
 
     // ===== Baekho's cunning =====================================================================================
 
     /// <summary>Baekho's cunning (level 1) stays whole at every tier: its duration, multiplier, reduction and the stances
     /// that tier grants, and no other, through a relog too. The tiers are cast, so this also holds
-    /// <c>FlushDurations</c>' copy of when each stance begins to spell_verbs.lua's CUNNING table. Red with the rage slot or
-    /// the stances ended by the flush, or with either copy moved by a tier.</summary>
+    /// <c>FlushDurations</c>' copy of when each stance begins to spell_verbs.lua's CUNNING table. The multiplier is read on
+    /// both sides of the flush, which writes none of its own. Red with the rage slot or the stances ended by the flush, or
+    /// with either copy moved by a tier.</summary>
     [Theory]
     [InlineData(1, 4, 1.00, "")]
     [InlineData(2, 5, 0.85, "back")]
@@ -260,7 +319,7 @@ public sealed class DispellFlagTests
         try
         {
             Climb(v, "baekhos_cunning", tier);
-            Assert.Equal(stances, Stances(v));   // what the cast itself grants
+            Assert.Equal((rage, stances), (SpellCastSupport.Rage(v).Amount, Stances(v)));   // what the cast itself grants
 
             Dispell(v, CunningMap);
             for (int relog = 0; relog < 2; relog++)
@@ -298,50 +357,47 @@ public sealed class DispellFlagTests
         finally { _fx.World.LeaveMap(v, StanceMap); }
     }
 
-    /// <summary>Skill up and Cunning share the rage slot, and a player can hold both: a Baekho whose Cunning still runs is
-    /// cleansed by the Dog, admitted to Merchant, Ranger or Spy, and casts Skill up, which asks for no free slot; or the
-    /// other way about. RTK keeps the two durations apart (<c>Subpaths/Spy/skill_up.lua:15</c> ends the lesser furies only,
-    /// and Cunning is not one): its flush ends Skill up (level 0) and Cunning's recast sets the multiplier again. So at every
-    /// tier, in either order, a won Dispell leaves Cunning's own multiplier on Cunning's deadline, and nothing of Skill up:
-    /// no line in the box, and no tier left to charge a price when Cunning lapses. Red without the multiplier given back
-    /// (Skill up last), or with Skill up's tier left behind (Cunning last).</summary>
+    /// <summary>A Cunning and a climbing fury share the rage slot: the last cast holds it. Both outlast a won Dispell, so the
+    /// flush changes nothing of either, in either order: the multiplier, its deadline and its name, Cunning's duration,
+    /// reduction and stances, and the other's armour part. A player can hold Skill up with a Cunning (a Baekho cleansed by
+    /// the Dog with it running, then admitted to Merchant, Ranger or Spy; or the other way about); Crossing swords with one
+    /// takes a GM. This turns round the fact that the flush ended Skill up and gave Cunning its multiplier back. Red, with
+    /// the climbing fury last, with its ladder binding not asked.</summary>
     [Theory]
-    [InlineData(1, 4, true)] [InlineData(1, 4, false)]
-    [InlineData(2, 5, true)] [InlineData(2, 5, false)]
-    [InlineData(3, 6, true)] [InlineData(3, 6, false)]
-    [InlineData(4, 7, true)] [InlineData(4, 7, false)]
-    [InlineData(5, 8, true)] [InlineData(5, 8, false)]
-    public void ASkillUpOverACunningGivesTheMultiplierBack(int tier, int rage, bool skillUpLast)
+    [InlineData("skill_up_spy", 7, 0, 2, 5, true)]
+    [InlineData("skill_up_spy", 7, 0, 2, 5, false)]
+    [InlineData("skill_up_spy", 7, 0, 5, 8, true)]
+    [InlineData("skill_up_spy", 7, 0, 5, 8, false)]
+    [InlineData("crossing_swords", 9, 5, 3, 6, true)]
+    [InlineData("crossing_swords", 9, 5, 3, 6, false)]
+    public void ACunningAndAClimbingFuryAreBothLeftAsTheyWere(string fury, int furyMult, int ac, int tier, int rage, bool furyLast)
     {
-        var (v, _, vc) = Player(SkillUpMap, "baekhos_cunning");
-        vc.Spells.Add(Content.SpellByKey("skill_up_spy")!.Id);
+        var (v, _, vc) = Player(SharedMap, "baekhos_cunning");
+        vc.Spells.Add(Content.SpellByKey(fury)!.Id);
         try
         {
-            if (!skillUpLast) Climb(v, "skill_up_spy", 2, slot: 1);
+            int bare = v.ItemArmor;
+            if (!furyLast) Climb(v, fury, 2, slot: 1);
             Climb(v, "baekhos_cunning", tier);
-            if (skillUpLast) Climb(v, "skill_up_spy", 2, slot: 1);
-            Assert.Equal(skillUpLast ? 7 : rage, SpellCastSupport.Rage(v).Amount);   // Skill up 2 is x7
+            if (furyLast) Climb(v, fury, 2, slot: 1);
+            var before = Both();
+            Assert.Equal((furyLast ? furyMult : rage, bare + ac), (before.Mult, before.Armor));
 
-            Dispell(v, SkillUpMap);
+            Dispell(v, SharedMap);
 
-            Assert.Equal(FlagUntil(v, "baekhos_cunning"), Tick(v, RageUntilField));
-            for (int relog = 0; relog < 2; relog++)
-            {
-                Assert.Equal((rage, 0), (SpellCastSupport.Rage(v).Amount, v.LuaCrRageTier));
-                Assert.Single(Box(v).Split('\t'), l => l.StartsWith("Baekho's cunning ", StringComparison.Ordinal));
-                Assert.DoesNotContain("Skill up", Box(v));
-                Relog(v);
-            }
-            v.WithState(() => RageUntilField.SetValue(v, Environment.TickCount64 - 1));
-            v.RegenTick(0, regenDue: false);
+            Assert.Equal(before, Both());
             Assert.Equal(Hp, vc.Hp);
         }
-        finally { _fx.World.LeaveMap(v, SkillUpMap); }
+        finally { _fx.World.LeaveMap(v, SharedMap); }
+
+        (int Mult, long Until, string Name, int Armor, long Cunning, double Deduction, string Stances) Both() =>
+            (SpellCastSupport.Rage(v).Amount, Tick(v, RageUntilField), v._rageName, v.ItemArmor, FlagUntil(v, "baekhos_cunning"),
+             v.EffDeduction, Stances(v));
     }
 
     // ===== what else stays ======================================================================================
 
-    /// <summary>Propose's wait stays, both halves (the owner's one exception: RTK's level for it is 0), and so do a spell
+    /// <summary>Propose's wait stays, both halves (the owner's first exception: RTK's level for it is 0), and so do a spell
     /// wait, the weapon enchant (no duration in RTK: <c>Subpaths/Chongun/harden_weapon.lua:22</c>) and any other duration
     /// whose level is above 0; stealth goes. Red without Propose's exception, or without the level read for the buff
     /// list.</summary>
@@ -383,6 +439,8 @@ public sealed class DispellFlagTests
     /// Green before and after.</summary>
     [Theory]
     [InlineData("chung_ryongs_rage")]
+    [InlineData("crossing_swords")]
+    [InlineData("skill_up_spy")]
     [InlineData("baekhos_cunning")]
     public void TheFullClearStillEndsWhatADispellLeaves(string key)
     {

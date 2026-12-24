@@ -527,10 +527,10 @@ public sealed class SpellContext
     /// <summary>Send the resolved target this spell's "&lt;caster&gt; casts &lt;name&gt; on you." (or flavor) line.</summary>
     public void   tellTarget()    => _s.LuaTellTarget(_sp);
     /// <summary>End what RTK's flushDuration ends on the resolved target: buffs, curses, wards, the Sanctuary line's
-    /// reduction, furies and stances. Chung Ryong's rage, Baekho's Cunning, Propose's wait, the spell waits and the enchant
-    /// stay (<c>Session.FlushDurations</c>). Inside the target's own monitor (<c>Session.ReceiveFlush</c>). With
-    /// <paramref name="endHolds"/>, the same section also wakes them from a Doze (the sleep and the harder next hit it
-    /// armed) and ends a venom.</summary>
+    /// reduction, single-tier furies and stances. The climbing furies (Chung Ryong's rage, Crossing swords, Skill up and the
+    /// rest), Baekho's Cunning, Propose's wait, the spell waits and the enchant stay (<c>Session.FlushDurations</c>). Inside
+    /// the target's own monitor (<c>Session.ReceiveFlush</c>). With <paramref name="endHolds"/>, the same section also wakes
+    /// them from a Doze (the sleep and the harder next hit it armed) and ends a venom.</summary>
     public void   flushTarget(bool endHolds) => _s.LuaFlushTarget(endHolds);
     /// <summary>Revive the resolved (dead) target in place at full health.</summary>
     public void   reviveTarget()  => _s.LuaReviveTarget(_sp);

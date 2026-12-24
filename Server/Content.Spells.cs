@@ -26,7 +26,7 @@ namespace Server;
 /// <see cref="Content.MarkSpellLevel"/>.
 /// <c>Dispel</c> is RTK's dispel level (SplDispel, <c>magicdb_dispel</c>): a flush of level n ends the durations whose
 /// level is at most n, and a won Dispell flushes at 0. Six rows are above 0, Chung ryong's rage and Baekho's cunning
-/// (1) among them. Read by <c>Session.FlushDurations</c>.
+/// (1) among them. Read by <c>Session.FlushDurations</c>, which also keeps two things of level 0. The figures are RTK's.
 /// </summary>
 public sealed record SpellDef(int Id, string Key, string Name, byte Type, int PathId, int Level, int Alignment, string Question, bool CanFail = false, int Mark = 0, int Dispel = 0)
 {

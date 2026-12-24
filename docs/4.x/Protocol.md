@@ -4107,10 +4107,12 @@ lives in `Server/Combat.cs` so both attack directions use one verified implement
     RTK's literal formula — target's effective armor (clamped [-60,70]) minus a will-scaled protection term,
     folded into `(120+armor)/2`, floored at 10%. Fixed 200 mana, no cooldown. `Content.IsCleanseSpell`/
     `Session.CastCleanse`/`FlushDurations` ends what RTK gives dispel level 0 (`SplDispel` in `Spells.csv`):
-    `_buffs`, the wards and other status flags, the Sanctuary line's reduction, furies, stealth, and the
-    Backstab/Flank stances. It leaves Chung Ryong's rage and Baekho's cunning (level 1) whole, the weapon enchant,
-    the spell waits, and Propose's wait (the project owner's one exception to RTK, #443). Player `Protection`
-    isn't modeled (only mobs carry it), so that term is 0 for a PC target — a known, minor simplification.
+    `_buffs`, the wards and other status flags, the Sanctuary line's reduction, single-tier furies, stealth, and
+    the Backstab/Flank stances. It leaves Chung Ryong's rage and Baekho's cunning (level 1) whole, the weapon
+    enchant and the spell waits. Two departures from RTK, both the project owner's (#443): Propose's wait stays, and
+    so does every other climbing fury (Crossing swords, Sonhi rage, Spirit of war, Skill up), which RTK ends, charging
+    its vita price at once. Player `Protection` isn't modeled (only mobs carry it), so that term is 0 for a PC
+    target — a known, minor simplification.
   - **Poet revive family** (Resurrect/Return Spirit/Ming-Ken Blessing/Death Undone, 4 spells): heals a dead/
     ghost player back to full in place, reusing the existing `ReviveAt` (Silver Thread no longer shares this
     path — as of 2026-08-06 it only warps; see §11k).
