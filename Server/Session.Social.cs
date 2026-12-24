@@ -313,6 +313,9 @@ public sealed partial class Session
     /// same target, which is the interleaving the unlocked code lost. Null outside the test host.</summary>
     internal static Action<Session>? TradeOpenProbeForTest;
 
+    /// <summary>A changed offer clears both confirms. Runs under the OFFERER's monitor only, and writes the
+    /// partner's flag too: safe because a flag is set and read only under both monitors (<see cref="ConfirmExchange"/>,
+    /// <see cref="FinalizeTradeLocked"/>), so neither can run beside this (#459).</summary>
     private static void UnconfirmBoth(Trade trade) { trade.OfferA.Confirmed = false; trade.OfferB.Confirmed = false; }
 
     private static void FinalizeTrade(Trade trade)
@@ -328,24 +331,26 @@ public sealed partial class Session
 
     private static void FinalizeTradeLocked(Trade trade, Session a, Session b)
     {
-        // Re-read under BOTH monitors (#57). The confirm that got us here checked `trade.Ended` on the way in
-        // holding only its own side's monitor, and then blocked on the pair — so a teardown running on the
-        // other side's thread (a warp, a death, a cancel, a disconnect) could have finished in that window
-        // and this would still move the goods. The check has to be inside the pair to mean anything.
+        // Read under BOTH monitors (#57): a teardown on the other side's thread (a warp, a death, a cancel, a
+        // disconnect) must not finish between this question and the goods. The confirm asks everything below in
+        // the same pair before it calls (#459); the goods do not rest on every caller having done so.
         if (trade.Ended) return;
 
         // #168: nor with a side a newer login has REPLACED. That session's row was just written by the kick and
         // the new login has loaded it (or is about to), so a finalize here moves goods the new login still holds
         // in memory: an item O gave would exist twice once the new login saves, one O received would be erased.
         // Refused before anything moves. This is the check that counts: the kick latches under the replaced
-        // side's monitor, which this pair holds, so the flag cannot change between here and FlushPair. The
-        // confirm gate asks the same question earlier for the early answer. Both sides get the line every
-        // other cancelled exchange gets; the replaced side's send is dropped on its closed connection.
+        // side's monitor, which this pair holds, so the flag cannot change between here and FlushPair. Both sides
+        // get the line every other cancelled exchange gets; the replaced side's send is dropped on its closed
+        // connection.
         if (a.IsReplaced || b.IsReplaced) { EndTrade(trade, "Exchange cancelled."); return; }
 
-        // #170: and the view, for the same reason. The confirm's own test let go of the other side's monitor before
-        // this pair was taken, and their step can land in between.
+        // #170: and the view, for the same reason.
         if (!InEachOthersView(a, b, HidePad)) { EndTrade(trade, "Exchange cancelled."); return; }
+
+        // #459: and only on offers both sides still confirm. A changed offer clears both flags under the offerer's
+        // monitor, which this pair holds. Nothing moves and the exchange stays open, as after any changed offer.
+        if (!trade.OfferA.Confirmed || !trade.OfferB.Confirmed) return;
 
         uint goldA = Math.Min(trade.OfferA.Gold, a._char.Coins);
         uint goldB = Math.Min(trade.OfferB.Gold, b._char.Coins);

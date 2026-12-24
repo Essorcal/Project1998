@@ -38,6 +38,13 @@ public sealed class Trade
     // (or is mid-close) can't reopen or re-drive a dead trade. Session.EndTrade is the only writer.
     public bool Ended;
 
+    // How many offer changes have been staged AND sent to both windows (#459). An offer handler adds one as its last
+    // step, after its rows went out, so a confirm that reads a number and finds the same one once it holds both
+    // sides' monitors was taken up with every change already on its way to the confirmer.
+    private int _offerChanges;
+    public int OfferChanges => Volatile.Read(ref _offerChanges);
+    public void NoteOfferChanged() => Interlocked.Increment(ref _offerChanges);
+
     public Trade(Session a, Session b) { A = a; B = b; }
 
     public Session Other(Session s) => ReferenceEquals(s, A) ? B : A;

@@ -4971,8 +4971,10 @@ gold(u32BE) 00` · `04 id(u32BE) 00` cancel · `05 id(u32BE) 00` confirm. Client
 
 **The client does more than it looks.** The window carries its own bag list (control 3) and gold edit box, so
 picking what to offer never touches the server — you get a `0x4a` type 1 with the slot already chosen, and
-the gold field posts a type 3 on focus-out. It also disables your own side's controls once you press OK
-(`0x421460` reads the confirm flags at `[win+0x27c..0x27e]`), and flashes a 10-second warning when the other
+the gold field posts a type 3 on focus-out. It also disables your own side's controls by the confirm flags
+(`0x421460` reads `[win+0x27c..0x27e]`; 5.33 `0x42bb40`, `[win+0x258..0x25a]`): the first `extra=1` disables the item
+button and the gold box on both windows, and pressing OK (`0x42143e`) disables OK as well until the window closes.
+Cancel stays enabled in every state. The window also flashes a 10-second warning when the other
 party's gold offer **decreases** (`0x421600`) — the stock anti-scam cue, entirely client-side.
 
 `Server/Trade.cs` holds the plain data (`Trade`: two `Session`s + two `TradeOffer`s of items/gold/confirmed;
@@ -4994,9 +4996,13 @@ Ported rules (`Session.TryStartTrade` / `Session.Exchange.cs`):
   rule: same map at the start (`clif.c:14665-14667`), and nothing in its walk.
 - Offering an item or gold **un-confirms both sides** — so a stale confirm can't sneak a changed offer
   through. RTK gets this for free from escrow (an escrowed offer can only grow) rather than resetting
-  anything explicitly. There is no "un-confirm" packet, so a window that already latched its indicator keeps
-  showing it; that is cosmetic, because completion only ever happens on the sub-5 `extra=0` the server
-  chooses to send.
+  anything explicitly. There is no "un-confirm" packet, so a player who has pressed OK keeps a window with OK
+  disabled: after a change that follows their confirm they can only press Cancel, and the two start again.
+  Completion only ever happens on the sub-5 `extra=0` the server chooses to send.
+- A confirm counts only for the offers as they stood when the server took it up (#459). The gate, the confirm
+  flag and the transfer are one step under both sessions' monitors, and a confirm that a changed offer overtook
+  on its way there is not kept: nothing moves, the exchange stays open, both windows get the ordinary
+  `extra=1`, and the server logs it once.
 - **Deliberate simplification:** RTK escrows an item out of your bag the instant you offer it
   (`pc_delitem`, restored by `clif_exchange_close`). This server does **not** — offering records a snapshot
   (bag slot / item id / durability / custom name / amount); finalize (`TransferItems`) re-checks you still
