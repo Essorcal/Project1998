@@ -57,9 +57,10 @@ public sealed class PoisonCadenceTests
         Assert.InRange(at, 299_000, 300_000);   // the loop reached the end of the window
     });
 
-    /// <summary>Every other status shares the one repeating graphic, each with its own interval: a sleep's 1,000 ms, a
-    /// curse's 1,500 ms.</summary>
+    /// <summary>Every other status shares the one repeating graphic, each with its own interval: 1,500 ms for a sleep
+    /// and a curse, and any other figure a status may bring.</summary>
     [Theory]
+    [InlineData("sleeps", 1_500)]
     [InlineData("sleeps", 1_000)]
     [InlineData("curses", 1_500)]
     public void AnyRepeatingGraphicKeepsItsOwnInterval(string category, int everyMs) => WithMob(mob =>
@@ -178,14 +179,32 @@ public sealed class PoisonCadenceTests
         Assert.False(p.Poisoned);
     });
 
-    /// <summary>A venom that brings its own gap is left alone: the gap is still a whole number of seconds of its band,
-    /// counted from the beat that fired the tick. The library venom's 1-4 s, and Toxic spray's 1 s. Red with either put on
-    /// the schedule: the gap is then short by however late the beat was.</summary>
-    [Theory]
-    [InlineData(1_000, 4_000)]
-    [InlineData(1_000, 1_000)]
-    public void AVenomWithItsOwnGapStillCountsFromTheBeat(int minMs, int maxMs) => WithPlayer((p, c) =>
+    /// <summary>Toxic spray on a player, from its own trap spring: a gap whose min equals its max is a fixed one, so its
+    /// 40 s land 39 ticks, one a second (the project owner, 2026-12-23, "Fix it, as RTK"; RTK runs its <c>while_cast</c>
+    /// from a player's 1,000 ms timer, <c>rtk/src/map/pc.c:192</c>). Red with it timed from the beat: 30.</summary>
+    [Fact]
+    public void ToxicSprayOnAPlayerTicksOnceASecond() => WithPlayer((p, c) =>
     {
+        p.SpringSpyTrap(World.ToxicSprayTrap, ownerId: 0);
+        long start = (long)NextTick.GetValue(p)! - 1_000;
+        Until.SetValue(p, start + World.ToxicSprayPcMs);   // as above: one reading of the clock for both
+        int perTick = World.ToxicSprayTick(MaxHp);
+        for (long t = Phase; t < 42_000; t += 333)
+        {
+            p.TickPoison(start + t);
+            long expected = Math.Min(t / 1_000, 39);
+            Assert.True(MaxHp - c.Hp == expected * perTick, $"at {t} ms: {(MaxHp - c.Hp) / perTick} ticks, expected {expected}");
+        }
+        Assert.False(p.Poisoned);
+    });
+
+    /// <summary>A venom whose gap is drawn from a band is left alone: each is still a whole number of seconds of the band,
+    /// counted from the beat that fired the tick. The library venom's 1-4 s. Red with it put on the schedule: the gap is
+    /// then short by however late the beat was.</summary>
+    [Fact]
+    public void AVenomWithARandomGapStillCountsFromTheBeat() => WithPlayer((p, c) =>
+    {
+        const int minMs = 1_000, maxMs = 4_000;
         long t = Venom(p, TenMinutes, minMs, maxMs);
         var seen = new HashSet<long>();
         for (int i = 1; i <= 100; i++)

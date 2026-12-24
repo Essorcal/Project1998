@@ -159,7 +159,7 @@ function verbs.arch_targetbuff(ctx, row) return apply_buff(ctx, "target", 300000
 --   kind      category   holds?  blinds?  repeats its animation?   RTK source
 --   blind     blinds       no      yes      no                     mage/blind.lua (+ dark_veil/winters_shadow/ice_glare)
 --   paralyze  paras        yes     no       no                     mage/paralyze.lua (+ spirit_leash/cold_binds/lockup), static.lua
---   sleep     sleeps       yes     no       YES, every 1s          mage/doze.lua + sleep.lua (while_cast -> sendAnimation(2))
+--   sleep     sleeps       yes     no       YES (see below)        mage/doze.lua + sleep.lua (while_cast -> sendAnimation(2))
 --   slow      slows        yes     no       no                     the leftover Debuff rows with no verb of their own
 --
 -- The category is an EXCLUSIVITY slot (RTK checkIfCast): while one runs, the same kind cannot be re-applied --
@@ -170,10 +170,14 @@ function verbs.arch_targetbuff(ctx, row) return apply_buff(ctx, "target", 300000
 -- `target.sleep = 1.3` and its `sd->sleep != 1.0f` guards have been all along: a float multiplier whose
 -- default is 1.0, doubling as the "is held" flag. Read as a bool it looks like a no-op, which is how it got
 -- missed. 1.0 = no amplification.
+--
+-- The sleep's graphic repeats at the rate RTK runs a while_cast: every 1.5 s on a creature (mobRepeatMs; its creature
+-- timer, rtk/src/map/mob.c mob_duratimer; the project owner, 2026-12-23, "1.5 s, as RTK") and every 1 s on a player
+-- (repeatMs; rtk/src/map/pc.c:192 bl_duratimer), whom only the Doze family can hold.
 local DEBUFF = {
   blind    = { cat = "blinds", hold = false, blind = true,  repeatMs = 0,    fallback = 60000, amp = 1.0 },
   paralyze = { cat = "paras",  hold = true,  blind = false, repeatMs = 0,    fallback = 20000, amp = 1.0 },
-  sleep    = { cat = "sleeps", hold = true,  blind = false, repeatMs = 1000, fallback = 10000, amp = 1.3 },
+  sleep    = { cat = "sleeps", hold = true,  blind = false, repeatMs = 1000, mobRepeatMs = 1500, fallback = 10000, amp = 1.3 },
   slow     = { cat = "slows",  hold = true,  blind = false, repeatMs = 0,    fallback = 20000, amp = 1.0 },
 }
 -- Sleep (lvl 70) amplifies harder than Doze (lvl 82) per the atlas -- 1.5x against 1.3x -- so the per-kind
@@ -243,7 +247,8 @@ function verbs.arch_debuff(ctx, row)
 
   -- holdTarget owns the boss cap, and asks canHold's questions again of the same target, in case its slot filled
   -- or it left since (a target that has left is nobody). It returns false without spending anything.
-  if not ctx:holdTarget(d.cat, dur, d.hold, d.blind, d.repeatMs) then return false end
+  local every = ctx.targetKind == "mob" and d.mobRepeatMs or d.repeatMs
+  if not ctx:holdTarget(d.cat, dur, d.hold, d.blind, every) then return false end
   local amp = AMP_BY_SPELL[ctx.spellKey] or d.amp
   if amp > 1.0 then ctx:amplify(amp, dur) end   -- the next hit on them lands harder, then the hold breaks
   ctx:debitMana(ctx.mana)
