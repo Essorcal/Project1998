@@ -257,7 +257,8 @@ public class TradeTeardownTests
     /// untouched, the "defeated" line has not been sent and nothing has been saved, because the death has only
     /// run as far as <c>_char.Mounted = false</c>.</para>
     ///
-    /// <para>The partner stands out of view rather than beside the victim, for a reason worth stating: with a
+    /// <para>The partner stands out of view rather than beside the victim (put there after the open, which needs the
+    /// two in view, #170; the leash is asked on a step or a confirm, so the trade stays), for a reason worth stating: with a
     /// peer in view, <c>Die()</c> -&gt; <c>ResyncPeers</c> -&gt; <c>ShowPlayer(peer)</c> reads that peer through
     /// <c>Snapshot()</c>, which takes the PEER's monitor and so descends — and drops — one step earlier still.
     /// That is master's behaviour too (<c>ResyncPeers</c> is untouched here), so it is not this change's to fix
@@ -270,8 +271,8 @@ public class TradeTeardownTests
         const uint StartExp = 1_000_000;
 
         // The partner is created FIRST, so it ranks BELOW the victim and the pair acquisition has to descend.
-        // It is placed far off the victim's viewport rect: see the note above about ResyncPeers.
-        var (partner, partnerOut, _) = _fx.PlayerWith("TradeRacePartner", _ => { }, RaceMap, 60, 60);
+        // It is moved far off the victim's viewport rect once the trade is open: see the note above about ResyncPeers.
+        var (partner, partnerOut, _) = _fx.PlayerWith("TradeRacePartner", _ => { }, RaceMap, 6, 10);
         var (victim, victimOut, victimChar) = _fx.PlayerWith("TradeRaceVictim", c => c.Exp = StartExp,
                                                              RaceMap, 5, 10);
         Assert.True(victim.StateRank > partner.StateRank,
@@ -279,9 +280,10 @@ public class TradeTeardownTests
 
         victimOut.Clear();
         partnerOut.Clear();
-        victim.Receive(ExchangeRequest(ExcOpen, partner.PlayerId));   // same map is the only gate TryStartTrade has
+        victim.Receive(ExchangeRequest(ExcOpen, partner.PlayerId));
         Assert.Single(victimOut.BodiesOf(ExchangeOut));
         Assert.Single(partnerOut.BodiesOf(ExchangeOut));
+        partner.WithState(() => _fx.World.SetPlayerPosition(partner, 60, 60));
         victimOut.Clear();
         partnerOut.Clear();
 
