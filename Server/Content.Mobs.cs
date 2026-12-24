@@ -465,13 +465,13 @@ public static partial class Content
     }
 
     // Prey creatures — see LoadMobFlees / MobDef.Flees. Loaded BEFORE Mobs so LoadMobs can fold the flag in.
-    private static Dictionary<string, bool> MobFleeOverrides
+    private static IReadOnlyDictionary<string, bool> MobFleeOverrides
     {
         get => _snapshotBuilder?.MobFleeOverrides ?? Snapshot.MobFleeOverrides;
         set => Builder.MobFleeOverrides = value;
     }
 
-    private static Dictionary<string, bool> MobStationaryOverrides
+    private static IReadOnlyDictionary<string, bool> MobStationaryOverrides
     {
         get => _snapshotBuilder?.MobStationaryOverrides ?? Snapshot.MobStationaryOverrides;
         set => Builder.MobStationaryOverrides = value;
