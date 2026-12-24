@@ -239,8 +239,9 @@ public class TestSeamCollectionTests
 
     /// <summary>The module initializer: it points <c>P1998_STATE</c> at the run's temp directory before any
     /// test exists, so it runs beside nothing; and the run's end (<c>EndRun</c>), after every test, beside nothing
-    /// too.</summary>
-    private static readonly HashSet<string> Exempt = new(StringComparer.Ordinal) { "TestProcessState" };
+    /// too. And the startup hook, which acts only inside the game server <c>CrashLogFlushTests</c> starts, never in a test
+    /// run's own process.</summary>
+    private static readonly HashSet<string> Exempt = new(StringComparer.Ordinal) { "TestProcessState", "StartupHook" };
 
     /// <summary>The fact the whole rule exists for. Each violation it reports names the file and line, the
     /// class, the seam, the collection the class is in and the collections it belongs in; or, for a test class

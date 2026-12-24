@@ -381,7 +381,7 @@ public sealed class MerchantSpellTests
             OnOwnThread(() =>
             {
                 uOut.Clear();
-                customer.Receive(MenuFrame(1));
+                customer.Receive(MenuFrame(2));
                 list = Grids(uOut).SingleOrDefault();
                 uOut.Clear();
                 customer.Receive(BuyPick("Steel sword (2)"));
@@ -407,7 +407,7 @@ public sealed class MerchantSpellTests
             var swordNow = uc.Inventory.Single(i => i.Slot == 4);
             var otherSword = uc.Inventory.Single(i => i.Slot == 2);
             Assert.True(fee is [{ Kind: 0x0404, Head: 2, Gfx: 71 } f] && f.Text == "How much gold will you be asking for offering your services?"
-                        && offer == $"{engraver.CharName} is offering you their engraving services for 12,345 gold. Are you willing to pay this amount?|Yes|No"
+                        && offer == $"{engraver.CharName} is offering you their engraving services for 12,345 gold. Are you willing to pay this amount?|No|Yes"
                         && list is { Head: 2, Gfx: 71 } g && g.Prompt == "What item would you like to engrave?"
                         && g.Rows.SequenceEqual(new[] { ("Steel sword", 1), ("Steel sword (2)", 1) })
                         && named is [{ Kind: 0x0404, Head: 2 } n] && n.Gfx == sword.Icon
@@ -445,7 +445,7 @@ public sealed class MerchantSpellTests
                 first.Receive(SpellCastSupport.CastFrame(0, customer.PlayerId));
                 first.Receive(InputFrame("100"));
             });
-            OnOwnThread(() => customer.Receive(MenuFrame(1)));          // the first offer's list is open
+            OnOwnThread(() => customer.Receive(MenuFrame(2)));          // the first offer's list is open
             int lists = Grids(uOut).Count;
             OnOwnThread(() =>
             {
@@ -495,11 +495,11 @@ public sealed class MerchantSpellTests
             Offer(e1, c1);
             Warp(c1, 5);
             c1Out.Clear();
-            OnOwnThread(() => c1.Receive(MenuFrame(1)));
+            OnOwnThread(() => c1.Receive(MenuFrame(2)));
             int listsAfterWarpedOffer = Grids(c1Out).Count;
             // The item list up, then a warp, then a pick.
             Offer(e2, c2);
-            OnOwnThread(() => c2.Receive(MenuFrame(1)));
+            OnOwnThread(() => c2.Receive(MenuFrame(2)));
             int listsUp = Grids(c2Out).Count;
             Warp(c2, 6);
             bool listWaiting = Pending(c2) is not null;
@@ -611,8 +611,8 @@ public sealed class MerchantSpellTests
                 e1Out.Clear();
                 e2Out.Clear();
             });
-            OnOwnThread(() => no.Receive(MenuFrame(2)));
-            OnOwnThread(() => poor.Receive(MenuFrame(1)));
+            OnOwnThread(() => no.Receive(MenuFrame(1)));
+            OnOwnThread(() => poor.Receive(MenuFrame(2)));
             Assert.True(Boxes(e1Out) is [{ Kind: 0x0001, Head: 0, Next: 0 } a] && a.Text == $"{no.CharName} has not accepted your offer."
                         && Boxes(e2Out) is [{ Kind: 0x0001, Head: 0, Next: 0 } b] && b.Text == $"{poor.CharName} is unable to afford your services."
                         && Grids(nOut).Count == 0 && Grids(pOut).Count == 0 && nc.Coins == 50_000 && pc.Coins == 999,
@@ -648,7 +648,7 @@ public sealed class MerchantSpellTests
                 });
                 OnOwnThread(() =>
                 {
-                    customer.Receive(MenuFrame(1));
+                    customer.Receive(MenuFrame(2));
                     uOut.Clear();
                     customer.Receive(BuyPick("** Old **"));
                     if (i == 0) asked = Boxes(uOut);
@@ -756,9 +756,9 @@ public sealed class MerchantSpellTests
                 engraver.Receive(InputFrame("100"));
                 offer = string.Join(" / ", Menus(eOut));
                 eOut.Clear();
-                engraver.Receive(MenuFrame(1));
+                engraver.Receive(MenuFrame(2));
             });
-            Assert.True(offer == $"{engraver.CharName} is offering you their engraving services for 100 gold. Are you willing to pay this amount?|Yes|No"
+            Assert.True(offer == $"{engraver.CharName} is offering you their engraving services for 100 gold. Are you willing to pay this amount?|No|Yes"
                         && Grids(eOut).Count == 0 && eOut.BodiesOf(ServerOp.NpcDialog).Count == 0 && ec.Coins == 50_000,
                         $"offer [{offer}], grids {Grids(eOut).Count}, dialogs after {eOut.BodiesOf(ServerOp.NpcDialog).Count}");
         }
@@ -791,7 +791,7 @@ public sealed class MerchantSpellTests
             });
             OnOwnThread(() =>
             {
-                if (stage > 2) customer.Receive(MenuFrame(1));
+                if (stage > 2) customer.Receive(MenuFrame(2));
                 if (stage > 3) customer.Receive(BuyPick("Steel sword"));
                 if (stage > 4) customer.Receive(InputFrame("Bob"));
             });
@@ -882,7 +882,7 @@ public sealed class MerchantSpellTests
                 earlier.Receive(SpellCastSupport.CastFrame(0, customer.PlayerId));
                 earlier.Receive(InputFrame("100"));
             });
-            OnOwnThread(() => customer.Receive(MenuFrame(1)));       // the earlier offer's list is open
+            OnOwnThread(() => customer.Receive(MenuFrame(2)));       // the earlier offer's list is open
             OnOwnThread(() => engraver.Receive(SpellCastSupport.CastFrame(0, customer.PlayerId)));
             uOut.Clear();
             WhileAnotherThreadHolds(run, customer, () => engraver.Receive(InputFrame("200")),
@@ -980,13 +980,13 @@ public sealed class MerchantSpellTests
                 aOffer = string.Join(" / ", Menus(aOut));
             });
             long wait = SpellCastSupport.AetherLeft(merchant, "gambling");
-            OnOwnThread(() => { mOut.Clear(); a.Receive(MenuFrame(1)); second = Boxes(mOut); });
+            OnOwnThread(() => { mOut.Clear(); a.Receive(MenuFrame(2)); second = Boxes(mOut); });
             OnOwnThread(() => { bOut.Clear(); merchant.Receive(InputFrame(b.CharName)); bOffer = string.Join(" / ", Menus(bOut)); });
-            OnOwnThread(() => { mOut.Clear(); b.Receive(MenuFrame(1)); agreed = Boxes(mOut); });
+            OnOwnThread(() => { mOut.Clear(); b.Receive(MenuFrame(2)); agreed = Boxes(mOut); });
             aOut.Clear(); bOut.Clear(); mOut.Clear();
             OnOwnThread(() => merchant.Receive(NextFrame()));
             string offer = "A merchant is willing to assist you in your gamble of 10,000 Gold. You and your opponent will each " +
-                           "put in that amount and the winner will receive double back. Do you accept?|Yes|No";
+                           "put in that amount and the winner will receive double back. Do you accept?|No|Yes";
             var coins = (ac.Coins, bc.Coins);
             bool aWon = coins == (40_000u, 20_000u) && Lines(aOut) == "You win. | 10000 gold added." && Lines(bOut) == "You lose. | 10000 gold removed.";
             bool bWon = coins == (20_000u, 40_000u) && Lines(bOut) == "You win. | 10000 gold added." && Lines(aOut) == "You lose. | 10000 gold removed.";
@@ -1072,7 +1072,7 @@ public sealed class MerchantSpellTests
                 m4.Receive(InputFrame(near.CharName));
                 m4.Receive(MenuFrame(1));
             });
-            OnOwnThread(() => near.Receive(MenuFrame(1)));
+            OnOwnThread(() => near.Receive(MenuFrame(2)));
             OnOwnThread(() => { m4Out.Clear(); m4.Receive(InputFrame(near.CharName)); });
             var again = merchants[0];
             again.outbound.Clear();
@@ -1118,12 +1118,12 @@ public sealed class MerchantSpellTests
                 }
             });
             m1Out.Clear(); m2Out.Clear();
-            OnOwnThread(() => no.Receive(MenuFrame(2)));
-            OnOwnThread(() => poor1.Receive(MenuFrame(1)));
-            OnOwnThread(() => rich.Receive(MenuFrame(1)));
+            OnOwnThread(() => no.Receive(MenuFrame(1)));
+            OnOwnThread(() => poor1.Receive(MenuFrame(2)));
+            OnOwnThread(() => rich.Receive(MenuFrame(2)));
             OnOwnThread(() => m3.Receive(InputFrame(poor2.CharName)));
             m3Out.Clear();
-            OnOwnThread(() => poor2.Receive(MenuFrame(1)));
+            OnOwnThread(() => poor2.Receive(MenuFrame(2)));
             Assert.True(m1Out.BodiesOf(ServerOp.NpcDialog).Count == 0 && m2Out.BodiesOf(ServerOp.NpcDialog).Count == 0
                         && Boxes(p1Out).Last() is { Head: 2, Next: 0 } a && a.Text == "You do not have enough gold."
                         && Boxes(p2Out).Last() is { Head: 2, Next: 0 } b && b.Text == "You do not have enough gold."
@@ -1181,7 +1181,7 @@ public sealed class MerchantSpellTests
                 merchant.Receive(MenuFrame(1));
                 offer = string.Join(" / ", Menus(mOut));
                 mOut.Clear();
-                merchant.Receive(MenuFrame(1));
+                merchant.Receive(MenuFrame(2));
             });
             Assert.True(offer.StartsWith("A merchant is willing to assist you in your gamble of 1,000 Gold.", StringComparison.Ordinal)
                         && mOut.BodiesOf(ServerOp.NpcDialog).Count == 0 && mc.Coins == 50_000,
@@ -1214,9 +1214,9 @@ public sealed class MerchantSpellTests
                 if (stage > 1) merchant.Receive(InputFrame(a.CharName));
                 if (stage > 2) merchant.Receive(MenuFrame(1));
             });
-            OnOwnThread(() => { if (stage > 3) a.Receive(MenuFrame(1)); });
+            OnOwnThread(() => { if (stage > 3) a.Receive(MenuFrame(2)); });
             OnOwnThread(() => { if (stage > 4) merchant.Receive(InputFrame(b.CharName)); });
-            OnOwnThread(() => { if (stage > 5) b.Receive(MenuFrame(1)); });
+            OnOwnThread(() => { if (stage > 5) b.Receive(MenuFrame(2)); });
             int dialogs = aOut.BodiesOf(ServerOp.NpcDialog).Count + bOut.BodiesOf(ServerOp.NpcDialog).Count + mOut.BodiesOf(ServerOp.NpcDialog).Count;
             Thread.Sleep(50);
             Assert.True(dialogs == stage                                 // one prompt per step reached: the stage's is up
@@ -1394,7 +1394,7 @@ public sealed class MerchantSpellTests
         });
         OnOwnThread(() =>
         {
-            customer.Receive(MenuFrame(1));
+            customer.Receive(MenuFrame(2));
             customer.Receive(BuyPick(row));
             customer.Receive(InputFrame(text));
         });
@@ -1409,9 +1409,9 @@ public sealed class MerchantSpellTests
             merchant.Receive(InputFrame(a.CharName));
             merchant.Receive(MenuFrame(1));
         });
-        OnOwnThread(() => a.Receive(MenuFrame(1)));
+        OnOwnThread(() => a.Receive(MenuFrame(2)));
         OnOwnThread(() => merchant.Receive(InputFrame(b.CharName)));
-        OnOwnThread(() => b.Receive(MenuFrame(1)));
+        OnOwnThread(() => b.Receive(MenuFrame(2)));
     }
 
     private static string Lines(RecordingOutbound o) => string.Join(" | ", SpellCastSupport.MiniTexts(o));

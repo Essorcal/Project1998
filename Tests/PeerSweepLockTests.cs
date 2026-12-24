@@ -155,10 +155,10 @@ public sealed class PeerSweepLockTests
 
             var ask = LastMenu(bOut, $"{p.CharName} proposes marriage. Do you accept?");
             Assert.True(ask.Held, "the proposal was opened on the beloved outside their monitor");
-            Assert.Equal(new[] { "Yes! I am madly in love.", "I must decline." }, ask.Labels);
+            Assert.Equal(new[] { "I must decline.", "Yes! I am madly in love." }, ask.Labels);
             Assert.True(b.DialogBusy);
 
-            OnOwnThread(() => b.Receive(MenuFrame(1)));
+            OnOwnThread(() => b.Receive(MenuFrame(2)));
             Assert.False(b.DialogBusy);
             b.WithState(() => Assert.True(b.HasLegend("engaged") && b.CharFiance == p.CharName && b.CharIsProposee
                                           && b.CountItem("engagement_ring") == 0, "the beloved is not engaged"));
@@ -207,7 +207,7 @@ public sealed class PeerSweepLockTests
 
             Assert.True(b.DialogBusy);
             Assert.True(LastMenu(bOut, prompt).Held);
-            OnOwnThread(() => b.Receive(MenuFrame(2)));
+            OnOwnThread(() => b.Receive(MenuFrame(1)));
             Assert.Contains($"{b.CharName} regretably must decline.", pOut.MiniTexts());
             Assert.Contains(Declined, bOut.MiniTexts());
         }
@@ -251,7 +251,7 @@ public sealed class PeerSweepLockTests
             switch (answer)
             {
                 case "decline":
-                    OnOwnThread(() => b.Receive(MenuFrame(2)));
+                    OnOwnThread(() => b.Receive(MenuFrame(1)));
                     Assert.Contains($"{b.CharName} regretably must decline.", pOut.MiniTexts());
                     Assert.Contains(Declined, bOut.MiniTexts());
                     break;
@@ -301,7 +301,7 @@ public sealed class PeerSweepLockTests
             LastMenu(bOut, $"{p.CharName} proposes marriage. Do you accept?");
             pOut.Clear();
 
-            OnOwnThread(() => b.Receive(MenuFrame(1)));
+            OnOwnThread(() => b.Receive(MenuFrame(2)));
 
             var removes = pOut.Bodies(ServerOp.RemoveSpell);
             Assert.NotEmpty(removes);
@@ -406,7 +406,7 @@ public sealed class PeerSweepLockTests
             pOut.Clear();
             bOut.Clear();
 
-            OnOwnThread(() => b.Receive(MenuFrame(1)));
+            OnOwnThread(() => b.Receive(MenuFrame(2)));
 
             // The whole outcome in one comparison, so a red run shows what the "yes" did: each player in memory, each
             // saved row, and each player's lines with whether their own monitor was held as each went out.
@@ -460,7 +460,7 @@ public sealed class PeerSweepLockTests
             pOut.Clear();
             bOut.Clear();
 
-            WhileAnotherThreadHolds(run, p, () => b.Receive(MenuFrame(1)),   // "yes": waits for the proposer's monitor
+            WhileAnotherThreadHolds(run, p, () => b.Receive(MenuFrame(2)),   // "yes": waits for the proposer's monitor
                 untouched: () =>
                 {
                     if (belovedAway) CloseConnectionMethod.Invoke(b, new object[] { "kicked" });
@@ -537,7 +537,7 @@ public sealed class PeerSweepLockTests
             {
                 p.Receive(SpellCastSupport.CastFrame(0));
                 p.Receive(InputFrame(first == "declined" ? b.CharName : ""));
-                if (first == "declined") b.Receive(MenuFrame(2));
+                if (first == "declined") b.Receive(MenuFrame(1));
             });
             long left = SpellCastSupport.AetherLeft(p, Propose.Key);
             Assert.False(p.DialogBusy || b.DialogBusy, "a box is still up after the first proposal");
@@ -593,7 +593,7 @@ public sealed class PeerSweepLockTests
             {
                 p.Receive(SpellCastSupport.CastFrame(0));
                 p.Receive(InputFrame(b.CharName));
-                b.Receive(MenuFrame(2));
+                b.Receive(MenuFrame(1));
             });
             long armed = ProposeDurationLeft(p);
             OnOwnThread(() => p.WithState(() => TearDown.Invoke(p, null)));   // the logout: off the map, the row saved
@@ -717,7 +717,7 @@ public sealed class PeerSweepLockTests
             else committed.WithState(() => committed.AddLegend($"Married to {x.CharName} ({Character.GameDate})", "married", 6, 1));
             pOut.Clear(); bOut.Clear();
 
-            OnOwnThread(() => b.Receive(MenuFrame(1)));
+            OnOwnThread(() => b.Receive(MenuFrame(2)));
 
             // Nobody engaged to the other, and the "yes" cost nothing.
             p.WithState(() => Assert.True(p.CharFiance != b.CharName && p.KnowsSpellId(Propose.Id),
@@ -771,9 +771,9 @@ public sealed class PeerSweepLockTests
             });
             LastMenu(secondOut, $"{p.CharName} proposes marriage. Do you accept?");
 
-            OnOwnThread(() => second.Receive(MenuFrame(1)));
+            OnOwnThread(() => second.Receive(MenuFrame(2)));
             firstOut.Clear(); pOut.Clear();
-            OnOwnThread(() => first.Receive(MenuFrame(1)));
+            OnOwnThread(() => first.Receive(MenuFrame(2)));
 
             p.WithState(() => Assert.True(p.CharFiance == second.CharName, $"the proposer's fiance is '{p.CharFiance}'"));
             first.WithState(() => Assert.True(!first.HasLegend("engaged") && first.CountItem("engagement_ring") == 1,
@@ -843,7 +843,7 @@ public sealed class PeerSweepLockTests
                 {
                     var t = new Thread(() =>
                     {
-                        try { go.Wait(); a.Receive(MenuFrame(1)); }
+                        try { go.Wait(); a.Receive(MenuFrame(2)); }
                         catch (Exception e) { fault = e; }
                     }) { IsBackground = true };
                     t.Start();
@@ -872,7 +872,7 @@ public sealed class PeerSweepLockTests
     private const int YesRaceRounds = 40;
 
     /// <summary>What the swap could do to a player. The beloved is in a conversation of their own and has just picked
-    /// "Yes" in it; their read loop is handling that pick (a third thread holds their monitor, as <c>Handle</c> does)
+    /// "No" in it; their read loop is handling that pick (a third thread holds their monitor, as <c>Handle</c> does)
     /// when a proposal arrives. The pick answers the beloved's own menu, and the proposal opens after it and waits for
     /// an answer of its own, in both orders.
     /// <para>Red on 3690542 in both builds: the proposal replaced the pending reply in the middle of the handler, the
@@ -908,8 +908,8 @@ public sealed class PeerSweepLockTests
             WhileAnotherThreadHolds(run, b, () => p.WithState(() => _ = b.PromptProposal(p, Propose)),
                 untouched: () =>
                 {
-                    b.Receive(MenuFrame(1));   // the pick being handled: "Yes" on the beloved's own menu
-                    ownAnswered = own!.IsCompleted && own.Result == 1;
+                    b.Receive(MenuFrame(2));   // the pick being handled: "No" on their own menu, the proposal's "yes" if stolen
+                    ownAnswered = own!.IsCompleted && own.Result == 2;
                     engaged = b.HasLegend("engaged");
                     return ownAnswered && !engaged;
                 });
@@ -922,7 +922,7 @@ public sealed class PeerSweepLockTests
             b.WithState(() => Assert.False(b.HasLegend("engaged") || b.CharFiance.Length > 0, "the beloved was engaged"));
             Assert.True(b.DialogBusy, "the proposal is not waiting for its own answer");
             Assert.True(LastMenu(bOut, prompt).Held);
-            OnOwnThread(() => b.Receive(MenuFrame(2)));
+            OnOwnThread(() => b.Receive(MenuFrame(1)));
             Assert.Contains(Declined, bOut.MiniTexts());
         }
         finally
@@ -956,7 +956,7 @@ public sealed class PeerSweepLockTests
             Assert.True(offer.Held, "the offer was opened on the protégé outside their monitor");
             Assert.True(t.DialogBusy);
 
-            OnOwnThread(() => t.Receive(MenuFrame(1)));
+            OnOwnThread(() => t.Receive(MenuFrame(2)));
             t.WithState(() =>
             {
                 Assert.Equal(m.CharName, t.Quest(Mentorship.Key).GetText(Mentorship.MentorSlot));
@@ -1001,7 +1001,7 @@ public sealed class PeerSweepLockTests
             AssertWaited(run, "the offer", "the protégé's prompt was opened while another thread held their monitor");
 
             Assert.True(t.DialogBusy);
-            OnOwnThread(() => t.Receive(MenuFrame(2)));
+            OnOwnThread(() => t.Receive(MenuFrame(1)));
             Assert.Contains($"{t.CharName} regretably must decline.", mOut.MiniTexts());
         }
         finally
@@ -1107,9 +1107,9 @@ public sealed class PeerSweepLockTests
                     if (!ReferenceEquals(DlgReplyField.GetValue(self), before)) Interlocked.Increment(ref torn);
                 });
                 self.WithState(() => _ = other.PromptProposal(self, Propose));
-                self.Receive(MenuFrame(2));
+                self.Receive(MenuFrame(1));
                 self.WithState(() => _ = other.PromptMentorship(self));
-                self.Receive(MenuFrame(2));
+                self.Receive(MenuFrame(1));
                 Step(self, other, PromptRaceMap);
                 race.Progress.Bump();
             }

@@ -159,7 +159,7 @@ function verbs.arch_targetbuff(ctx, row) return apply_buff(ctx, "target", 300000
 --   kind      category   holds?  blinds?  repeats its animation?   RTK source
 --   blind     blinds       no      yes      no                     mage/blind.lua (+ dark_veil/winters_shadow/ice_glare)
 --   paralyze  paras        yes     no       no                     mage/paralyze.lua (+ spirit_leash/cold_binds/lockup), static.lua
---   sleep     sleeps       yes     no       YES, every 1s          mage/doze.lua + sleep.lua (while_cast -> sendAnimation(2))
+--   sleep     sleeps       yes     no       YES (see below)        mage/doze.lua + sleep.lua (while_cast -> sendAnimation(2))
 --   slow      slows        yes     no       no                     the leftover Debuff rows with no verb of their own
 --
 -- The category is an EXCLUSIVITY slot (RTK checkIfCast): while one runs, the same kind cannot be re-applied --
@@ -170,10 +170,15 @@ function verbs.arch_targetbuff(ctx, row) return apply_buff(ctx, "target", 300000
 -- `target.sleep = 1.3` and its `sd->sleep != 1.0f` guards have been all along: a float multiplier whose
 -- default is 1.0, doubling as the "is held" flag. Read as a bool it looks like a no-op, which is how it got
 -- missed. 1.0 = no amplification.
+--
+-- The sleep's graphic repeats every 1.5 s on a creature (mobRepeatMs), the rate RTK's creature timer runs a while_cast
+-- (rtk/src/map/mob.c mob_duratimer; the project owner, 2026-12-23, "1.5 s, as RTK"). On a player, whom only the Doze
+-- family can hold, repeatMs is set to RTK's 1 s (rtk/src/map/pc.c:192 bl_duratimer), but Session.TickSleep times each
+-- redraw from the heartbeat that drew the last one, so at 333 ms a beat it comes about every 1.33 s.
 local DEBUFF = {
   blind    = { cat = "blinds", hold = false, blind = true,  repeatMs = 0,    fallback = 60000, amp = 1.0 },
   paralyze = { cat = "paras",  hold = true,  blind = false, repeatMs = 0,    fallback = 20000, amp = 1.0 },
-  sleep    = { cat = "sleeps", hold = true,  blind = false, repeatMs = 1000, fallback = 10000, amp = 1.3 },
+  sleep    = { cat = "sleeps", hold = true,  blind = false, repeatMs = 1000, mobRepeatMs = 1500, fallback = 10000, amp = 1.3 },
   slow     = { cat = "slows",  hold = true,  blind = false, repeatMs = 0,    fallback = 20000, amp = 1.0 },
 }
 -- Sleep (lvl 70) amplifies harder than Doze (lvl 82) per the atlas -- 1.5x against 1.3x -- so the per-kind
@@ -243,7 +248,8 @@ function verbs.arch_debuff(ctx, row)
 
   -- holdTarget owns the boss cap, and asks canHold's questions again of the same target, in case its slot filled
   -- or it left since (a target that has left is nobody). It returns false without spending anything.
-  if not ctx:holdTarget(d.cat, dur, d.hold, d.blind, d.repeatMs) then return false end
+  local every = ctx.targetKind == "mob" and d.mobRepeatMs or d.repeatMs
+  if not ctx:holdTarget(d.cat, dur, d.hold, d.blind, every) then return false end
   local amp = AMP_BY_SPELL[ctx.spellKey] or d.amp
   if amp > 1.0 then ctx:amplify(amp, dur) end   -- the next hit on them lands harder, then the hold breaks
   ctx:debitMana(ctx.mana)
@@ -356,6 +362,7 @@ end
 -- Session.SwingTargets rolls it. Tier 5's "Super Sanctuary" is the 85% deduction, not a targeting change,
 -- so `four` simply stays on. (SkaDemon's mana column is rounded poet-facing guidance -- 4100/16000/42000/
 -- 130000, "be ready to spire accordingly" -- so Melalye's measured minima below are kept.)
+-- (Session.FlushDurations mirrors the tiers at which `back`, `flank` and `four` begin; change them there too.)
 local CUNNING = {
   [1] = { mana = 3000,   rage = 4, ded = 1.00, back = false, flank = false, four = false,  --  0% reduction
           msg = "You feel your fighting skills improve." },
@@ -771,6 +778,10 @@ end
 --     cast pose and no mana. So the roll comes before the spend, and the false return keeps HandleCast's "You cast
 --     X." and pose back. No era source says a Dispell could fail at all; RTK is the only one for the line and cost.
 -- Only the target's own line, "<caster> casts X on you.", is for another player.
+-- What a won roll ends is RTK's flushDuration() at level 0 (#443): the wards, potions, single-tier furies, stances, buffs and
+-- curses on the target. What it leaves: a spell with a dispel level above 0 in Spells.csv (SplDispel: Chung Ryong's rage and
+-- Baekho's cunning), the spell waits and the weapon enchant; and, where RTK does not, Propose's wait and every other fury
+-- bound to chungryong_rage below (the project owner). The rule is Session.FlushDurations.
 function verbs.cleanse(ctx, row)
   local cost = row.mana or 200
   if ctx.mp < cost then ctx:say("You do not have enough mana."); return false end
@@ -1197,6 +1208,7 @@ end
 -- wait is, so it also survives a relog and runs down only while the proposer is logged in. A death or @dispel clears
 -- the duration (they clear every status flag) but not the aether, so the aether half holds the 20 minutes across a
 -- death and a relog together; and since it runs only while logged in, it is the half that decides how long the wait is.
+-- A won Dispell clears neither half (#443, the project owner's one exception to RTK's flush).
 local PROPOSE_AETHER = 1200000
 function verbs.propose(ctx, row)
   if ctx:onCooldown(ctx.spellKey) or ctx:hasDuration(ctx.spellKey) then
@@ -1438,7 +1450,8 @@ local CR_RAGE_DURATION_MS = 938000                        -- RTK `local duration
 -- Spirit of war (Chongun) are copies of RTK's Chung ryong rage, each its own script with its own lines and graphic and
 -- all three with the same numbers (RTK Spells/Subpaths/Do/crossing_swords.lua, Barbarian/sonhi_rage.lua,
 -- Chongun/spirit_of_war.lua). A SpellParams.csv row binds each to chungryong_rage and names its ladder in `category`;
--- a row with none (Chung Ryong's own) climbs CHUNG_RYONG_RAGE above exactly as it always has. The row's `duration` is
+-- a row with none (Chung Ryong's own) climbs CHUNG_RYONG_RAGE above exactly as it always has. That binding is also what
+-- makes a fury outlast a won Dispell (Session.ClimbingFuryRow; the project owner, 2026-12-23). The row's `duration` is
 -- the run, armed by the first cast only; the wait is the spell's spell_effects.csv aether, as Chung Ryong's is.
 --   * tiers: mult (the whole-swing rage), mana, and ac (an AC delta, RTK's sign: more AC is more damage taken, as
 --     Session.Items.cs's ARMOR SIGN note keeps it). rtk_rage's climb costs defence: the scripts' recast adds armor 5 a
@@ -3385,6 +3398,9 @@ end
 --     flow ends there, with the scripts' own lines where they check (Engrave's "That character is no longer online.",
 --     Gambling's "One of the parties logged."), and no gold or item moves. RTK's objects keep a raw pointer to the
 --     departed session (rtk/src/map/sl.c, typel_pushinst), which Gambling's own nil test can never catch.
+--   * Engrave's offer and Gambling's two list No before Yes (the project owner, 2026-12-23), where RTK lists Yes first
+--     (engrave.lua:31-35, gambling.lua:67-71 and :130-134): the 4.95 client's menu reply names no box, so a first pick
+--     already on its way to a box the offer replaces is taken as the answer, and it should decline (as Reveal fate).
 --   * RTK's popUp is the 0x0A message box of type 8, which this server has never shown on the 4.95 client; here it is
 --     the box with no button every spell box here uses, with no portrait (ctx:popUp, popUpNamed).
 --   * Engrave's item list tells two rows of one name apart as the bank's list does, "<name> (2)": the window answers
@@ -3510,7 +3526,7 @@ end
 -- box "You must enter a positive number."; an empty answer ends it silently (RTK's nil < 1 raises). Each ends it, as the
 -- script stops there. Aimed at a creature, nothing more. Then the customer, found again by name (gone: nothing more),
 -- has their waiting conversation dropped and is asked in their own box, "<engraver> is offering you their engraving
--- services for <fee> gold. Are you willing to pay this amount?", Yes or No. Asked of the engraver themselves, the box
+-- services for <fee> gold. Are you willing to pay this amount?", No then Yes. Asked of the engraver themselves, the box
 -- shows and its answer does nothing: RTK's own script drops it (its freeAsync on the caster, then its end).
 function verbs.engrave_fee(ctx, row)
   local typed = ctx.answer
@@ -3520,7 +3536,7 @@ function verbs.engrave_fee(ctx, row)
   if cost < 1 then ctx:dialog("You must enter a positive number.", 0, 0, ENGRAVE_ICON); return false end
   if ctx.carried == "" or not ctx:pcTargetNamed(ctx.carried) then return false end
   local nextStep = ctx.targetIsSelf and "" or "engrave_offer"
-  ctx:menuTarget(engrave_offer_text(ctx.name, cost), "Yes|No", nextStep, ctx.name .. "|" .. string.format("%.0f", cost),
+  ctx:menuTarget(engrave_offer_text(ctx.name, cost), "No|Yes", nextStep, ctx.name .. "|" .. string.format("%.0f", cost),
                  ENGRAVE_ICON)
   return true
 end
@@ -3670,13 +3686,13 @@ function verbs.gambling_first(ctx, row)
 end
 
 -- The wager: the first gambler, found again by name (gone: nothing more), has their waiting conversation dropped and
--- reads the offer in their own box, Yes or No. The merchant named as the gambler: the box shows and its answer does
+-- reads the offer in their own box, No then Yes. The merchant named as the gambler: the box shows and its answer does
 -- nothing (RTK's own script drops it).
 function verbs.gambling_wager(ctx, row)
   local amount = GAMBLE_AMOUNTS[ctx.answer]
   if amount == nil or not ctx:pcTargetNamed(ctx.carried) then return false end
   local nextStep = ctx.targetIsSelf and "" or "gambling_accept"
-  ctx:menuTarget(gamble_offer_text(amount), "Yes|No", nextStep, ctx.name .. "|" .. string.format("%d", amount), GAMBLE_ICON)
+  ctx:menuTarget(gamble_offer_text(amount), "No|Yes", nextStep, ctx.name .. "|" .. string.format("%d", amount), GAMBLE_ICON)
   return true
 end
 
@@ -3697,7 +3713,7 @@ end
 
 -- The second gambler named, on the merchant's session: the typed gambler's refusals, and the first gambler again, "The
 -- person cannot gamble against themselves."; then the second gambler has their waiting conversation dropped and reads
--- the offer in their own box (the merchant named: the box, and nothing on its answer, as above).
+-- the offer in their own box, No then Yes (the merchant named: the box, and nothing on its answer, as above).
 function verbs.gambling_second(ctx, row)
   local first, amount = string.match(ctx.carried, "^([^|]*)|([^|]*)$")
   amount = tonumber(amount)
@@ -3708,7 +3724,7 @@ function verbs.gambling_second(ctx, row)
     return false
   end
   local nextStep = ctx.targetIsSelf and "" or "gambling_accept2"
-  ctx:menuTarget(gamble_offer_text(amount), "Yes|No", nextStep,
+  ctx:menuTarget(gamble_offer_text(amount), "No|Yes", nextStep,
                  first .. "|" .. ctx.name .. "|" .. string.format("%d", amount), GAMBLE_ICON)
   return true
 end
@@ -4192,9 +4208,8 @@ local FATE_FRIENDS = "needs_to_work_on_relationships|proven_to_be_good_friend"
 local FATE_MARRIAGES = "married_for_items|married_for_power|married_for_money|married_for_love"
 local FATE_CREATIVE_MS = 28800000                                 -- setDuration("creative", 28800000): 8 hours
 local FATE_DISPEL_ANIM, FATE_DISPEL_SOUND = 10, 34                -- Spells/NPCs/dispell.lua: sendAnimation(10), playSound(34)
--- The dispel's flushDuration() ends every duration of dispel level 0 or less, this spell's own "creative" among them;
--- here "creative" is a status flag the shared flush leaves, so the outcome names it (#431's review, F1).
-local FATE_DISPEL_ENDS = "creative"
+-- The dispel's flushDuration() ends every duration of dispel level 0 or less, this spell's own "creative" among them; the
+-- shared flush does the same (#443), so the outcome names nothing.
 local FATE_EXP = 0.25                                             -- below 99: a quarter of the level's span, both ways
 local FATE_EXP_TOP_GAIN, FATE_EXP_TOP_LOSS = 0.25, 0.5            -- at 99: of everything held (:187, :206)
 local function fate_marriage(text, key) return function(ctx) return ctx:legendTarget(FATE_MARRIAGES, key, text, 6, 1) end end
@@ -4205,7 +4220,7 @@ local FATE_OUTCOME = {
   ["You feel that people do not notice you."] = function(ctx) return ctx:targetArmorColor(0) end,
   ["You feel creative."] = function(ctx) return ctx:targetDuration("creative", FATE_CREATIVE_MS) end,
   ["You lose your train of thought and fail to be creative."] =
-    function(ctx) return ctx:dispelTarget(FATE_DISPEL_ANIM, FATE_DISPEL_SOUND, FATE_DISPEL_ENDS) end,
+    function(ctx) return ctx:dispelTarget(FATE_DISPEL_ANIM, FATE_DISPEL_SOUND) end,
   ["Your coinpurse feels heavier."] = function(ctx) return ctx:targetGold(10000, "10,000 gold added.") end,
   ["Your coinpurse feels lighter."] = function(ctx) return ctx:targetGold(-10000, "10,000 gold removed.") end,
   ["The gods smile upon you."] = function(ctx) return ctx:addTargetKarma(0.25) end,

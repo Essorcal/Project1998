@@ -3449,13 +3449,19 @@ resolves the book icon internally, so no icon-id mapping pass is needed on the s
 
 **Slot cap:** the client's book array size is unconfirmed for 4.95; RTK 7.x uses 52 (`MAX_SPELLS`). The grant
 caps at 52 (env `P1998_SPELLBOOK_CAP`) so an over-long teach can't overrun the client array — raise once a live
-test confirms the real limit. The cap no longer bites: the mark gate and the ladder collapse below put every
-playable path between **1 and 51** entries at every reachable rank and alignment (1 is Peasant, which owns
-only Soothe). Worst case is a Hyun moo at Sam san — "Guardian" — at **51 of 52**, one slot of headroom, with
-the Dog spells and every Sage rung. Since the aligned Sam san rows (2026-10-24) that is every alignment, not only
-the unaligned one (an aligned Guardian held 48 before them, lacking three Poet families); re-measured by
-`Tests/SamSanAlignedRowTests.cs`'s book-size guard, which fails above the cap and writes the worst case to the
-test output. Anything added to the Poet list, or a `Content.MaxMark` raised to Sa san, needs this re-measured.
+test confirms the real limit. The mark gate and the ladder collapse below put every playable path's own set
+between **1 and 52** entries at every rank up to Sam san and every alignment (1 is Peasant, which owns only
+Soothe). Worst case is a Hyun moo at Sam san ("Guardian") at **52 of 52**, no headroom, with the Dog spells and
+every Sage rung, at every alignment. It was 51 until a rebuilt Poet kept Lay hands beside Fortify (#115).
+The cap does bite for a PC-subpath member who holds every spell their teacher sells: those come on top of the set
+(`Content.KeepHeldSubpathSpells`), and at Ee san or Sam san some are owed more than 52. The most, with every Sage
+rung: Druid 54 at Ee san and 58 at Sam san, Monk 53 and 57, Geomancer 55 and Muse 53 at Sam san. The rebuild then
+keeps every spell the book held and leaves out the last of those it did not. No path is owed more than 52 at Il san
+or below.
+`Tests/SamSanAlignedRowTests.cs`'s book-size guard measures the sets, fails above the cap and writes the worst case
+to the test output; `Tests/SubpathTeacherTests.cs`'s `TheMostAMemberCanHoldTodayFitsTheBook` writes what each PC
+subpath is owed. Anything added to the Poet list now passes the cap for a Guardian, and that or a `Content.MaxMark`
+raised to Sa san needs this re-measured.
 
 **Ability ladders (`Content.LadderRungs` → `RespecSpellSet`).** Mage learns nine single-target zaps that differ
 only in magnitude (Thunder Bolt → Spark → Singe → Ignite → Ion → Impact → Call Lightning → Stormstrike →
@@ -3648,7 +3654,11 @@ grid's reply stays pending after either, and a pick from that grid still complet
 (`Server/Session.Shop.cs:233-235`). RTK frees a waiting script on the same NPC click, NPC speech and
 floor-NPC step (`sl_async_freeco`); its scripted tiles and map-entry scripts instead stay silent while a script
 waits, where ours drop the conversation and fire. Not changed: a reply still answers whichever prompt is pending,
-since its echoed entity id is not matched to the box it came from.
+since its echoed entity id is not matched to the box it came from. So a pick already on its way to one box can answer a
+question another player has just put in its place. Engrave's and Gambling's offers, Propose, the mentorship offer and
+Reveal fate therefore list the declining option first, so that a stray first pick declines (RTK lists the accepting one
+first in all but Reveal fate, whose question it does not have); a stray second pick still accepts. The wedding's
+question to the fiancé keeps "I do" first, and Engrave's naming-policy question to the engraver keeps "Yes" first.
 
 ### Server-side design — async dialog + composable abilities
 
@@ -4103,12 +4113,16 @@ lives in `Server/Combat.cs` so both attack directions use one verified implement
     `CastManaBattery` (Invoke/Spirit's Power/Life Force/Gather Magic) — that's a different, self-only
     HP↔MP-conversion mechanic; these are direct two-player MP transfers with no HP cost at all.
   - **Poet cleanse family** (Dispell/Remove Magic/Return Natural/Restore Balance, 4 spells): a chance-based
-    FULL buff/debuff wipe (RTK `flushDuration`) on a targeted player (self-castable too). Success chance is
+    buff/debuff wipe (RTK `flushDuration`) on a targeted player (self-castable too). Success chance is
     RTK's literal formula — target's effective armor (clamped [-60,70]) minus a will-scaled protection term,
     folded into `(120+armor)/2`, floored at 10%. Fixed 200 mana, no cooldown. `Content.IsCleanseSpell`/
-    `Session.CastCleanse`/`FlushDurations` (clears `_buffs`, rage, stealth, AND the Backstab/Flank stances —
-    RTK's wipe is total). Player `Protection` isn't modeled (only mobs carry it), so that term is 0 for a PC
-    target — a known, minor simplification.
+    `Session.CastCleanse`/`FlushDurations` ends what RTK gives dispel level 0 (`SplDispel` in `Spells.csv`):
+    `_buffs`, the wards and other status flags, the Sanctuary line's reduction, single-tier furies, stealth, and
+    the Backstab/Flank stances. It leaves Chung Ryong's rage and Baekho's cunning (level 1) whole, the weapon
+    enchant and the spell waits. Two departures from RTK, both the project owner's (#443): Propose's wait stays, and
+    so does every other climbing fury (Crossing swords, Sonhi rage, Spirit of war, Skill up), which RTK ends, charging
+    the vita price of the first three at once (Skill up has none). Player `Protection` isn't modeled (only mobs carry
+    it), so that term is 0 for a PC target — a known, minor simplification.
   - **Poet revive family** (Resurrect/Return Spirit/Ming-Ken Blessing/Death Undone, 4 spells): heals a dead/
     ghost player back to full in place, reusing the existing `ReviveAt` (Silver Thread no longer shares this
     path — as of 2026-08-06 it only warps; see §11k).
@@ -4972,6 +4986,12 @@ Ported rules (`Session.TryStartTrade` / `Session.Exchange.cs`):
   same map, and not already in another trade — any failure replies with the client's own literal *"That
   person refuses to exchange with you."* Exchanging with yourself gets RTK's line for it, *"You move your
   items from one hand to another, but quickly get bored."*
+- **Not ported, this server's own rule (#170):** an exchange opens only when each player is inside the other's
+  17×15 view (up to 8 tiles across, 7 up or down in open ground), else the same refusal, and ends with
+  *"Exchange cancelled."* on both sides once either is outside the other's drawn 19×17 (10 across, or 9 up or
+  down). Checked after each accepted step by either player and at each confirm. The view is the one that follows
+  the player, so a camera locked with F4 makes no difference (`Session.InEachOthersView`). RTK has no distance
+  rule: same map at the start (`clif.c:14665-14667`), and nothing in its walk.
 - Offering an item or gold **un-confirms both sides** — so a stale confirm can't sneak a changed offer
   through. RTK gets this for free from escrow (an escrowed offer can only grow) rather than resetting
   anything explicitly. There is no "un-confirm" packet, so a window that already latched its indicator keeps

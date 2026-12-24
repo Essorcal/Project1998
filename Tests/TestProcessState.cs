@@ -34,6 +34,10 @@ internal static class TestProcessState
     [ModuleInitializer]
     internal static void Initialize()
     {
+        // A game server with this assembly loaded into it (StartupHook), not a test run: it has its own state folder, and
+        // a scratch folder made here would outlive it, since a crash runs no exit hook.
+        if (StartupHook.InChild) return;
+
         ProductionDatabasePath = Path.Combine(RepoPaths.Root(), "state", "project1998.db");
         ProductionDatabaseExisted = File.Exists(ProductionDatabasePath);
         if (ProductionDatabaseExisted)

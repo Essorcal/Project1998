@@ -107,7 +107,7 @@ public sealed class MentorshipLinesTests
             mWire.Clear();
             tWire.Clear();
 
-            OnOwnThread(() => tS.Receive(MenuFrame(answer == Answer.Accept ? (byte)1 : (byte)2)));
+            OnOwnThread(() => tS.Receive(MenuFrame(answer == Answer.Accept ? (byte)2 : (byte)1)));
             var mLines = mWire.Lines();
             var tLines = tWire.Lines();
             Report($"{answer}, M ranks first {mentorRanksFirst}", mWire, tWire, m, t);
@@ -181,7 +181,7 @@ public sealed class MentorshipLinesTests
             BeginOffer(mS, t);                                   // M's checks find T free; M is on the first page
             BeginOffer(oS, t);
             FinishOffer(oS, oWire.Rec, tS, tWire.Rec, o, t);
-            OnOwnThread(() => tS.Receive(MenuFrame(1)));         // T accepts O
+            OnOwnThread(() => tS.Receive(MenuFrame(2)));         // T accepts O
             Assert.Equal((o, true), BondOf(tS));
             Assert.True(mS.DialogBusy, "M's offer did not wait on its pages");
 
@@ -189,7 +189,7 @@ public sealed class MentorshipLinesTests
             mWire.Clear();
             tWire.Clear();
 
-            OnOwnThread(() => tS.Receive(MenuFrame(1)));         // "Yes! I need guidance."
+            OnOwnThread(() => tS.Receive(MenuFrame(2)));         // "Yes! I need guidance."
             var mLines = mWire.Lines();
             var tLines = tWire.Lines();
             Report($"bound meanwhile, M ranks first {mentorRanksFirst}", mWire, tWire, m, t, o);
@@ -239,7 +239,7 @@ public sealed class MentorshipLinesTests
             mentor.Receive(MenuFrame(1));
         });
         Assert.True(protege.DialogBusy, "the offer did not ask the protégé");
-        Assert.Equal(new[] { "Yes! I need guidance.", "No, I must decline." },
+        Assert.Equal(new[] { "No, I must decline.", "Yes! I need guidance." },
                      LastMenu(protegeOut, $"{m} would like to offer you mentorship. Do you accept?"));
     }
 
