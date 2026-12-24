@@ -872,7 +872,7 @@ public sealed class PeerSweepLockTests
     private const int YesRaceRounds = 40;
 
     /// <summary>What the swap could do to a player. The beloved is in a conversation of their own and has just picked
-    /// "Yes" in it; their read loop is handling that pick (a third thread holds their monitor, as <c>Handle</c> does)
+    /// "No" in it; their read loop is handling that pick (a third thread holds their monitor, as <c>Handle</c> does)
     /// when a proposal arrives. The pick answers the beloved's own menu, and the proposal opens after it and waits for
     /// an answer of its own, in both orders.
     /// <para>Red on 3690542 in both builds: the proposal replaced the pending reply in the middle of the handler, the
@@ -908,8 +908,8 @@ public sealed class PeerSweepLockTests
             WhileAnotherThreadHolds(run, b, () => p.WithState(() => _ = b.PromptProposal(p, Propose)),
                 untouched: () =>
                 {
-                    b.Receive(MenuFrame(1));   // the pick being handled: "Yes" on the beloved's own menu
-                    ownAnswered = own!.IsCompleted && own.Result == 1;
+                    b.Receive(MenuFrame(2));   // the pick being handled: "No" on their own menu, the proposal's "yes" if stolen
+                    ownAnswered = own!.IsCompleted && own.Result == 2;
                     engaged = b.HasLegend("engaged");
                     return ownAnswered && !engaged;
                 });
