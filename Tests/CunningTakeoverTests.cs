@@ -8,10 +8,11 @@ namespace Tests;
 
 /// <summary>
 /// Baekho's cunning ends the climbing fury it takes the rage slot from, and that fury pays its own price then, or none
-/// (#463; the project owner, 2026-12-24: "Fix it, as RTK").
+/// (#463; the project owner, 2026-12-24: "Fix it, as RTK"). So does a fury that has run out when a single-tier fury is cast
+/// before the next beat (the project owner, the same day).
 ///
-/// <para>The slot keeps one name, and a climbing fury's price is found by it. Cunning used to write its own name over the
-/// fury's and leave the tier, so at Cunning's end the player was charged by Chung Ryong's table whatever fury the tier came
+/// <para>The slot keeps one name, and a climbing fury's price is found by it. The new spell used to write its own name over
+/// the fury's and leave the tier, so at the new spell's end the player was charged by Chung Ryong's table whatever fury the tier came
 /// from: a Skill up, which costs nothing (RTK <c>Spells/Subpaths/Spy/skill_up.lua:111-113</c>), took 20% to all of the
 /// vita. Cunning's own end costs nothing either (<c>Spells/Subpaths/Baekho/baekhos_cunning.lua:152-161</c>). Nothing
 /// throws: the player is only hurt by the wrong spell's line.</para>
@@ -22,7 +23,7 @@ namespace Tests;
 public sealed class CunningTakeoverTests
 {
     private const ushort SkillMap = 63840, PriceMap = 63841, ClimbMap = 63842, BeatMap = 63843, RefusedMap = 63844,
-                         OrderMap = 63845;
+                         OrderMap = 63845, SingleMap = 63846, UnpaidMap = 63847, EveryMap = 63848;
     private const uint Mana = 900_000, Hp = 10_000;
     private const string Cunning = "baekhos_cunning", Drained = "Chung Ryong's rage leaves you drained.",
                          First = "[Cunning 1] You feel your fighting skills improve.";
@@ -168,8 +169,7 @@ public sealed class CunningTakeoverTests
     }
 
     /// <summary>A Cunning that is refused, for its wait or for want of mana, takes nothing over: the fury runs on at its
-    /// tier with its armour part, and no price is paid. Green before and after; red with the price taken ahead of the
-    /// verb's own checks.</summary>
+    /// tier with its armour part, and no price is paid. Green before and after.</summary>
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -186,6 +186,110 @@ public sealed class CunningTakeoverTests
             Assert.Equal((12, 3, bare + 10, Hp), (SpellCastSupport.Rage(v).Amount, v.LuaCrRageTier, v.ItemArmor, vc.Hp));
         }
         finally { _fx.World.LeaveMap(v, RefusedMap); }
+    }
+
+    public static TheoryData<string, int, uint, string, int, bool, Between> LapsedFuries
+    {
+        get
+        {
+            var data = new TheoryData<string, int, uint, string, int, bool, Between>();
+            foreach (var (single, mult) in new[] { ("baekhos_rage_rogue", 5), ("protectors_fury", 3) })
+                foreach (var (relogFirst, after) in new[] { (false, Between.Nothing), (true, Between.Nothing), (false, Between.Relog) })
+                {
+                    foreach (int tier in new[] { 3, 6 }) data.Add("skill_up_spy", tier, Hp, single, mult, relogFirst, after);
+                    data.Add("chung_ryongs_rage", 3, 8_000, single, mult, relogFirst, after);
+                    data.Add("chung_ryongs_rage", 6, 1, single, mult, relogFirst, after);
+                    foreach (var key in new[] { "crossing_swords", "sonhi_rage", "spirit_of_war" })
+                    {
+                        data.Add(key, 3, 8_000, single, mult, relogFirst, after);
+                        data.Add(key, 6, 1_000, single, mult, relogFirst, after);
+                    }
+                }
+            return data;
+        }
+    }
+
+    /// <summary>A climbing fury that has run out, and a single-tier fury cast before any beat has settled it: the lapsed fury
+    /// pays its own price, or none, at that cast, with its own line where it has one and its armour part gone; the new
+    /// fury's end costs nothing. The same with a relog before the cast or after it. Red with only Baekho's cunning
+    /// settling: nothing is paid at the cast, and the new fury's end charges Chung Ryong's price.</summary>
+    [Theory]
+    [MemberData(nameof(LapsedFuries))]
+    public void ALapsedFuryIsSettledWhenASingleTierFuryIsCast(string key, int tier, uint left, string single, int mult,
+                                                              bool relogFirst, Between after)
+    {
+        var (v, vOut, vc) = Player(SingleMap, key, single);
+        try
+        {
+            int bare = v.ItemArmor;
+            Climb(v, key, tier, slot: 1);
+            Assert.Equal(tier, v.LuaCrRageTier);
+            Lapse(v);
+            if (relogFirst) Relog(v);
+            vOut.Clear();
+            Climb(v, single, 1);
+            string cast = $"You cast {Content.SpellByKey(single)!.Name}.";
+            Assert.Equal(key == "chung_ryongs_rage" ? new[] { Drained, cast } : new[] { cast }, SpellCastSupport.MiniTexts(vOut));
+            Assert.Equal((mult, left, bare), (SpellCastSupport.Rage(v).Amount, vc.Hp, v.ItemArmor));
+
+            RunOut(v, vOut, vc, SingleMap, after, left);
+            Assert.Equal(bare, v.ItemArmor);
+        }
+        finally { _fx.World.LeaveMap(v, SingleMap); }
+    }
+
+    /// <summary>A refused cast settles nothing, for want of mana or for Cunning's wait: the lapsed fury is still unpaid
+    /// after it, and the next beat charges it once. Green before and after.</summary>
+    [Theory]
+    [InlineData("baekhos_rage_rogue", false)]
+    [InlineData("protectors_fury", false)]
+    [InlineData(Cunning, false)]
+    [InlineData(Cunning, true)]
+    public void ARefusedCastLeavesALapsedFuryToTheBeat(string spell, bool wait)
+    {
+        var (v, _, vc) = Player(UnpaidMap, "crossing_swords", spell);
+        try
+        {
+            int bare = v.ItemArmor;
+            Climb(v, "crossing_swords", 3, slot: 1);
+            Lapse(v);
+            if (wait) v.WithState(() => v.LuaSetCooldown(spell, 60_000)); else vc.Mp = 1;
+            FreeSlot(v);
+            v.Receive(SpellCastSupport.CastFrame(0));
+            Assert.Equal((1, 3, bare + 10, Hp), (SpellCastSupport.Rage(v).Amount, v.LuaCrRageTier, v.ItemArmor, vc.Hp));
+            for (int beat = 0; beat < 3; beat++) v.RegenTick(0, regenDue: false);
+            Assert.Equal((0, bare, 8_000u), (v.LuaCrRageTier, v.ItemArmor, vc.Hp));
+        }
+        finally { _fx.World.LeaveMap(v, UnpaidMap); }
+    }
+
+    /// <summary>Every single-tier fury in the data is refused while a climbing fury runs, so none takes the slot from a
+    /// running one: the multiplier, tier, vita and mana stay. Green before and after; red for a fury whose verb lost its
+    /// <c>ctx.rageActive</c> check.</summary>
+    [Fact]
+    public void EverySingleTierFuryIsRefusedWhileAClimbingFuryRuns()
+    {
+        var singles = Content.Spells.Where(s => Content.RageAmountFor(s) is not null
+            || Content.SpellParams.TryGetValue(s.Key, out var row) && row.GetValueOrDefault("verb", "") == "lesser_fury")
+            .Select(s => s.Key).ToList();
+        Assert.Contains("baekhos_rage_rogue", singles);
+        Assert.Contains("golden_fist", singles);
+        foreach (var key in singles)
+        {
+            var (v, vOut, vc) = Player(EveryMap, "crossing_swords", key);
+            try
+            {
+                Climb(v, "crossing_swords", 1, slot: 1);
+                uint mana = vc.Mp;
+                vOut.Clear();
+                Climb(v, key, 1);
+                string said = string.Join(" | ", SpellCastSupport.MiniTexts(vOut));
+                Assert.True((6, 1, Hp, mana) == (SpellCastSupport.Rage(v).Amount, v.LuaCrRageTier, vc.Hp, vc.Mp)
+                            && (said is "You are already benefiting from a fury." or "This spell is already active."),
+                            $"{key} was not refused: [{said}], rage {SpellCastSupport.Rage(v).Amount}, vita {vc.Hp}");
+            }
+            finally { _fx.World.LeaveMap(v, EveryMap); }
+        }
     }
 
     /// <summary>The other order is as it was: a climbing fury cast over a Cunning takes no vita at its cast and pays its own
@@ -213,7 +317,7 @@ public sealed class CunningTakeoverTests
 
     // ===== helpers ==============================================================================================
 
-    /// <summary>Do what comes between, then let the Cunning in the slot run out: the vita stays at
+    /// <summary>Do what comes between, then let the fury in the slot run out: the vita stays at
     /// <paramref name="left"/>, the mana where it is, and nothing is said.</summary>
     private void RunOut(Session v, RecordingOutbound vOut, Character vc, ushort map, Between between, uint left)
     {
@@ -224,7 +328,7 @@ public sealed class CunningTakeoverTests
             case Between.Climb: vc.Mp = Mana; Climb(v, Cunning, 2); break;
         }
         if (between == Between.Climb) Assert.Equal(6, SpellCastSupport.Rage(v).Amount);
-        Assert.True(SpellCastSupport.Rage(v).Amount > 1, "the Cunning is not running");
+        Assert.True(SpellCastSupport.Rage(v).Amount > 1, "the fury in the slot is not running");
         Assert.Equal(left, vc.Hp);
 
         uint mana = vc.Mp;
