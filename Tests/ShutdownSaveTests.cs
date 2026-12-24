@@ -25,12 +25,17 @@ public sealed class ShutdownSaveTests : IDisposable
 {
     private const ushort Map = 60290;   // no Maps.csv row: nothing spawns here
 
+    private const ushort NextMap = 60291;
+
     private static readonly TimeSpan Bound = TimeSpan.FromSeconds(30);
 
     private static readonly FieldInfo WriteGateField =
         typeof(Session).GetField("_writeGate", BindingFlags.NonPublic | BindingFlags.Instance)!;
     private static readonly FieldInfo DirtyField =
         typeof(Session).GetField("_dirty", BindingFlags.NonPublic | BindingFlags.Instance)!;
+
+    private static readonly FieldInfo CharField =
+        typeof(Session).GetField("_char", BindingFlags.NonPublic | BindingFlags.Instance)!;
 
     private readonly IsolatedDatabase _db = new();
     private readonly World _world;
@@ -42,7 +47,9 @@ public sealed class ShutdownSaveTests : IDisposable
         Execute("CREATE TABLE refused(username TEXT, coins INTEGER);" +
                 "CREATE TRIGGER refuse_row BEFORE UPDATE ON characters WHEN EXISTS (SELECT 1 FROM refused r " +
                 "WHERE r.username = NEW.username AND r.coins = json_extract(NEW.json, '$.Coins')) " +
-                "BEGIN SELECT RAISE(ABORT, 'test database refuses the write'); END;");
+                "BEGIN SELECT RAISE(ABORT, 'test database refuses the write'); END;" +
+                "CREATE TABLE landed(n INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT);" +
+                "CREATE TRIGGER note_row AFTER UPDATE ON characters BEGIN INSERT INTO landed(username) VALUES(NEW.username); END;");
     }
 
     public void Dispose() => _db.Dispose();
@@ -215,11 +222,11 @@ public sealed class ShutdownSaveTests : IDisposable
     }
 
     /// <summary>
-    /// A session that holds its account's slot but has not entered the world has no character to save. It is on no
-    /// map, so it is in neither count, and its flush writes nothing.
+    /// A session that holds its account's slot but has not entered the world has no character to save. It is on the
+    /// shutdown's list, by its slot, and is in neither count; its flush writes nothing.
     ///
-    /// <para>Falsified by taking the <c>_enteredWorld</c> check out of <c>FlushAtShutdown</c>: a row of defaults
-    /// was written.</para>
+    /// <para>Falsified by taking the <c>EnteredWorld</c> skip out of <c>SaveAll</c> (counted one saved), and the
+    /// <c>_enteredWorld</c> check out of <c>FlushAtShutdown</c> (a row of defaults was written).</para>
     /// </summary>
     [Fact]
     public void ASessionThatNeverEnteredTheWorldIsInNeitherCount()
@@ -267,7 +274,295 @@ public sealed class ShutdownSaveTests : IDisposable
                      new[] { refused, throws, dirty, clean, replaced }.Select(s => FlushLines(sink, s).Count).ToArray());
     }
 
+    // ---- players on no map ------------------------------------------------------------------------------
+
+    /// <summary>
+    /// A player on no map who still holds the account's slot: between leaving one map and joining the next, or
+    /// between a teardown's <c>LeaveMap</c> and its <c>Depart</c>. The step is stopped there with the session's monitor
+    /// held, as both hold it, and goes on to change the character. The shutdown waits for it and writes the result.
+    ///
+    /// <para>Falsified by <c>SaveAll</c> walking <c>Online.All()</c>, and by leaving the slots out of the list: it
+    /// returned at once with nobody counted, and the row read 1.</para>
+    /// </summary>
+    [Theory]
+    [InlineData("joins the next map")]
+    [InlineData("departs")]
+    public void APlayerOffEveryMapWhoHoldsTheSlotIsWaitedForAndSaved(string then)
+    {
+        var (s, character) = Player("SdBetween");
+        _world.Online.Register(s.UserKey, s, out _);
+        using var offMap = new ManualResetEventSlim(false);
+        using var goOn = new ManualResetEventSlim(false);
+        var step = Start(() => s.WithState(() =>
+        {
+            _world.LeaveMap(s, Map);
+            offMap.Set();
+            goOn.Wait(Bound);
+            character.Coins = 2;
+            s.MarkDirty();
+            if (then == "departs") _world.Online.Depart(s.UserKey, s, Environment.TickCount64);
+            else _world.EnterMap(s, NextMap);
+        }));
+        Assert.True(offMap.Wait(Bound), "the player never left the map");
+        Assert.DoesNotContain(s, _world.Online.All());
+
+        var (tally, returnedEarly) = ShutdownMeanwhile(release: goOn.Set);
+        Assert.True(step.Join(Bound), "the step never finished");
+
+        Assert.Equal(2u, Row(s));
+        Assert.False(returnedEarly, "the shutdown flush did not wait for the player's step");
+        Assert.Equal((1, 0), tally);
+    }
+
+    /// <summary>
+    /// A logout whose final write is in flight: the real teardown has parked the session for the next login's fence and
+    /// waits at the write gate, which this thread holds. The shutdown waits for it.
+    ///
+    /// <para>Falsified by leaving the departed table out of the list: it returned at once with nobody counted, and
+    /// the row read 1.</para>
+    /// </summary>
+    [Fact]
+    public void ALogoutWhoseFinalWriteIsInFlightIsWaitedFor()
+    {
+        var (s, character) = Player("SdLeaving");
+        _world.Online.Register(s.UserKey, s, out _);
+        s.WithState(() => { character.Coins = 2; s.MarkDirty(); });
+
+        object gate = WriteGateField.GetValue(s)!;
+        (int, int) tally;
+        bool returnedEarly;
+        Thread logout;
+        Monitor.Enter(gate);
+        try
+        {
+            logout = Start(() => LogOut(s));
+            Assert.True(SpinWait.SpinUntil(() => _world.Online.HoldsDepartedForTest(s.UserKey, s) && Blocked(logout), Bound),
+                        "the logout never reached its final write");
+            (tally, returnedEarly) = ShutdownMeanwhile(release: () => Monitor.Exit(gate));
+        }
+        finally { if (Monitor.IsEntered(gate)) Monitor.Exit(gate); }
+        Assert.True(logout.Join(Bound), "the logout never finished");
+
+        Assert.Equal(2u, Row(s));
+        Assert.False(returnedEarly, "the shutdown flush returned while the logout's write was still parked");
+        Assert.Equal((1, 0), tally);
+    }
+
+    /// <summary>
+    /// A logged-out session still parked at the shutdown. Its final write landed: saved, and the row is as it was. Its
+    /// final write failed, and the database takes it now: the shutdown writes it, saved. Still refused: failed, with
+    /// the one line naming the character.
+    ///
+    /// <para>Falsified by leaving the departed table out of the list: nobody was counted in any of the three.</para>
+    /// </summary>
+    [Theory]
+    [InlineData("landed", 2u, 1, 0)]
+    [InlineData("failed", 2u, 1, 0)]
+    [InlineData("still refused", 1u, 0, 1)]
+    public void AParkedSessionIsCountedByWhatItsRowHolds(string finalWrite, uint row, int saved, int failed)
+    {
+        var (s, character) = Player("SdParkedOut");
+        _world.Online.Register(s.UserKey, s, out _);
+        s.WithState(() => { character.Coins = 2; s.MarkDirty(); });
+        if (finalWrite != "landed") Refuse(s, coins: 2);
+        LogOut(s);
+        Assert.True(_world.Online.HoldsDepartedForTest(s.UserKey, s));
+        Assert.Equal(finalWrite == "landed" ? 2u : 1u, Row(s));
+        if (finalWrite == "failed") AllowAll();
+
+        using var sink = LogLineSink.Acquire();
+        Assert.Equal((saved, failed), _world.AutoSave.SaveAll());
+        Assert.Equal(row, Row(s));
+        Assert.Equal(failed, FlushLines(sink, s).Count);
+    }
+
+    /// <summary>
+    /// A logout stops the character's spell waits where they stand. The shutdown's write of the parked session, some
+    /// time later, saves the same time left: it neither runs the waits on nor starts them again.
+    ///
+    /// <para>Falsified by <c>CaptureTimedEffects</c> counting from now for an ended session: the row lost the time
+    /// spent parked.</para>
+    /// </summary>
+    [Fact]
+    public void AParkedSessionsSpellWaitsStayAsTheLogoutLeftThem()
+    {
+        const string key = "shutdown_parked_wait";
+        var (s, _) = Player("SdFrozen");
+        _world.Online.Register(s.UserKey, s, out _);
+        s.WithState(() => s.LuaSetCooldown(key, 600_000));
+        LogOut(s);
+        long atLogout = LoadOk(s).SpellWaits![key];
+        int writes = Landed().Length;
+        Thread.Sleep(100);   // only so that a wait still running would show; the fact holds however long it takes
+
+        Assert.Equal((1, 0), _world.AutoSave.SaveAll());
+        Assert.Equal(writes + 1, Landed().Length);   // it really was written again
+        Assert.Equal(atLogout, LoadOk(s).SpellWaits![key]);
+    }
+
+    /// <summary>
+    /// A replaced session still on its map and the newer session for the same account, both on the list. The old one
+    /// writes nothing, so the row is the newer one's, and each is counted once.
+    ///
+    /// <para>Falsified by deleting the <c>_replaced</c> check from <c>CaptureAndWrite</c>, with the old session made
+    /// the later of the two to be written (it is clean, the new one dirty): the row read 9.</para>
+    /// </summary>
+    [Fact]
+    public void AReplacedSessionNeverLandsOverTheNewerOne()
+    {
+        var (old, oldChar) = Player("SdTwice");
+        _world.Online.Register(old.UserKey, old, out _);
+        var (fresh, freshChar) = Arrive(old.UserKey);
+        Assert.True(old.IsReplaced);
+        old.WithState(() => oldChar.Coins = 9);
+        fresh.WithState(() => { freshChar().Coins = 3; fresh.MarkDirty(); });
+
+        Assert.Equal((2, 0), _world.AutoSave.SaveAll());
+        Assert.Equal(3u, Row(fresh));
+    }
+
+    /// <summary>
+    /// A login during the walk. The shutdown has its list, with a logged-out session on it, and is held up at another
+    /// player's write. The autosave sweep runs far enough on that it would drop the logged-out session, the player
+    /// logs back in, and the new session saves. The walk then reaches the old session, which must not write over the
+    /// new one's row.
+    ///
+    /// <para>The sweep prunes nobody during the walk, so the login is handed the old session and fences it. Falsified
+    /// by letting it prune: the login met no old session, and the row read 2 instead of 7.</para>
+    /// </summary>
+    [Fact]
+    public void ALoginDuringTheWalkIsNotOverwrittenByTheSessionThatLeft()
+    {
+        var (slow, slowChar) = Player("SdSlow");
+        var (old, oldChar) = Player("SdBack");
+        _world.Online.Register(old.UserKey, old, out _);
+        old.WithState(() => { oldChar.Coins = 2; old.MarkDirty(); });
+        LogOut(old);
+        slow.WithState(() => { slowChar.Coins = 2; slow.MarkDirty(); });   // pending, so the walk starts with it
+
+        (int, int) tally = default;
+        Thread shutdown;
+        bool handedOver;
+        Session fresh;
+        lock (WriteGateField.GetValue(slow)!)
+        {
+            shutdown = Start(() => tally = _world.AutoSave.SaveAll());
+            Assert.True(SpinWait.SpinUntil(() => slow.DiagState().Contains("dirty False") && Blocked(shutdown), Bound),
+                        "the shutdown flush never reached the first player's write");
+
+            _world.AutoSave.Tick(Environment.TickCount64 + 10L * Session.AutoSaveMs);
+            (fresh, var freshChar) = Arrive(old.UserKey);
+            handedOver = old.IsReplaced;
+            fresh.WithState(() => { freshChar().Coins = 7; fresh.MarkDirty(); fresh.FlushNow(); });
+            Assert.Equal(7u, Row(fresh));
+        }
+        Assert.True(shutdown.Join(Bound), "the shutdown flush never finished");
+
+        Assert.Equal(7u, Row(fresh));
+        Assert.True(handedOver, "the login was not handed the session that had just left");
+        Assert.Equal((2, 0), tally);
+        _world.AutoSave.Tick(Environment.TickCount64 + 10L * Session.AutoSaveMs);   // and pruning works again afterwards
+        LogOut(fresh);
+        _world.AutoSave.Tick(Environment.TickCount64 + 10L * Session.AutoSaveMs);
+        Assert.False(_world.Online.HoldsDepartedForTest(fresh.UserKey, fresh));
+    }
+
+    // ---- the order --------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// Players with something pending are written before clean ones, whatever order they stand in: here a clean one,
+    /// one whose only news is a running spell wait, another clean one and a dirty one. The database notes the order the
+    /// writes landed in.
+    ///
+    /// <para>Falsified by walking the list as it comes, and by sorting on the dirty flag alone (the waiting player
+    /// came after the dirty one, with the clean ones).</para>
+    /// </summary>
+    [Fact]
+    public void PlayersWithSomethingPendingAreWrittenFirst()
+    {
+        var (clean1, _) = Player("SdOrderClean1");
+        var (waiting, _) = Player("SdOrderWaiting");
+        var (clean2, _) = Player("SdOrderClean2");
+        var (dirty, _) = Player("SdOrderDirty");
+        waiting.WithState(() => { waiting.LuaSetCooldown("shutdown_order_wait", 600_000); waiting.FlushNow(); });
+        Assert.Contains("dirty False", waiting.DiagState());
+        dirty.WithState(dirty.MarkDirty);
+        Execute("DELETE FROM landed;");
+
+        Assert.Equal((4, 0), _world.AutoSave.SaveAll());
+        Assert.Equal(new[] { waiting, dirty, clean1, clean2 }.Select(s => s.UserKey).ToArray(), Landed());
+    }
+
+    /// <summary>
+    /// Sorting the list waits for nobody. A clean player's monitor is held for the whole time, and the unsaved player
+    /// behind them on the map is written all the same.
+    ///
+    /// <para>Falsified by <c>SavePending</c> entering the monitor instead of trying it: the unsaved player was not
+    /// written while it was held.</para>
+    /// </summary>
+    [Fact]
+    public void ABusyCleanPlayerDoesNotHoldUpAnUnsavedOne()
+    {
+        var (busy, _) = Player("SdBusy");
+        var (dirty, dirtyChar) = Player("SdBehind");
+        dirty.WithState(() => { dirtyChar.Coins = 2; dirty.MarkDirty(); });
+
+        using var held = new ManualResetEventSlim(false);
+        using var letGo = new ManualResetEventSlim(false);
+        var holder = Start(() => busy.WithState(() => { held.Set(); letGo.Wait(Bound + Bound); }));
+        Assert.True(held.Wait(Bound), "the monitor was never taken");
+
+        (int, int) tally = default;
+        var shutdown = Start(() => tally = _world.AutoSave.SaveAll());
+        bool written = SpinWait.SpinUntil(() => Row(dirty) == 2u, Bound);
+        letGo.Set();
+        Assert.True(holder.Join(Bound) && shutdown.Join(Bound), "the shutdown flush never finished");
+
+        Assert.True(written, "the unsaved player was not written while the clean one's monitor was held");
+        Assert.Equal((2, 0), tally);
+    }
+
     // ---- the harness ------------------------------------------------------------------------------------
+
+    /// <summary>Run the shutdown flush on a thread of its own until it has finished or blocked, then
+    /// <paramref name="release"/> what it may be waiting for. Returns the tally and whether it finished
+    /// first.</summary>
+    private ((int, int) Tally, bool ReturnedEarly) ShutdownMeanwhile(Action release)
+    {
+        (int, int) tally = default;
+        var shutdown = Start(() => tally = _world.AutoSave.SaveAll());
+        Assert.True(SpinWait.SpinUntil(() => !shutdown.IsAlive || Blocked(shutdown), Bound),
+                    "the shutdown flush neither finished nor blocked");
+        bool returned = !shutdown.IsAlive;
+        release();
+        Assert.True(shutdown.Join(Bound), "the shutdown flush never finished");
+        return (tally, returned);
+    }
+
+    /// <summary>The read loop's exit: the real teardown.</summary>
+    private static void LogOut(Session s) => s.EndReadLoopAsync(Task.CompletedTask).GetAwaiter().GetResult();
+
+    /// <summary>A real login for the account: the arrival claims the slot, fences whoever held it, loads the row and
+    /// enters the world. The character is the one the arrival loaded.</summary>
+    private (Session Session, Func<Character> Character) Arrive(string user)
+    {
+        var fresh = new Session(new RecordingOutbound($"recorder:{user}:new"), 2005, _db.Store, _world);
+        fresh.Receive(Handoff.ArrivalFrame(user, System.Net.IPAddress.None.ToString()));
+        Assert.True(fresh.EnteredWorld, "the arrival did not enter the world");
+        return (fresh, () => (Character)CharField.GetValue(fresh)!);
+    }
+
+    /// <summary>Whose rows were written, in the order the writes landed.</summary>
+    private string[] Landed()
+    {
+        using var cn = _db.Open();
+        using var cmd = cn.CreateCommand();
+        cmd.CommandText = "SELECT username FROM landed ORDER BY n;";
+        using var rows = cmd.ExecuteReader();
+        var names = new List<string>();
+        while (rows.Read()) names.Add(rows.GetString(0));
+        return names.ToArray();
+    }
 
     /// <summary>A player on this fact's map whose row holds one coin, with nothing pending.</summary>
     private (Session Session, Character Character) Player(string name)
@@ -328,11 +623,13 @@ public sealed class ShutdownSaveTests : IDisposable
         sink.Lines.Where(l => l.Line.Contains($"flush of '{s.UserKey}'", StringComparison.Ordinal)).ToList();
 
     /// <summary>The coins on the stored row, read from the database.</summary>
-    private uint Row(Session s)
+    private uint Row(Session s) => LoadOk(s).Coins;
+
+    private Character LoadOk(Session s)
     {
         var load = _db.Store.Load(s.UserKey);
         Assert.Equal(CharacterLoadStatus.Ok, load.Status);
-        return Assert.IsType<Character>(load.Character).Coins;
+        return Assert.IsType<Character>(load.Character);
     }
 
     /// <summary>From here on the database refuses this character's row whenever it carries that many coins.</summary>

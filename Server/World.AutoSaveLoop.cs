@@ -102,26 +102,36 @@ public sealed partial class World
             }
         }
 
-        /// <summary>Graceful-shutdown flush: write every player on a map right now, dirty or not, waiting out any
-        /// write of theirs still in flight (<c>Session.FlushAtShutdown</c>, #439). The price is one row write per
-        /// clean player. Cannot help against a hard crash/kill — that's what the periodic <see cref="Run"/> sweep
-        /// + each session's own on-thread flush bound instead.
+        /// <summary>Graceful-shutdown flush: write every player right now, dirty or not, waiting out any write of
+        /// theirs still in flight (<c>Session.FlushAtShutdown</c>, #439). That includes a player between two maps and
+        /// one logging out or just logged out (<see cref="OnlineRegistry.BeginShutdownWalk"/>). The price is one row
+        /// write per clean player. Cannot help against a hard crash/kill — that's what the periodic <see cref="Run"/>
+        /// sweep + each session's own on-thread flush bound instead.
+        ///
+        /// <para>Sessions with something pending go first (<c>Session.SavePending</c>). On a contended database each
+        /// write can take seconds, and the time before the process is killed must not go to clean players while an
+        /// unsaved one waits. A session that is clean only because its write is in flight goes with the
+        /// rest.</para>
         ///
         /// <para>Returns (saved, failed), and the caller reports both (see TkListener.Shutdown). Saved: the row holds
         /// the character as it stood at this flush, or later. A session a newer login replaced counts here, since
         /// its kick wrote the row. Failed: the write was refused or the save threw. A session that has not
-        /// entered the world is on no map and is in neither count; nor is one already in its teardown, which has left
-        /// its map and whose own last write is not waited for here.</para></summary>
+        /// entered the world has nothing to save and is in neither count.</para></summary>
         internal (int saved, int failed) SaveAll()
         {
             Debug.Assert(!world.HoldsWorldLock, LockNote);
-            var players = world.Online.All();
             int saved = 0, failed = 0;
-            foreach (var s in players)
+            var players = world.Online.BeginShutdownWalk();
+            try
             {
-                if (FlushIsolated(s, "shutdown save", lastChance: true)) saved++;
-                else failed++;
+                foreach (var s in players.OrderByDescending(s => s.SavePending()))   // stable: else in list order
+                {
+                    if (!s.EnteredWorld) continue;
+                    if (FlushIsolated(s, "shutdown save", lastChance: true)) saved++;
+                    else failed++;
+                }
             }
+            finally { world.Online.EndShutdownWalk(); }
             return (saved, failed);
         }
     }

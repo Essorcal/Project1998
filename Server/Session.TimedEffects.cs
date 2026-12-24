@@ -188,6 +188,28 @@ public sealed partial class Session
     /// when the database write failed; a capture that throws leaves as an exception.</returns>
     internal bool FlushAtShutdown() => !_enteredWorld || CaptureAndWrite(dirtyGated: false);
 
+    /// <summary>Whether this session has a character to save. The shutdown flush counts nobody else.</summary>
+    internal bool EnteredWorld => _enteredWorld;
+
+    /// <summary>Whether the row is known to be behind: the character is dirty, or a spell wait is running, whose saved
+    /// time left is as old as the last write. The shutdown flush writes these sessions first. It only sorts, so it
+    /// never waits: a clean session whose monitor is busy reads false, and so does one that is clean because its
+    /// write is still in flight. Both are written, with the rest.</summary>
+    internal bool SavePending()
+    {
+        if (_dirty) return true;
+        if (!Monitor.TryEnter(_state)) return false;   // nothing is entered under it, so no lock order to keep
+        try
+        {
+            if (_waitsFrozenAt != 0) return false;     // logged out: its waits no longer run
+            long now = Environment.TickCount64;
+            foreach (long until in _aether.Values)
+                if (until > now) return true;
+            return false;
+        }
+        finally { Monitor.Exit(_state); }
+    }
+
     /// <summary>An unconditional character write — the spellbook and legend edits that persist whether or
     /// not the dirty flag happens to be set. Shares <see cref="CaptureAndWrite"/> with the throttled autosave
     /// so there is one definition of a consistent row (snapshot under the state monitor, write outside it)
