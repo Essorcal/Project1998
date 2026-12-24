@@ -685,12 +685,16 @@ public sealed partial class Session
     /// (<see cref="LuaDialog"/>'s, with no button), which <see cref="DialogBusy"/> cannot see.</summary>
     private long _unansweredBoxMs;
 
-    /// <summary>Above 0 while an NPC click, words an NPC hears or a dialog reply is running its script. The monitor
-    /// alone does not say so: a script that has to wait at the Lua gate lets the monitor go in the middle
-    /// (<see cref="EnterScriptGate"/>). The other ways a box starts need no count, because none of them pays
-    /// experience and then lets the monitor go before its box: an item handed to an NPC and the floor triggers pay
-    /// none, a map change sends no box, a merchant window's reply pays none, and a spell or item verb holds the gate
-    /// from its first line to its last, and the only one that pays and then speaks (Reveal fate) runs in a reply.</summary>
+    /// <summary>Above 0 while an NPC click, words an NPC hears, a dialog reply or a merchant window's reply is running
+    /// its script. The monitor alone does not say so: a script that has to wait at the Lua gate lets the monitor go in
+    /// the middle (<see cref="EnterScriptGate"/>), and a briefing may be due by then, from experience the script paid
+    /// or from an earlier level-up it was waiting out.
+    /// <para>The other ways a box starts are not counted, because none of them pays experience and then lets the
+    /// monitor go before its box. An item handed to an NPC pays none. Of the floor triggers only the newbie coordinate
+    /// lesson pays, and it opens no box. A map change sends no box. A spell or item verb holds the gate from its first
+    /// line to its last, and the only one that pays and then speaks (Reveal fate) runs in a reply. What that leaves
+    /// open is a level-up from elsewhere (a pet's kill) just as one of them waits at a busy gate: the briefing can go
+    /// out first and be covered, and the tutor then gives it.</para></summary>
     private int _conversationStep;
 
     /// <summary>How long after a box was sent a step stops being one the player may have made before it reached
@@ -700,9 +704,13 @@ public sealed partial class Session
     /// <summary>Can no other box be on this player's screen? For a box nobody asked for, which must cover nothing:
     /// the Tiger Essence briefing (<see cref="PushTigerEssenceAsync"/>), which asks again until the answer is yes.
     /// <list type="bullet">
-    /// <item>A conversation waiting on a reply, or a merchant window, is up. One closed by its close button counts
-    /// too, since the client says nothing of it: it is over when a reply, a map change or
-    /// <see cref="DropWaitingDialog"/> lets it go. Nothing is dropped from here.</item>
+    /// <item>A conversation waiting on a reply is up. One closed by its close button counts too, since the client says
+    /// nothing of it: it is over when a reply, a map change or <see cref="DropWaitingDialog"/> lets it go. Nothing is
+    /// dropped from here.</item>
+    /// <item>A merchant window waiting on a reply is up too, but a map change does not let an NPC shop's or bank's go
+    /// (<see cref="EnterMap"/> lets go of a spell's item list only). One left unanswered holds the briefing, however
+    /// far the player walks, until <see cref="DropWaitingDialog"/>: the next NPC click, words an NPC hears or floor
+    /// trigger.</item>
     /// <item>After a reply with nothing sent since, the screen is clear: the client closes the box it answers.</item>
     /// <item>A box no reply has come for may still be up, and the client never says when it is closed. What tells is
     /// the player's next step, turn, swing or cast: an NPC box takes every key and click while it is up (a static

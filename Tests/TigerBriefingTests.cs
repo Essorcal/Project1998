@@ -26,14 +26,15 @@ namespace Tests;
 public sealed class TigerBriefingTests
 {
     private const int TutorNpcId = 20;
-    private const ushort Map = SessionFixture.HomeMap, OtherMap = 2;
+    private const ushort OtherMap = 2;
     private static readonly TimeSpan Bound = TimeSpan.FromSeconds(60);
     private static readonly TimeSpan Quiet = TimeSpan.FromMilliseconds(900);   // three looks and more (TigerPollMs)
 
     private static readonly string[] Pages = TigerMailQuest.Briefing.SelectMany(b => b.Pages).ToArray();
 
     private static readonly FieldInfo Due = Field("_tigerDue");
-    private static readonly MethodInfo Die = Method("Die"), TearDown = Method("TearDownWorldState");
+    private static readonly MethodInfo Die = Method("Die"), TearDown = Method("TearDownWorldState"),
+                                       AwaitShopReply = Method("AwaitShopReply");
     private static int _serial;
 
     private readonly SessionFixture _fx;
@@ -52,7 +53,7 @@ public sealed class TigerBriefingTests
         var (s, o, c) = Warrior("Killer");
         try
         {
-            OnOwnThread(() => s.AwardKillExp(1, Map, c.X, c.Y));
+            OnOwnThread(() => s.AwardKillExp(1, c.Map, c.X, c.Y));
             Assert.Equal(6, c.Level);
             WaitForPageOne(s, o);
             ReadOn(s, o, from: 1, to: Pages.Length);                    // every page is up, the last not answered
@@ -77,13 +78,48 @@ public sealed class TigerBriefingTests
         try
         {
             var mob = new Mob(_fx.World.AllocateMobId(), 1, 6, 10, "Tiger briefing target", 5) { Exp = 1 };
-            _fx.World.AddMob(Map, mob);
+            _fx.World.AddMob(c.Map, mob);
             var trap = typeof(World).GetMethod("ApplyTrapDamage", BindingFlags.NonPublic | BindingFlags.Instance)!;
-            OnOwnThread(() => trap.Invoke(_fx.World, new object[] { Map, mob, 50, s.PlayerId }));
+            OnOwnThread(() => trap.Invoke(_fx.World, new object[] { c.Map, mob, 50, s.PlayerId }));
             Assert.Equal(6, c.Level);
             WaitForPageOne(s, o);
         }
         finally { Leave(s); }
+    }
+
+    /// <summary>
+    /// <b>An award refused for sharing a tile owes nothing, and the paid one after it does</b> (#442). The Warrior is
+    /// already level 6 and still owed the briefing, so only the refusal keeps it back: nothing is due, no box comes and
+    /// nothing is saved. The other player steps off, and the same kill pays, levels and brings it.
+    /// <para>Red with the push asked for before the refusal, and with the refusal taken out.</para>
+    /// </summary>
+    [Fact]
+    public void ARefusedAwardOwesNothingAndAPaidOneDoes()
+    {
+        var (s, o, c) = Warrior("Stacked", ch =>
+        {
+            ch.Level = 6;
+            ch.Exp = Content.ExpToNext(TigerMailQuest.WarriorPathId, 6) - 1;
+        });
+        var (other, _, _) = _fx.PlayerWith(Name("Bystander"), _ => { }, c.Map, c.X, c.Y);
+        try
+        {
+            uint before = c.Exp;
+            OnOwnThread(() => s.WithState(() =>
+            {
+                s.AwardKillExp(1, c.Map, c.X, c.Y);
+                Assert.False((bool)Due.GetValue(s)!, "a refused award owes the briefing");
+            }));
+            Assert.Equal((before, (byte)6), (c.Exp, c.Level));
+            StaysQuiet(s, o);
+            Assert.Equal(0, Mark(s));
+
+            OnOwnThread(() => other.WithState(() => _fx.World.SetPlayerPosition(other, c.X + 1, c.Y)));
+            OnOwnThread(() => s.AwardKillExp(1, c.Map, c.X, c.Y));
+            Assert.Equal(7, c.Level);
+            WaitForPageOne(s, o);
+        }
+        finally { Leave(s); Leave(other); }
     }
 
     /// <summary>
@@ -102,7 +138,7 @@ public sealed class TigerBriefingTests
             ch.ClassName = "Geomancer"; ch.Level = 99;
             ch.MaxHp = ch.Hp = 10_000; ch.MaxMp = ch.Mp = 10_000;
             ch.Spells.Add(Content.SpellByKey("reveal_fate")!.Id);
-        }, Map, 6, 10);
+        }, c.Map, 6, 10);
         try
         {
             target.BoxGraceMs = int.MaxValue;
@@ -241,6 +277,47 @@ public sealed class TigerBriefingTests
     }
 
     /// <summary>
+    /// <b>A merchant window's reply is one script too.</b> An item list is open (Engrave's) and a level-up from
+    /// elsewhere has left the briefing waiting behind it. The pick lets the list go, and the script then has to wait at
+    /// a busy Lua gate, the monitor let go, before it asks its question. The question comes first, alone, and the
+    /// briefing after it is answered.
+    /// <para>Red with <c>_conversationStep</c> taken out of <c>HandleShopReply</c>.</para>
+    /// </summary>
+    [Fact]
+    public void ItDoesNotSlipIntoAMerchantReplyThatIsWaiting()
+    {
+        const string question = "Name the item.";
+        var (s, o, _) = Warrior("Engraver");
+        using var gateHeld = new ManualResetEventSlim();
+        try
+        {
+            async Task Script()
+            {
+                await (Task)AwaitShopReply.Invoke(s, null)!;
+                using (Session.EnterScriptGate()) { }                   // waits, and drops this player's monitor
+                await new NpcContext(s, TutorMob(), TutorDef).Say(question);
+            }
+            OnOwnThread(() => { s.WithState(() => _ = Script()); s.WithState(() => LevelUp(s)); });
+            StaysQuiet(s, o);                                           // the open list holds it back
+            Assert.True((bool)Due.GetValue(s)!, "it is not waiting");
+
+            var holder = new Thread(() =>
+            {
+                using (Session.EnterScriptGate()) { gateHeld.Set(); Thread.Sleep(Quiet); }
+            }) { IsBackground = true };
+            holder.Start();
+            Assert.True(gateHeld.Wait(Bound));
+            OnOwnThread(() => s.Receive(ShopPick("x")));
+            Assert.True(holder.Join(Bound));
+            Assert.Equal(question, Assert.Single(Boxes(o)).Text);
+
+            OnOwnThread(() => s.Receive(Next()));
+            WaitForPageOne(s, o);
+        }
+        finally { Leave(s); }
+    }
+
+    /// <summary>
     /// <b>A conversation left waiting is never dropped for the briefing</b>, whether its box is still up or was closed
     /// (the client says nothing of a close). A turn does not bring the briefing while it waits. A map change lets the
     /// conversation go, and the next turn then brings it.
@@ -350,6 +427,39 @@ public sealed class TigerBriefingTests
             StaysQuiet(s, o);                                           // not at the login itself
             OnOwnThread(() => s.WithState(() => LevelUp(s)));
             WaitForPageOne(s, o);
+        }
+        finally { Leave(s); }
+    }
+
+    /// <summary>
+    /// <b>The wait ends with the session.</b> The briefing waits behind an open menu when the player logs out, or when a
+    /// newer login takes the character over. The wait gives up although the menu is never answered; it does not go on
+    /// looking for the life of the server. Nothing is sent and nothing is saved.
+    /// <para>Red for "logged out" with <c>_leaving</c> taken out of <c>PushTigerEssenceAsync</c>'s stop, and for
+    /// "taken over" with <c>IsReplaced</c> taken out.</para>
+    /// </summary>
+    [Theory]
+    [InlineData("logged out")]
+    [InlineData("taken over")]
+    public void TheWaitEndsWithTheSession(string how)
+    {
+        var (s, o, c) = Warrior("Goer");
+        try
+        {
+            OnOwnThread(() =>
+            {
+                s.WithState(() => _ = new NpcContext(s, TutorMob(), TutorDef).Menu("Left open?", new[] { "Yes", "No" }));
+                s.WithState(() => LevelUp(s));
+                Assert.True((bool)Due.GetValue(s)!, "it is not waiting");
+                if (how == "logged out") s.WithState(() => TearDown.Invoke(s, null));
+                else s.KickForReplacement();
+            });
+            WaitUntil(() => s.WithState(() => !(bool)Due.GetValue(s)!), "the wait outlived the session");
+            Assert.True(s.DialogBusy, "the menu was let go, so this shows nothing");
+            Assert.DoesNotContain(Boxes(o), b => b.Text == Pages[0]);
+            var saved = _fx.Store.Load(c.Name);
+            Assert.Equal(CharacterLoadStatus.Ok, saved.Status);
+            Assert.Equal(0, QuestState.Over(saved.Character!, TigerMailQuest.QuestKey).Get(TigerMailQuest.MetClaw));
         }
         finally { Leave(s); }
     }
@@ -465,7 +575,8 @@ public sealed class TigerBriefingTests
 
     private Mob TutorMob() => _fx.World.NpcsNear(TutorDef.Map, TutorDef.X, TutorDef.Y, 0).First(m => m.NpcDefId == TutorNpcId);
 
-    /// <summary>A level-5 Warrior one point of experience short of level 6.</summary>
+    /// <summary>A level-5 Warrior one point of experience short of level 6, on a map of their own: a player an earlier
+    /// fact left behind on the same tile would refuse them a kill's experience (#442).</summary>
     private (Session S, RecordingOutbound O, Character C) Warrior(string stem, Action<Character>? configure = null) =>
         _fx.PlayerWith(Name(stem), ch =>
         {
@@ -473,10 +584,9 @@ public sealed class TigerBriefingTests
             ch.Level = 5;
             ch.Exp = Content.ExpToNext(TigerMailQuest.WarriorPathId, 5) - 1;
             ch.MaxHp = ch.Hp = 1_000;
-            var info = Content.Maps[Map];
-            ch.MapXs = info.Xs; ch.MapYs = info.Ys;
+            ch.MapXs = ch.MapYs = 100;
             configure?.Invoke(ch);
-        }, Map);
+        }, SessionFixture.FreshMap());
 
     private static (Func<Session, string, Task> Say, string Word, Action<Character> SetUp) MinorQuestTurnIn()
     {
@@ -566,6 +676,10 @@ public sealed class TigerBriefingTests
 
     /// <summary>A menu pick (0x3A kind 2), 1-based.</summary>
     private static byte[] Pick(byte index) => Reply(0x02, index);
+
+    /// <summary>A pick by name in a merchant grid (0x39): the buy window's tag, and the name at body[7].</summary>
+    private static byte[] ShopPick(string name) => SessionFixture.Frame(ClientOp.ShopReply,
+        new byte[] { 2, 0, 0, 0, 0, 0, 0, (byte)name.Length }.Concat(Encoding.ASCII.GetBytes(name)).ToArray());
 
     private static byte[] Input(string text) => Reply(0x04, (byte)text.Length, Encoding.ASCII.GetBytes(text));
 
