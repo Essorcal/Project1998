@@ -356,6 +356,7 @@ end
 -- Session.SwingTargets rolls it. Tier 5's "Super Sanctuary" is the 85% deduction, not a targeting change,
 -- so `four` simply stays on. (SkaDemon's mana column is rounded poet-facing guidance -- 4100/16000/42000/
 -- 130000, "be ready to spire accordingly" -- so Melalye's measured minima below are kept.)
+-- (Session.FlushDurations mirrors the tiers at which `back`, `flank` and `four` begin; change them there too.)
 local CUNNING = {
   [1] = { mana = 3000,   rage = 4, ded = 1.00, back = false, flank = false, four = false,  --  0% reduction
           msg = "You feel your fighting skills improve." },
@@ -771,6 +772,10 @@ end
 --     cast pose and no mana. So the roll comes before the spend, and the false return keeps HandleCast's "You cast
 --     X." and pose back. No era source says a Dispell could fail at all; RTK is the only one for the line and cost.
 -- Only the target's own line, "<caster> casts X on you.", is for another player.
+-- What a won roll ends is RTK's flushDuration() at level 0 (#443): the wards, potions, single-tier furies, stances, buffs and
+-- curses on the target. What it leaves: a spell with a dispel level above 0 in Spells.csv (SplDispel: Chung Ryong's rage and
+-- Baekho's cunning), the spell waits and the weapon enchant; and, where RTK does not, Propose's wait and every other fury
+-- bound to chungryong_rage below (the project owner). The rule is Session.FlushDurations.
 function verbs.cleanse(ctx, row)
   local cost = row.mana or 200
   if ctx.mp < cost then ctx:say("You do not have enough mana."); return false end
@@ -1197,6 +1202,7 @@ end
 -- wait is, so it also survives a relog and runs down only while the proposer is logged in. A death or @dispel clears
 -- the duration (they clear every status flag) but not the aether, so the aether half holds the 20 minutes across a
 -- death and a relog together; and since it runs only while logged in, it is the half that decides how long the wait is.
+-- A won Dispell clears neither half (#443, the project owner's one exception to RTK's flush).
 local PROPOSE_AETHER = 1200000
 function verbs.propose(ctx, row)
   if ctx:onCooldown(ctx.spellKey) or ctx:hasDuration(ctx.spellKey) then
@@ -1438,7 +1444,8 @@ local CR_RAGE_DURATION_MS = 938000                        -- RTK `local duration
 -- Spirit of war (Chongun) are copies of RTK's Chung ryong rage, each its own script with its own lines and graphic and
 -- all three with the same numbers (RTK Spells/Subpaths/Do/crossing_swords.lua, Barbarian/sonhi_rage.lua,
 -- Chongun/spirit_of_war.lua). A SpellParams.csv row binds each to chungryong_rage and names its ladder in `category`;
--- a row with none (Chung Ryong's own) climbs CHUNG_RYONG_RAGE above exactly as it always has. The row's `duration` is
+-- a row with none (Chung Ryong's own) climbs CHUNG_RYONG_RAGE above exactly as it always has. That binding is also what
+-- makes a fury outlast a won Dispell (Session.ClimbingFuryRow; the project owner, 2026-12-23). The row's `duration` is
 -- the run, armed by the first cast only; the wait is the spell's spell_effects.csv aether, as Chung Ryong's is.
 --   * tiers: mult (the whole-swing rage), mana, and ac (an AC delta, RTK's sign: more AC is more damage taken, as
 --     Session.Items.cs's ARMOR SIGN note keeps it). rtk_rage's climb costs defence: the scripts' recast adds armor 5 a
@@ -4192,9 +4199,8 @@ local FATE_FRIENDS = "needs_to_work_on_relationships|proven_to_be_good_friend"
 local FATE_MARRIAGES = "married_for_items|married_for_power|married_for_money|married_for_love"
 local FATE_CREATIVE_MS = 28800000                                 -- setDuration("creative", 28800000): 8 hours
 local FATE_DISPEL_ANIM, FATE_DISPEL_SOUND = 10, 34                -- Spells/NPCs/dispell.lua: sendAnimation(10), playSound(34)
--- The dispel's flushDuration() ends every duration of dispel level 0 or less, this spell's own "creative" among them;
--- here "creative" is a status flag the shared flush leaves, so the outcome names it (#431's review, F1).
-local FATE_DISPEL_ENDS = "creative"
+-- The dispel's flushDuration() ends every duration of dispel level 0 or less, this spell's own "creative" among them; the
+-- shared flush does the same (#443), so the outcome names nothing.
 local FATE_EXP = 0.25                                             -- below 99: a quarter of the level's span, both ways
 local FATE_EXP_TOP_GAIN, FATE_EXP_TOP_LOSS = 0.25, 0.5            -- at 99: of everything held (:187, :206)
 local function fate_marriage(text, key) return function(ctx) return ctx:legendTarget(FATE_MARRIAGES, key, text, 6, 1) end end
@@ -4205,7 +4211,7 @@ local FATE_OUTCOME = {
   ["You feel that people do not notice you."] = function(ctx) return ctx:targetArmorColor(0) end,
   ["You feel creative."] = function(ctx) return ctx:targetDuration("creative", FATE_CREATIVE_MS) end,
   ["You lose your train of thought and fail to be creative."] =
-    function(ctx) return ctx:dispelTarget(FATE_DISPEL_ANIM, FATE_DISPEL_SOUND, FATE_DISPEL_ENDS) end,
+    function(ctx) return ctx:dispelTarget(FATE_DISPEL_ANIM, FATE_DISPEL_SOUND) end,
   ["Your coinpurse feels heavier."] = function(ctx) return ctx:targetGold(10000, "10,000 gold added.") end,
   ["Your coinpurse feels lighter."] = function(ctx) return ctx:targetGold(-10000, "10,000 gold removed.") end,
   ["The gods smile upon you."] = function(ctx) return ctx:addTargetKarma(0.25) end,

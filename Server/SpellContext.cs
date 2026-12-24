@@ -526,10 +526,11 @@ public sealed class SpellContext
     public void   addTargetMana(double n) => _s.LuaAddTargetMana((int)System.Math.Round(n));
     /// <summary>Send the resolved target this spell's "&lt;caster&gt; casts &lt;name&gt; on you." (or flavor) line.</summary>
     public void   tellTarget()    => _s.LuaTellTarget(_sp);
-    /// <summary>Clear the resolved target's buff list and timed stances (RTK flushDuration; not the ward flags,
-    /// the Sanctuary and Cunning reductions or the enchant), inside the target's own monitor
-    /// (<c>Session.ReceiveFlush</c>). With <paramref name="endHolds"/>, the same section also wakes them from a
-    /// Doze (the sleep and the harder next hit it armed) and ends a venom.</summary>
+    /// <summary>End what RTK's flushDuration ends on the resolved target: buffs, curses, wards, the Sanctuary line's
+    /// reduction, single-tier furies and stances. The climbing furies (Chung Ryong's rage, Crossing swords, Skill up and the
+    /// rest), Baekho's Cunning, Propose's wait, the spell waits and the enchant stay (<c>Session.FlushDurations</c>). Inside
+    /// the target's own monitor (<c>Session.ReceiveFlush</c>). With <paramref name="endHolds"/>, the same section also wakes
+    /// them from a Doze (the sleep and the harder next hit it armed) and ends a venom.</summary>
     public void   flushTarget(bool endHolds) => _s.LuaFlushTarget(endHolds);
     /// <summary>Revive the resolved (dead) target in place at full health.</summary>
     public void   reviveTarget()  => _s.LuaReviveTarget(_sp);
@@ -1195,11 +1196,10 @@ public sealed class SpellContext
     public bool targetArmorColor(double color) => _s.LuaTargetArmorColor((int)color);
     /// <summary>The named duration <paramref name="key"/> on them for <paramref name="ms"/> (RTK <c>target:setDuration</c>).</summary>
     public bool targetDuration(string key, double ms) => _s.LuaTargetDuration(key, (int)ms);
-    /// <summary>The flush a won Dispell makes on them, and the named durations in <paramref name="endFlags"/> ('|' between
-    /// them) ended with it, then <paramref name="anim"/> and <paramref name="sound"/> over them (RTK
-    /// <c>dispell.cast(target)</c>, whose flushDuration() ends Reveal fate's <c>creative</c> too).</summary>
-    public bool dispelTarget(double anim, double sound, string endFlags = "") =>
-        _s.LuaDispelTarget((int)anim, (int)sound, endFlags);
+    /// <summary>The flush a won Dispell makes on them (<see cref="flushTarget"/>), then <paramref name="anim"/> and
+    /// <paramref name="sound"/> over them (RTK <c>dispell.cast(target)</c>, whose flushDuration() ends Reveal fate's
+    /// <c>creative</c> too).</summary>
+    public bool dispelTarget(double anim, double sound) => _s.LuaDispelTarget((int)anim, (int)sound);
     /// <summary>Their coins <paramref name="delta"/>, never below 0, then <paramref name="line"/>.</summary>
     public bool targetGold(double delta, string line) => _s.LuaTargetGold((long)delta, line);
     /// <summary>Their karma <paramref name="delta"/> (a negative one taken), with the karma graphic and RTK's line (addKarma,

@@ -80,8 +80,8 @@ public sealed partial class Session
         // fires ChungRyongRageWearOff there is a window in which the fury is over but unpaid. Dropping it there
         // (the old `now < _rageUntil` alone) let a player log out inside that window — or log out running and
         // stay out past the deadline — and come back owing nothing. A tier of 0 with a past deadline is a fury
-        // that already paid, or was STRIPPED by FlushDurations/ClearAllTimedEffects (death, @dispel, Cleanse),
-        // which owes no vita: those zero both fields, so neither term holds and nothing is written.
+        // that already paid, or was STRIPPED by ClearAllTimedEffects (death, @dispel), which owes no vita: that zeroes
+        // both fields, so neither term holds and nothing is written. A won Dispell strips no climbing fury.
         if (_crRageTier > 0 || now < _rageUntil) { e.RageUntil = TickToUnix(_rageUntil); e.RageAmount = _rageAmount; e.RageName = _rageName; e.CrRageTier = _crRageTier; }
         if (now < _sancDeductUntil)    { e.SancUntil = TickToUnix(_sancDeductUntil); e.SancMult = _sancDeduct; e.SancName = _sancDeductName; }
         if (now < _cunningDeductUntil) { e.CunningUntil = TickToUnix(_cunningDeductUntil); e.CunningMult = _cunningDeduct; }

@@ -1475,7 +1475,8 @@ public sealed partial class Session
     // skin turns back to flesh."). The status-flag store has no fade text of its own (only _buffs do, through
     // Content.FadeTextFor), so a verb that arms a duration with ctx:setDuration(key, ms, endLine) leaves its line here,
     // and the heartbeat says it once (RegenTick -> SayLapsedDurationLines) when the flag has run out or been cleared, as
-    // by death or @dispel, where RTK's pc_diescript runs the uncast too. Session state only: a relog keeps the flag
+    // by death or @dispel, where RTK's pc_diescript runs the uncast too. A won Dispell ends the flag as well, and says the
+    // line itself, at the flush (FlushDurations). Session state only: a relog keeps the flag
     // (Session.TimedEffects) but not its line, so a duration that ends after a relog ends silently. Written and read
     // under this session's monitor; _durationLineDue is the earliest a pending line can be due, read bare by RegenTick's
     // early-out as _nextBuffExpiry is.
@@ -3404,8 +3405,9 @@ public sealed partial class Session
     internal void LuaTellTarget(SpellDef sp) { if (_pcSpellTarget is not null) TellTarget(_pcSpellTarget, sp); }
     internal void LuaFlushTarget(bool endHolds) => _pcSpellTarget?.ReceiveFlush(endHolds);
 
-    /// <summary>A won Dispell-family cast lands on THIS player (the cleanse verb's <c>flushTarget</c>): strip
-    /// the buff list and the timed stances (<see cref="FlushDurations"/>) and push the stats that show it.
+    /// <summary>A won Dispell-family cast lands on THIS player (the cleanse verb's <c>flushTarget</c>): end every
+    /// duration RTK's own flush ends (<see cref="FlushDurations"/>, which says what stays), push the stats that show
+    /// it, and mark the character to be saved, so what ended does not come back at a relog.
     /// Cross-session: called on the target's own Session from the caster's thread, which holds the caster's
     /// monitor and the Lua gate and never <c>World._lock</c>, so this takes the target's monitor here, by
     /// <c>StateRank</c> like every peer write (<see cref="ReceiveSleep"/>, <see cref="ReceiveParalysis"/>). On
@@ -3435,6 +3437,7 @@ public sealed partial class Session
             CurePoison();
         }
         SendStats();
+        MarkDirty();
     }
     internal void LuaReviveTarget(SpellDef sp)
     {
@@ -5525,27 +5528,14 @@ public sealed partial class Session
     /// <c>flushDuration()</c>, <c>sendStatus()</c>, graphic 10, sound 34): inside their own monitor, the flush a won
     /// Dispell makes (<see cref="ReceiveFlush"/>, the holds too, as the poet's Dispell passes), then
     /// <paramref name="anim"/> and <paramref name="sound"/> over them. False with no target, or one gone.
-    /// <para>The named durations in <paramref name="endFlags"/> ('|' between them) end too, in the same section: RTK's
-    /// <c>flushDuration()</c> with no argument ends every duration of dispel level 0 or less
-    /// (<c>rtk/src/map/sl.c:6457</c>), Reveal fate's own <c>creative</c> among them (Spells.csv's <c>creative</c>,
-    /// dispel level 0), but the shared flush here leaves the status-flag store alone, where
-    /// <see cref="LuaTargetDuration"/> keeps <c>creative</c> (#431's review, F1). Only the flags this outcome names end:
-    /// what any other dispel clears is unchanged.</para></summary>
-    internal bool LuaDispelTarget(int anim, int sound, string? endFlags = null)
-    {
-        var flags = (endFlags ?? "").Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        return _pcSpellTarget?.ReceiveFate(s =>
+    /// <para>Reveal fate's own <c>creative</c> (<see cref="LuaTargetDuration"/>) ends with that flush, as every named
+    /// duration of dispel level 0 does (#443).</para></summary>
+    internal bool LuaDispelTarget(int anim, int sound) =>
+        _pcSpellTarget?.ReceiveFate(s =>
         {
             s.ReceiveFlush(endHolds: true);
-            // Ended through the guarded helper: a deadline already past, which HasStatusFlag reads as gone and the
-            // save's capture (CaptureTimedEffects) skips, so it is not written and does not come back at a relog.
-            bool ended = false;
-            foreach (var key in flags)
-                if (s.HasStatusFlag(key)) { s.SetStatusFlagUntil(key, 0); ended = true; }
-            if (ended) s.MarkDirty();
             s.BroadcastFx(s._char.Id, anim, sound);
         }) ?? false;
-    }
 
     /// <summary>Reveal fate's purse (<c>ctx:targetGold</c>; RTK <c>reveal_fate.lua:127-138</c>, on the target): their coins
     /// <paramref name="delta"/>, never below 0 (the script sets 0 under 10,000), then the status and
@@ -6148,6 +6138,12 @@ public sealed partial class Session
     private bool BackstabStance => Environment.TickCount64 < _backstabUntil;
     private bool FlankStance    => Environment.TickCount64 < _flankUntil;
     private bool FourWayStance  => Environment.TickCount64 < _fourWayUntil;
+    // The tier of Baekho's Cunning that grants each stance. A MIRROR of the `back`, `flank` and `four` columns of CUNNING
+    // in spell_verbs.lua, which is what arms them; read only by FlushDurations, to tell Cunning's own stances from an
+    // ordinary one. Keep the two in step (DispellFlagTests casts every tier). CunningKey names both the run's duration and
+    // the registry slot its tier is kept in, as RTK's script does.
+    private const string CunningKey = "baekhos_cunning";
+    private const int CunningBackstabTier = 2, CunningFlankTier = 3, CunningFourWayTier = 4;
 
     // Rage-tier timer (RTK player.rage — Wolf's/Tiger's/Dragon's Fury, Baekho's Rage): swingDamage.lua
     // multiplies the ENTIRE player swing by max(player.rage,1), so this is the single biggest melee
@@ -6230,8 +6226,8 @@ public sealed partial class Session
     // and takes its vita. Session.TimedEffects persists RageUntil AND CrRageTier, and keeps persisting them once
     // the deadline is past while the tier is unpaid, so a fury that lapses while you are logged off is restored
     // owing its drain and charges it on your first RegenTick beat back. _crRageTier==0 means not up (paid, or
-    // stripped by death/@dispel/Cleanse, which owe nothing). Mirror of CR_RAGE_DURATION_MS in
-    // spell_verbs.lua, which is what actually feeds a cast.
+    // stripped by death or @dispel, which owe nothing; a won Dispell leaves this fury and the other climbing ones below
+    // running). Mirror of CR_RAGE_DURATION_MS in spell_verbs.lua, which is what actually feeds a cast.
     private const int CrRageDurationMs = 938_000;
     private const string CrRageAcKey = "chung_ryongs_rage_ac";
     private int _crRageTier;
@@ -6252,20 +6248,24 @@ public sealed partial class Session
             ["skill_up"] = new[] { 1.0, 1.0, 1.0, 1.0, 1.0, 1.0 },
         };
 
-    /// <summary>The ladder named by the SpellParams.csv row (<c>category</c>) of the spell called <paramref name="name"/>
-    /// that the chungryong_rage verb runs; null for Chung Ryong's own rage (its row names none) or for any other
-    /// fury.</summary>
-    private static string? RowRageLadder(string name)
+    /// <summary>The SpellParams.csv row of the CLIMBING fury called <paramref name="name"/>: a spell bound to the
+    /// chungryong_rage verb, which is what makes a fury one that climbs (Chung Ryong's rage, Crossing swords, Sonhi rage,
+    /// Spirit of war, and the three Skill ups, which share a name and a ladder). Null for any other fury. Read by the
+    /// running fury's name, the one thing the rage slot keeps of its spell, and so for a run restored at login
+    /// too.</summary>
+    private static IReadOnlyDictionary<string, string>? ClimbingFuryRow(string name)
     {
         if (string.IsNullOrEmpty(name)) return null;
         foreach (var (key, row) in Content.SpellParams)
-        {
-            if (!string.Equals(row.GetValueOrDefault("verb", ""), "chungryong_rage", StringComparison.OrdinalIgnoreCase)) continue;
-            string ladder = row.GetValueOrDefault("category", "").Trim();
-            if (ladder.Length > 0 && Content.SpellByKey(key)?.Name == name) return ladder;
-        }
+            if (string.Equals(row.GetValueOrDefault("verb", ""), "chungryong_rage", StringComparison.OrdinalIgnoreCase)
+                && Content.SpellByKey(key)?.Name == name) return row;
         return null;
     }
+
+    /// <summary>The ladder a climbing fury's row names (<c>category</c>); null for Chung Ryong's own rage (its row names
+    /// none) or for any other fury.</summary>
+    private static string? RowRageLadder(string name) =>
+        ClimbingFuryRow(name)?.GetValueOrDefault("category", "").Trim() is { Length: > 0 } ladder ? ladder : null;
 
     // Called from RegenTick when the Chung Ryong fury lapses without being renewed: apply the tier's vita
     // price (tier 6 leaves you at 1 vita/mana), drop the AC buff, and reset the tier. Floors at 1 — the fury
@@ -6841,32 +6841,79 @@ public sealed partial class Session
         return _world.PeerAt(_char.Map, fx, fy);
     }
 
-    // RTK's `player:flushDuration()`, the write a won Dispell-family cast makes (the cleanse verb). It clears
-    // this player's buff list, every buff and debuff in it (stat buffs, curses, the Human Barrier hold), and
-    // zeroes the fury (rage and the Chung Ryong tier), stealth, Backstab, Flank and four-way timers. It is not
-    // ClearAllTimedEffects: the ward flags (Harden Body), the Sanctuary and Cunning reductions and the enchant
-    // stay, and only @dispel and death clear those (PR #338 re-check 2, F10). Nor does it touch the two holds
-    // that run on timers of their own: a Doze's _sleepUntil and a venom's _poisonUntil keep running after
-    // their slot entries go, unless ReceiveFlush is asked to end them too (every won Dispell-family cast). Reached
-    // from another player's cast only through ReceiveFlush, inside this player's monitor.
+    // WHAT A WON DISPELL LEAVES (#443). RTK's flushDuration() with no argument ends every duration whose spell has dispel
+    // level 0 or less and runs its uncast (rtk/src/map/sl.c:6441-6496, the test at :6457). The level is Spells.csv's
+    // SplDispel; a name with no row is level 0, as RTK's magicdb_search makes one. Above 0 among what this server runs:
+    // Chung ryong's rage and Baekho's cunning. TWO DEPARTURES from RTK, both the project owner's word, both level 0 there:
+    //   * Propose's wait stays (2026-12-18: "As RTK, with one exception: Propose's wait is not removed.").
+    //   * Every climbing fury stays (2026-12-23: "All climbing furies should exempt from dispell."): Crossing swords, Sonhi
+    //     rage, Spirit of war and Skill up, beside Chung Ryong's. RTK ends them and runs their uncast, which takes the vita
+    //     price at once (Subpaths/Do/crossing_swords.lua:156; Skill up's takes none). Here they run on and pay when they
+    //     lapse. The rule is the ladder binding (ClimbingFuryRow), not SplDispel, whose figures stay RTK's.
+    private const int WonDispelLevel = 0;
+
+    /// <summary>Does the duration kept under spell key <paramref name="key"/> outlast a won Dispell? One of a higher
+    /// dispel level does, as in RTK; and Propose's wait, which RTK would end (its level is 0) and the project owner
+    /// keeps: it is no effect on the player but what stops a second proposal.</summary>
+    private static bool OutlastsDispell(string key) =>
+        Content.SpellByKey(key) is { } sp && sp.Dispel > WonDispelLevel
+        || key.Equals("propose", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Does the fury in the rage slot outlast a won Dispell? One that climbs does (<see cref="ClimbingFuryRow"/>),
+    /// and one of a higher dispel level (Baekho's cunning, which has a verb of its own). The slot keeps the arming spell's
+    /// NAME (<c>_rageName</c>, saved with it), so both are found by that.</summary>
+    private bool FuryOutlastsDispell() =>
+        ClimbingFuryRow(_rageName) is not null
+        || Content.Spells.Any(s => s.Dispel > WonDispelLevel && s.Name.Equals(_rageName, StringComparison.OrdinalIgnoreCase));
+
+    // RTK's `player:flushDuration()`, the write a won Dispell-family cast makes (the cleanse verb) and Reveal fate's
+    // dispel. It ends what RTK gives dispel level 0: the buff list (stat buffs, curses, the Human Barrier hold), the
+    // named durations (Harden Body and the other wards, the two potions, "creative"), the Sanctuary line's reduction,
+    // a single-tier fury, stealth, and the Backstab and Flank stances. It leaves every climbing fury whole (multiplier,
+    // tier, armour, and so its drain when it lapses by itself), Baekho's Cunning whole (its duration, reduction, multiplier
+    // and stances), and the weapon enchant, which is no duration in RTK: only @dispel and death end those
+    // (ClearAllTimedEffects). It leaves Propose's wait and every spell wait. It does not touch a creature's form that is
+    // no disguise spell's (EndDisguise), nor the two holds that run on timers of their own: a Doze's _sleepUntil and a
+    // venom's _poisonUntil keep running after their slot entries go, unless ReceiveFlush is asked to end them too (every
+    // won Dispell-family cast). Reached from another player's cast only through ReceiveFlush, inside this player's monitor.
     private void FlushDurations()
     {
         EndDisguise();             // Costume's run: RTK's flushDuration runs its uncast (SplDispel 0)
         Interlocked.Increment(ref _durationsEnded);   // a Song of the Goddess run another player holds on us ends
-        BuffClear();
-        _rageUntil = 0;            _crRageTier = 0;   // see ClearAllTimedEffects: a STRIPPED fury owes no drain
+
+        // The rage slot and a climbing fury's armour part (a buff under a key of its own) both stay or both go.
+        bool furyStays = FuryOutlastsDispell();
+        BuffRemoveAll(b => !(b.Key == CrRageAcKey ? furyStays : OutlastsDispell(b.Key)));
+        if (!furyStays) { _rageUntil = 0; _crRageTier = 0; }   // both, as in ClearAllTimedEffects: no tier may outlive its slot
+
+        // Ended by a deadline already past: HasStatusFlag reads it as gone and the save's capture skips it.
+        foreach (var key in _statusFlags.Keys.ToArray())
+            if (!OutlastsDispell(key)) SetStatusFlagUntil(key, 0);
+        _sancDeductUntil = 0;      _sancDeduct = 1.0; _sancDeductName = "";   // a running Cunning's own re-asserts
+
         _stealthUntil = 0;
-        _backstabUntil = 0;
-        _flankUntil = 0;
-        _fourWayUntil = 0;
+        // The stances: an ordinary Backstab or Flank ends, and a running Cunning's own stand to its deadline. RTK keeps one
+        // flag for both (player.backstab): the ordinary stance's uncast clears it, and the next pc_calcstat runs Cunning's
+        // recast, which sets it again (Spells/Subpaths/Baekho/baekhos_cunning.lua:110-151). Here the settled state is set
+        // at once, also where an ordinary cast had overwritten Cunning's timer. The multiplier needs none of this: a
+        // single-tier fury is refused while any fury runs, so what holds the slot beside a running Cunning is Cunning or a
+        // climbing fury, and both stay.
+        int cunning = HasStatusFlag(CunningKey) ? Quest(QuestState.Registry).Get(CunningKey) : 0;
+        long cunningUntil = cunning > 0 ? _statusFlags[CunningKey] : 0;
+        _backstabUntil = cunning >= CunningBackstabTier ? cunningUntil : 0;
+        _flankUntil    = cunning >= CunningFlankTier    ? cunningUntil : 0;
+        _fourWayUntil  = cunning >= CunningFourWayTier  ? cunningUntil : 0;
+
         EndSelfTicks();            // Hear footstep's run: RTK's flushDuration ends it (SplDispel 0)
+        SayLapsedDurationLines();  // the uncast's line of a ward ended here (Invincibility's), now and once
     }
 
     /// <summary>Strip EVERY running timed effect on this session in one shot — stat buffs, curse/ward status
     /// flags, rage, the Sanctuary/Cunning deduction timers, the enchant multiplier, the two warrior stances,
     /// and any stealth or morph disguise (reverted so the look snaps back). Does NOT render, push stats, or
     /// persist — each caller owns that: <see cref="DispelSelf"/> refreshes + saves, and <see cref="Die"/> is
-    /// already redrawing as a ghost and saving. Shared so "@dispel" and death can't drift apart.</summary>
+    /// already redrawing as a ghost and saving. Shared so "@dispel" and death can't drift apart. No dispel level is
+    /// read here, unlike <see cref="FlushDurations"/>: it ends the climbing furies and Baekho's Cunning too.</summary>
     private void ClearAllTimedEffects()
     {
         RevertMorph();      // restore the real look before we wipe the buff that named the disguise
@@ -6882,7 +6929,7 @@ public sealed partial class Session
         // _crRageTier goes with _rageUntil, and must: the tier is what RegenTick reads to charge Chung Ryong's
         // wear-out drain, so leaving it set behind a zeroed deadline fires the drain on the very next tick —
         // on a player who just DIED it ran ChungRyongRageWearOff's Max(1, ...) floor against Hp 0 and stood
-        // the corpse back up at 1 HP. A fury that is stripped (death, @dispel, Cleanse) never wore out, so it
+        // the corpse back up at 1 HP. A fury that is stripped (death, @dispel) never wore out, so it
         // owes no vita; only lapsing on its own timer charges the price.
         _rageUntil = 0;            _rageAmount = 1;   _rageName = "";   _crRageTier = 0;
         _sancDeductUntil = 0;      _sancDeduct = 1.0; _sancDeductName = "";
@@ -6893,9 +6940,9 @@ public sealed partial class Session
     }
 
     /// <summary>"@dispel" — strip EVERY timed effect on the caster, buff and debuff alike, and re-render.
-    /// A superset of <see cref="FlushDurations"/> (which only covers stat buffs + rage + stealth + the two
-    /// warrior stances): this also clears the curse/ward status flags, the Sanctuary/Cunning deduction
-    /// timers and the enchant multiplier, and reverts a stealth or morph disguise so the look snaps back.
+    /// A superset of <see cref="FlushDurations"/> (a won Dispell, which leaves what RTK's dispel level protects, the
+    /// climbing furies and Propose's wait): this also ends those furies, Baekho's Cunning, that wait's status flag and the enchant
+    /// multiplier, and reverts a stealth or morph disguise so the look snaps back.
     /// Persists (MarkDirty), so a cleared effect can't be restored by a relog.</summary>
     internal void DispelSelf()
     {
