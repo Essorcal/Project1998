@@ -3449,13 +3449,19 @@ resolves the book icon internally, so no icon-id mapping pass is needed on the s
 
 **Slot cap:** the client's book array size is unconfirmed for 4.95; RTK 7.x uses 52 (`MAX_SPELLS`). The grant
 caps at 52 (env `P1998_SPELLBOOK_CAP`) so an over-long teach can't overrun the client array — raise once a live
-test confirms the real limit. The cap no longer bites: the mark gate and the ladder collapse below put every
-playable path between **1 and 51** entries at every reachable rank and alignment (1 is Peasant, which owns
-only Soothe). Worst case is a Hyun moo at Sam san — "Guardian" — at **51 of 52**, one slot of headroom, with
-the Dog spells and every Sage rung. Since the aligned Sam san rows (2026-10-24) that is every alignment, not only
-the unaligned one (an aligned Guardian held 48 before them, lacking three Poet families); re-measured by
-`Tests/SamSanAlignedRowTests.cs`'s book-size guard, which fails above the cap and writes the worst case to the
-test output. Anything added to the Poet list, or a `Content.MaxMark` raised to Sa san, needs this re-measured.
+test confirms the real limit. The mark gate and the ladder collapse below put every playable path's own set
+between **1 and 52** entries at every rank up to Sam san and every alignment (1 is Peasant, which owns only
+Soothe). Worst case is a Hyun moo at Sam san ("Guardian") at **52 of 52**, no headroom, with the Dog spells and
+every Sage rung, at every alignment. It was 51 until a rebuilt Poet kept Lay hands beside Fortify (#115).
+The cap does bite for a PC-subpath member who holds every spell their teacher sells: those come on top of the set
+(`Content.KeepHeldSubpathSpells`), and at Ee san or Sam san some are owed more than 52. The most, with every Sage
+rung: Druid 54 at Ee san and 58 at Sam san, Monk 53 and 57, Geomancer 55 and Muse 53 at Sam san. The rebuild then
+keeps every spell the book held and leaves out the last of those it did not. No path is owed more than 52 at Il san
+or below.
+`Tests/SamSanAlignedRowTests.cs`'s book-size guard measures the sets, fails above the cap and writes the worst case
+to the test output; `Tests/SubpathTeacherTests.cs`'s `TheMostAMemberCanHoldTodayFitsTheBook` writes what each PC
+subpath is owed. Anything added to the Poet list now passes the cap for a Guardian, and that or a `Content.MaxMark`
+raised to Sa san needs this re-measured.
 
 **Ability ladders (`Content.LadderRungs` → `RespecSpellSet`).** Mage learns nine single-target zaps that differ
 only in magnitude (Thunder Bolt → Spark → Singe → Ignite → Ion → Impact → Call Lightning → Stormstrike →

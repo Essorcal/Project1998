@@ -566,10 +566,10 @@ public sealed class SubpathTeacherTests
 
     /// <summary>The most subpath spells a member can hold today is what their teacher sells (nine, for a Druid), and
     /// every PC subpath's rebuilt book with all of them, at every alignment and rank and every Sage rung, keeps each and
-    /// holds everything else it is owed up to the client's 52 slots, no further. A rank-2 or rank-3 Druid is owed 53 or
-    /// 57: the base spells their book did not hold give way (the project owner, 2026-10-31, "Subpath spells stay";
+    /// holds everything else it is owed up to the client's 52 slots, no further. A rank-2 or rank-3 Druid is owed 54 or
+    /// 58: the base spells their book did not hold give way (the project owner, 2026-10-31, "Subpath spells stay";
     /// <see cref="ARebuildPastTheCapKeepsEveryHeldSpell"/> pins which). Red without the keep (they are not in the book),
-    /// and with the rebuild's old order (a Druid's 53 and 57 slots). Each subpath's largest set owed is written to the
+    /// and with the rebuild's old order (a Druid's 54 and 58 slots). Each subpath's largest set owed is written to the
     /// output.</summary>
     [Fact]
     public void TheMostAMemberCanHoldTodayFitsTheBook()
@@ -716,7 +716,7 @@ public sealed class SubpathTeacherTests
     }
 
     /// <summary>The books <see cref="ADevoteAtAShrineOrARenounceAtTheSummitKeepsRtksVersionOfEveryHeldSpell"/> runs:
-    /// rank 3, and rank 2 with the first Sage rung (rank 2 without one fits the book, so nothing is cut); each move to
+    /// rank 3, and rank 2 with the first Sage rung (each owes more than the book holds, so something is cut); each move to
     /// and from Unaligned; and each way of choosing the forgotten spells (the first entries, the last, an even spread,
     /// three fixed-seed picks, and the first with a held lower rung in place of a ladder's top).</summary>
     public static IEnumerable<object[]> DevoteBooks()

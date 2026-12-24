@@ -607,7 +607,8 @@ public static partial class Content
     // across two ladders. Learning ALL of them is what filled the book: 57 entries for a level-99 Ee san mage
     // against a 52-slot cap, so the tail was silently dropped. Once you have Hellfire, Thunder Bolt is not a
     // spell you would ever cast — so the character-rebuild grant (RespecSpellSet) keeps ONLY the top rung of
-    // each ladder you qualify for. Every class ends up between 20 and 48 entries at every mark.
+    // each ladder you qualify for. At level 99 every base class and NPC subpath ends up between 20 and 52
+    // entries at every mark.
     //
     // Ladders are per-class and by SHAPE, not by archetype: single-target zap, 4-way zap, self-only heal,
     // targeted heal and 4-way heal are five separate ladders because each does something the others can't,
@@ -624,18 +625,27 @@ public static partial class Content
     // A RUNG MUST HAVE NO AETHER. A cooldown is what separates "the attack you press" from "the button you
     // save for one moment", and the two are not tiers of one ability no matter how the damage numbers rank:
     // you cannot fight with a spell you may cast once every 19 seconds, so collapsing the ladder onto one
-    // takes the class's basic attack away rather than upgrading it. Two spells used to sit on ladders they do
-    // not belong to, and both were the top rung, so both were doing exactly that:
+    // takes the class's basic attack away rather than upgrading it. Three spells used to sit on ladders they do
+    // not belong to, and each was its ladder's top rung for some of the levels a character passes, so each was
+    // doing exactly that:
     //   Hellfire     (mage, was the 9th zap rung) — mana 1000 PLUS 70% of the pool, aether 19000, damage
     //                 ceil(magic * 2.15). A mage who ran @lvl came out holding it INSTEAD of Stormstrike.
     //   Retribution  (poet, was the 4th zap rung) — mana 500 and empties the pool, aether 24000, damage
     //                 ceil(magic * .34). Latent: Flare outranked it, so it only bit in the level band where
     //                 Retribution was the highest rung a poet qualified for.
-    // Both are still LEARNED — dropping a spell from LadderRungs doesn't remove it, it exempts it from the
+    //   Fortify      (poet, was the 2nd heal_self rung) — mana 200, heals 500, aether 65000 (RTK
+    //                 rtklua/Accepted/Spells/poet/fortify.lua:15; its reskins at :52, :89, :126). A poet who
+    //                 devoted or renounced came out holding it INSTEAD of Lay hands, the self-heal with no
+    //                 wait. RTK keeps both: its alignment swap exchanges each for its own version and removes
+    //                 neither (rtklua/Accepted/Scripts/swapAlignment.lua:88, :126). The project owner chose the
+    //                 same (#115).
+    // All three are still LEARNED — dropping a spell from LadderRungs doesn't remove it, it exempts it from the
     // collapse, which is how every other one-of-a-kind ability (Inferno, Dooms Fire, the traps, the summons)
-    // already survives. The mage now ends up with Stormstrike AND Hellfire, which is the real spellbook.
-    // BuildSpellLadders enforces this at load, so a rung added back here is dropped with a log line rather
-    // than quietly eating a class's attack again.
+    // already survives. The mage ends up with Stormstrike AND Hellfire, and the poet with Lay hands AND
+    // Fortify, which is the real spellbook.
+    // BuildSpellLadders enforces this at every load, from the effect table that load has just read, so a rung
+    // added here with an aether is dropped with a log line rather than quietly eating a class's attack again.
+    // No rung here has one, so a normal load logs nothing.
     private static readonly Dictionary<int, Dictionary<string, string[]>> LadderRungs = new()
     {
         [1] = new()   // Warrior — no zap ladder; its damage skills (Taunt/Slash/Berserk/Whirlwind) are all
@@ -662,7 +672,7 @@ public static partial class Content
         {
             ["zap"]         = new[] { "spark_poet", "singe_poet", "ignite_poet", "earthquake_poet", "flare_poet" },
             ["heal_area"]   = new[] { "vital_spark_poet", "anoint_poet", "remedy_poet", "heavens_kiss_poet" },
-            ["heal_self"]   = new[] { "lay_hands_poet", "fortify_poet" },
+            ["heal_self"]   = new[] { "lay_hands_poet" },   // not Fortify: it has a wait (the note above)
             ["heal_target"] = new[] { "recover_poet", "heal_poet", "revitalize_poet", "water_of_life_poet" },
             // Poet has no Soothe rung: it is the one class the live game refuses to (re)teach it to.
         },
@@ -678,9 +688,12 @@ public static partial class Content
         set => Builder.LadderOf = value;
     }
 
+    /// <summary>Build <see cref="LadderOf"/> from one load's spells and that same load's effect table.
+    /// <paramref name="spellFx"/> must be the loaded table: with an empty one the aether check below passes every
+    /// rung without a word (#115).</summary>
     private static Dictionary<int, Dictionary<string, (string Ladder, int Rung)>> BuildSpellLadders(
         IReadOnlyList<SpellDef> spells,
-        Func<SpellDef, SpellFx?> fxFor)
+        IReadOnlyDictionary<string, SpellFx> spellFx)
     {
         var family = BuildAlignFamilies(spells);
         var byLeader = spells.GroupBy(s => family.GetValueOrDefault(s.Key, s.Key), StringComparer.OrdinalIgnoreCase)
@@ -697,7 +710,7 @@ public static partial class Content
                     // "A RUNG MUST HAVE NO AETHER" note on LadderRungs. Dropping it here leaves it OFF every
                     // ladder, which means RespecSpellSet keeps it outright instead of letting it displace the
                     // class's actual attack.
-                    else if (siblings.Select(fxFor).FirstOrDefault(fx => fx is not null)?.Aether is > 0 and var aether)
+                    else if (siblings.Select(s => spellFx.GetValueOrDefault(s.Key)).FirstOrDefault(fx => fx is not null)?.Aether is > 0 and var aether)
                         Log.Warn($"spell ladder {pathId}/{ladderId}: '{rungs[i]}' has a {aether}ms aether — " +
                                  $"not a rung, granted on its own instead");
                     else
@@ -982,7 +995,7 @@ public static partial class Content
     /// <paramref name="pathId"/>'s own PC subpath, appended after the rebuilt set in the order the book held them,
     /// each once, and the set cut to <see cref="SpellBookCap"/>. Nothing for any other path, or with no book given.
     /// <para><b>Past the cap, what the book did not hold gives way</b> (the project owner, 2026-10-31, "Subpath
-    /// spells stay"). A rank-2 or rank-3 Druid with all nine Druid spells is owed 53 or 57 entries, and the book keeps
+    /// spells stay"). A rank-2 or rank-3 Druid with all nine Druid spells is owed 54 or 58 entries, and the book keeps
     /// 52 (<c>Session.SyncSpellbook</c> keeps the first <see cref="SpellBookCap"/>). So every held subpath spell stays,
     /// and so does every entry of the rebuilt set the book already held; the entries the book did not hold (base spells
     /// the member had forgotten, which the rebuild hands back) fill what is left, in the set's order, and the last of

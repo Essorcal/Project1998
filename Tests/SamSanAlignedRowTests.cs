@@ -363,7 +363,7 @@ public sealed class SamSanAlignedRowTests
     /// (where its path may hold them) and every Sage rung. Level 99 is each path's largest book: a higher level only adds
     /// rows, and each ladder keeps one rung. A grant past the cap is cut silently (<c>Session.SyncSpellbook</c> takes the
     /// first <see cref="Content.SpellBookCap"/>), so the worst case is written to the test output. A guard: green on
-    /// 473789e too, where the worst case was 51.</summary>
+    /// 473789e too, where the worst case was 51; 52 since a rebuilt Poet keeps Lay hands beside Fortify (#115).</summary>
     [Fact]
     public void NoRebuiltBookPassesTheClientsSlots()
     {
