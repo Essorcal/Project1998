@@ -1126,7 +1126,7 @@ public static partial class Content
     // SplMark and PthMarkN are the same rank axis. PthType is loaded alongside into PathBase (PathBaseOf).
     private const int MaxPathRank = 15;   // Paths.csv goes PthMark0..PthMark15; only 0..5 are ever populated
 
-    private static Dictionary<int, string[]> PathRanks
+    private static IReadOnlyDictionary<int, IReadOnlyList<string>> PathRanks
     {
         get => _snapshotBuilder?.PathRanks ?? Snapshot.PathRanks;
         set => Builder.PathRanks = value;
@@ -1139,7 +1139,7 @@ public static partial class Content
     public static string PathTitle(int pathId, int mark)
     {
         if (!PathRanks.TryGetValue(pathId, out var ladder)) return PathName(pathId);
-        if (mark > 0 && mark < ladder.Length && ladder[mark].Length > 0) return ladder[mark];
+        if (mark > 0 && mark < ladder.Count && ladder[mark].Length > 0) return ladder[mark];
         return ladder[0].Length > 0 ? ladder[0] : PathName(pathId);
     }
 
@@ -1189,7 +1189,7 @@ public static partial class Content
     //     icon 3  Do        / Spy       / Shaman    / Muse
     //     icon 4  Chung ryong / Baekho  / Ju jak    / Hyun moo
     // So a character's whole user-list identity is one PthId: PthType picks the column, PthIcon the badge.
-    private static Dictionary<int, int> PathIcon
+    private static IReadOnlyDictionary<int, int> PathIcon
     {
         get => _snapshotBuilder?.PathIcon ?? Snapshot.PathIcon;
         set => Builder.PathIcon = value;
@@ -1234,7 +1234,7 @@ public static partial class Content
     // PthId -> PthType, the BASE path a (sub)class descends from (RTK class_db.c classdb_path): every subpath
     // collapses onto 1 Warrior / 2 Rogue / 3 Mage / 4 Poet, e.g. Chung ryong (6) and Barbarian (10) are both
     // base 1. 0 = Peasant, 5 = Dreamweaver/Archon (RTK's GM branch, which skips every wear restriction).
-    private static Dictionary<int, int> PathBase
+    private static IReadOnlyDictionary<int, int> PathBase
     {
         get => _snapshotBuilder?.PathBase ?? Snapshot.PathBase;
         set => Builder.PathBase = value;

@@ -145,7 +145,7 @@ public static partial class Content
             foreach (var kv in paths)
                 if (!string.IsNullOrEmpty(kv.Value)) { pathIdByName.TryAdd(kv.Value, kv.Key); pathRankByName.TryAdd(kv.Value, (kv.Key, 0)); }
             foreach (var (id, ladder) in pathRanks)
-                for (int m = 1; m < ladder.Length; m++)
+                for (int m = 1; m < ladder.Count; m++)
                     if (ladder[m].Length > 0) { pathIdByName.TryAdd(ladder[m], id); pathRankByName.TryAdd(ladder[m], (id, m)); }
             PathIdByNameIndex = pathIdByName;
             PathRankByNameIndex = pathRankByName;

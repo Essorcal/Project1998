@@ -598,13 +598,13 @@ public static partial class Content
 
     private static (
         Dictionary<int, string> Paths,
-        Dictionary<int, string[]> Ranks,
+        Dictionary<int, IReadOnlyList<string>> Ranks,
         Dictionary<int, int> Bases,
         Dictionary<int, int> Icons,
         Dictionary<int, int> Chats) LoadPaths(CsvTable csv)
     {
         var paths = new Dictionary<int, string>();
-        var ranks = new Dictionary<int, string[]>();
+        var ranks = new Dictionary<int, IReadOnlyList<string>>();
         var bases = new Dictionary<int, int>();
         var icons = new Dictionary<int, int>();
         var chats = new Dictionary<int, int>();
@@ -1388,9 +1388,10 @@ public static partial class Content
     // MapCells.csv -> per-map authored cell overrides. Blank value column = inherit from the .map file, so
     // "Map,X,Y,,0," means "make this tile walkable, leave its graphics alone". Rows for maps that don't exist
     // are kept: the map may simply not be in the registry yet, and MapData only ever asks for its own id.
-    private static (Dictionary<ushort, List<CellOverride>>, int) LoadMapCells(CsvTable csv)
+    private static (Dictionary<ushort, IReadOnlyList<CellOverride>>, int) LoadMapCells(CsvTable csv)
     {
-        var d = new Dictionary<ushort, List<CellOverride>>();
+        var d = new Dictionary<ushort, IReadOnlyList<CellOverride>>();
+        var filling = new Dictionary<ushort, List<CellOverride>>();   // the same lists, writable while the rows are read
         int n = 0;
         foreach (var col in csv)
         {
@@ -1404,7 +1405,7 @@ public static partial class Content
             }
             var tile = U("Tile"); var pass = U("Pass"); var obj = U("Obj");
             if (tile is null && pass is null && obj is null) continue;   // a row that overrides nothing
-            if (!d.TryGetValue(m, out var list)) d[m] = list = new();
+            if (!filling.TryGetValue(m, out var list)) d[m] = filling[m] = list = new();
             list.Add(new CellOverride(m, x, y, tile, pass, obj));
             n++;
             col.Keep();
@@ -1459,15 +1460,16 @@ public static partial class Content
         return d;
     }
 
-    private static Dictionary<int, Dictionary<int, uint>> LoadLevelExp(CsvTable csv)
+    private static Dictionary<int, IReadOnlyDictionary<int, uint>> LoadLevelExp(CsvTable csv)
     {
-        var table = new Dictionary<int, Dictionary<int, uint>>();
+        var table = new Dictionary<int, IReadOnlyDictionary<int, uint>>();
+        var filling = new Dictionary<int, Dictionary<int, uint>>();   // the same tables, writable while the rows are read
         foreach (var col in csv)
         {
             if (!int.TryParse(col.Require("Path"), out var p)) continue;
             if (!int.TryParse(col.Require("Level"), out var lvl)) continue;
             if (!uint.TryParse(col.Require("CumExp"), out var exp)) continue;
-            if (!table.TryGetValue(p, out var byLevel)) table[p] = byLevel = new Dictionary<int, uint>();
+            if (!filling.TryGetValue(p, out var byLevel)) table[p] = filling[p] = byLevel = new Dictionary<int, uint>();
             byLevel[lvl] = exp;
             col.Keep();
         }
