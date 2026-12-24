@@ -2282,7 +2282,8 @@ public sealed partial class Session
     private int  _poisonPerTick, _poisonFxAnim;
     private uint _poisonBy;
     // Whole-second bounds for a RAGGED tick cadence, when the venom that applied this one asked for it
-    // (game-data/MobSpells.csv TickMinMs/TickMaxMs). 0 = the fixed World.PoisonTickMs beat.
+    // (game-data/MobSpells.csv TickMinMs/TickMaxMs). 0 = the fixed World.PoisonTickMs beat; the two equal = a fixed
+    // beat of that length (Toxic spray's 1 s). See FixedPoisonGap.
     private int  _poisonTickMin, _poisonTickMax;
     // Spy kit's Toxic spray on a player (Session.SpringSpyTrap): its tick line only on an even second of the clock, as its
     // script's `os.time() % 2 == 0` sends it, at 1 vita too; and no line when it ends (its script has no uncast). The
@@ -2306,10 +2307,18 @@ public sealed partial class Session
     /// on a fraction of one. Drawn fresh every tick, so the rhythm never settles into a pattern.</summary>
     private int NextPoisonGap()
     {
-        if (_poisonTickMin <= 0 || _poisonTickMax < _poisonTickMin) return World.PoisonTickMs;
+        if (FixedPoisonGap is > 0 and var gap) return gap;
         int steps = (_poisonTickMax - _poisonTickMin) / 1000;
         return _poisonTickMin + 1000 * Random.Shared.Next(steps + 1);
     }
+
+    /// <summary>This poison's gap when it is always the same, or 0 when each is drawn from a band:
+    /// <see cref="World.PoisonTickMs"/> with no band of its own, or its band's one value when min and max are equal (Toxic
+    /// spray on a player, 1,000 ms). A fixed gap runs from when the last tick was due, a drawn one from the beat that
+    /// fired it, as it always has (<see cref="TickPoison"/>, #446).</summary>
+    private int FixedPoisonGap =>
+        _poisonTickMin <= 0 || _poisonTickMax < _poisonTickMin ? World.PoisonTickMs
+        : _poisonTickMax == _poisonTickMin ? _poisonTickMin : 0;
 
     /// <summary>Is this player currently venomed?</summary>
     internal bool Poisoned => _poisonUntil > Environment.TickCount64;
@@ -2392,16 +2401,25 @@ public sealed partial class Session
     /// reordering it. The one race is benign and deliberate: a venom applied between this read and the
     /// return makes the tick skip that player for ONE beat (333 ms), never lose them, because
     /// <c>_poisonNextTick</c> is already a whole gap away and the next beat reads the new value. The
-    /// decision this method acts on is still the guarded one — the test below the monitor is unchanged.</para></summary>
-    internal void TickPoison()
+    /// decision this method acts on is still the guarded one — the test below the monitor is unchanged.</para>
+    /// <para><b>When the next tick is due.</b> With a fixed gap (<see cref="FixedPoisonGap"/>), one gap after this one was
+    /// due, so a venom of 160 s ticks 106 times and not 95 or 96, and Toxic spray's 40 s ticks 39 times and not 30
+    /// (<see cref="Cadence.NextDue"/>, #446: at most one tick a call, and a whole gap from now after a stall). RTK's player
+    /// timers re-arm the same way (<c>rtk/src/map/pc.c:192-195</c>). A gap drawn from a band runs from the beat that fired
+    /// this tick, as before.</para></summary>
+    /// <param name="clock">A test's own reading of the clock; null, as the heartbeat calls it, reads
+    /// <c>Environment.TickCount64</c> once the monitor is held.</param>
+    internal void TickPoison(long? clock = null)
     {
         if (Volatile.Read(ref _poisonUntil) == 0) return;   // the common case: no monitor entered at all
         using var _ = EnterState();   // #29: cross-thread entry into this session's state
         if (_poisonUntil == 0) return;
-        if (!Poisoned) { CurePoison(); return; }
+        long now = clock ?? Environment.TickCount64;
+        if (now >= _poisonUntil) { CurePoison(); return; }
         if (IsDead) { CurePoison(); return; }
-        if (Environment.TickCount64 < _poisonNextTick) return;
-        _poisonNextTick = Environment.TickCount64 + NextPoisonGap();
+        if (now < _poisonNextTick) return;
+        _poisonNextTick = FixedPoisonGap is > 0 and var gap ? Cadence.NextDue(_poisonNextTick, gap, now)
+                                                            : now + NextPoisonGap();
 
         int dam = Math.Min(_poisonPerTick, Math.Max(0, (int)_char.Hp - 1));   // never the killing blow
         if (_poisonFxAnim > 0) BroadcastStatusFx(_poisonFxAnim);
