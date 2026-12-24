@@ -539,6 +539,85 @@ public class ContentReloadTests
         }
     }
 
+    /// <summary>The members of the content snapshot that still hand out a type a caller could write to, each with
+    /// the type at fault. They are outside #111's eight and are listed so that the fact below can hold every other
+    /// member. Narrow one and its line must go: the fact fails on a line that is no longer true.</summary>
+    private static readonly IReadOnlySet<string> StillMutable = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "AmbushBursts: Int32[]",
+        "DoorSwaps: UInt16[]",
+        "LadderOf: Dictionary<String, ValueTuple<String, Int32>>",
+        "MobSpells: MobSpellDef[]",
+        "MorphDispatchSpells: Dictionary<String, UInt16>",
+        "NpcCompositions: NpcAbilityRef[]",
+        "PathChat: Dictionary<Int32, Int32>",
+        "ShopBuysFrom: String[]",
+        "ShopCatalogues: String[]",
+        "ShopStock: String[]",
+        "SpellCosts: Dictionary<Int32, LearnCost>",
+    };
+
+    /// <summary>Published content is shared by every thread with no lock, and the only thing that keeps it whole is
+    /// that nobody writes to it after the publish. A write through a <c>Dictionary</c> or a <c>List</c> member would
+    /// compile, change the live tables under every reader, and say nothing. So each member's declared type, with
+    /// everything nested in it (the values of a dictionary, the elements of a list, the parts of a tuple), must be a
+    /// type with no way to write to it.
+    /// <para>The walk stops at the project's own row types (ItemDef, BgmZone and the like): what a row holds is not
+    /// looked at.</para></summary>
+    [Fact]
+    public void NoContentSnapshotMemberExposesAMutableCollection()
+    {
+        lock (TestProcessState.Gate)
+        {
+            TestProcessState.LoadContent();
+
+            const System.Reflection.BindingFlags flags =
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+            var builder = typeof(Content).GetNestedType("ContentSnapshotBuilder",
+                System.Reflection.BindingFlags.NonPublic)!;
+            var facades = SnapshotBackedFacades();
+            var found = new SortedSet<string>(StringComparer.Ordinal);
+
+            foreach (var member in Content.SnapshotIdentityForTests.GetType().GetProperties(flags))
+            {
+                foreach (var type in MutableCollectionsIn(member.PropertyType))
+                    found.Add($"{member.Name}: {TypeName(type)}");
+
+                // The builder and the facade are the two other ways to the same object.
+                Assert.True(builder.GetProperty(member.Name, flags)?.PropertyType == member.PropertyType,
+                    $"ContentSnapshotBuilder.{member.Name} is not declared as the snapshot's {TypeName(member.PropertyType)}.");
+                Assert.True(facades[member.Name].Property.PropertyType == member.PropertyType,
+                    $"The facade of ContentSnapshot.{member.Name} is not declared as the snapshot's {TypeName(member.PropertyType)}.");
+            }
+
+            var exposed = found.Except(StillMutable).ToList();
+            Assert.True(exposed.Count == 0,
+                "ContentSnapshot members that expose a mutable collection:\n  " + string.Join("\n  ", exposed));
+            var stale = StillMutable.Except(found).ToList();
+            Assert.True(stale.Count == 0,
+                "No longer true, take these out of StillMutable:\n  " + string.Join("\n  ", stale));
+        }
+    }
+
+    /// <summary>Every collection type in <paramref name="type"/>, itself included, that has a way to write to it:
+    /// an array, or anything that is an <c>ICollection</c>, generic or not. That takes in the lists, dictionaries,
+    /// sets, queues and stacks and their writable interfaces, and leaves out the <c>IReadOnly</c> ones.</summary>
+    private static IEnumerable<Type> MutableCollectionsIn(Type type)
+    {
+        if (type.GetInterfaces().Append(type).Any(i => i == typeof(System.Collections.ICollection)
+                || (i.IsGenericType && i.GetGenericTypeDefinition() == typeof(ICollection<>))))
+            yield return type;
+
+        var parts = type.IsArray ? new[] { type.GetElementType()! } : type.GetGenericArguments();
+        foreach (var nested in parts.SelectMany(MutableCollectionsIn)) yield return nested;
+    }
+
+    private static string TypeName(Type type) =>
+        type.IsArray ? TypeName(type.GetElementType()!) + "[]"
+        : type.IsGenericType
+            ? $"{type.Name[..type.Name.IndexOf('`')]}<{string.Join(", ", type.GetGenericArguments().Select(TypeName))}>"
+            : type.Name;
+
     private static readonly IReadOnlyDictionary<string, string> SnapshotFacadeNames =
         new Dictionary<string, string>
         {

@@ -147,7 +147,7 @@ public static partial class Content
     // total exp needed to LEAVE `level` (i.e. reach level+1). Long-format CSV (game-data/LevelExp.csv,
     // generated from the RTK file — see awk one-liner in git history) with one row per (Path, Level). Path ids
     // match PathIdForClass (0 Peasant/1 Warrior/2 Rogue/3 Mage/4 Poet); level 99 is the cap and has no entry.
-    private static Dictionary<int, Dictionary<int, uint>> LevelExp
+    private static IReadOnlyDictionary<int, IReadOnlyDictionary<int, uint>> LevelExp
     {
         get => _snapshotBuilder?.LevelExp ?? Snapshot.LevelExp;
         set => Builder.LevelExp = value;

@@ -292,7 +292,7 @@ public static partial class Content
     // graphic (or vice versa). Applied by MapData.Load as the LAST authored layer, so a hand-written row
     // beats DoorDefaultOpen / DefaultClosed / ForceOpen. The .map files themselves are never modified.
     public sealed record CellOverride(ushort Map, ushort X, ushort Y, ushort? Tile, ushort? Pass, ushort? Obj);
-    private static IReadOnlyDictionary<ushort, List<CellOverride>> MapCells
+    private static IReadOnlyDictionary<ushort, IReadOnlyList<CellOverride>> MapCells
     {
         get => _snapshotBuilder?.MapCells ?? Snapshot.MapCells;
         set => Builder.MapCells = value;
@@ -305,7 +305,7 @@ public static partial class Content
     }
     /// <summary>Authored cell overrides for one map (empty if none).</summary>
     public static IReadOnlyList<CellOverride> MapCellsFor(ushort map) =>
-        MapCells.TryGetValue(map, out var l) ? l : (IReadOnlyList<CellOverride>)Array.Empty<CellOverride>();
+        MapCells.TryGetValue(map, out var l) ? l : Array.Empty<CellOverride>();
     /// <summary>Given the object a player faces, return the swapped door run (startDx + new ids), or null if it
     /// isn't a door. Mirrors the old Session.Movement.DoorToggle switch, now data-driven.</summary>
     public static (int StartDx, ushort[] Objs)? DoorToggleFor(int obj)

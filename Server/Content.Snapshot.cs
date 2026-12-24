@@ -133,8 +133,8 @@ public static partial class Content
             new Dictionary<int, (int, ushort[])>();
         internal IReadOnlyList<(int Lo, int Hi, int Delta)> DoorDeltas { get; set; } = new List<(int, int, int)>();
         internal IReadOnlyDictionary<int, ushort> DoorDefaultOpen { get; set; } = new Dictionary<int, ushort>();
-        internal IReadOnlyDictionary<ushort, List<CellOverride>> MapCells { get; set; } =
-            new Dictionary<ushort, List<CellOverride>>();
+        internal IReadOnlyDictionary<ushort, IReadOnlyList<CellOverride>> MapCells { get; set; } =
+            new Dictionary<ushort, IReadOnlyList<CellOverride>>();
         internal int MapCellCount { get; set; }
 
         internal IReadOnlyList<MobDef> Mobs { get; set; } = new List<MobDef>();
@@ -171,8 +171,10 @@ public static partial class Content
             new Dictionary<string, IReadOnlyList<(string, string[])>>(StringComparer.OrdinalIgnoreCase);
         internal IReadOnlyDictionary<string, NpcAbilityRef[]> NpcCompositions { get; set; } =
             new Dictionary<string, NpcAbilityRef[]>(StringComparer.OrdinalIgnoreCase);
-        internal Dictionary<string, bool> MobFleeOverrides { get; set; } = new(StringComparer.OrdinalIgnoreCase);
-        internal Dictionary<string, bool> MobStationaryOverrides { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+        internal IReadOnlyDictionary<string, bool> MobFleeOverrides { get; set; } =
+            new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        internal IReadOnlyDictionary<string, bool> MobStationaryOverrides { get; set; } =
+            new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
 
         internal IReadOnlyList<SpellDef> Spells { get; set; } = new List<SpellDef>();
         internal IReadOnlyDictionary<int, string> Paths { get; set; } = new Dictionary<int, string>();
@@ -191,12 +193,13 @@ public static partial class Content
             new Dictionary<string, Dictionary<int, LearnCost>>(StringComparer.OrdinalIgnoreCase);
         internal IReadOnlyDictionary<int, Dictionary<string, (string Ladder, int Rung)>> LadderOf { get; set; } =
             new Dictionary<int, Dictionary<string, (string, int)>>();
-        internal Dictionary<int, string[]> PathRanks { get; set; } = new();
+        internal IReadOnlyDictionary<int, IReadOnlyList<string>> PathRanks { get; set; } =
+            new Dictionary<int, IReadOnlyList<string>>();
         internal IReadOnlyDictionary<string, (int PathId, int Mark)> PathRankByName { get; set; } =
             new Dictionary<string, (int, int)>(StringComparer.OrdinalIgnoreCase);
-        internal Dictionary<int, int> PathIcon { get; set; } = new();
+        internal IReadOnlyDictionary<int, int> PathIcon { get; set; } = new Dictionary<int, int>();
         internal Dictionary<int, int> PathChat { get; set; } = new();
-        internal Dictionary<int, int> PathBase { get; set; } = new();
+        internal IReadOnlyDictionary<int, int> PathBase { get; set; } = new Dictionary<int, int>();
         internal IReadOnlyDictionary<string, int> RageAmount { get; set; } =
             new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         internal IReadOnlyDictionary<string, (double Amt, int Mana)> EnchantSpells { get; set; } =
@@ -221,7 +224,7 @@ public static partial class Content
 
         internal IReadOnlyList<MusicTrack> MusicTracks { get; set; } = new List<MusicTrack>();
         internal IReadOnlyList<BgmZone> BgmZones { get; set; } = new List<BgmZone>();
-        internal Dictionary<ushort, BgmPick> BgmByMap { get; set; } = new();
+        internal IReadOnlyDictionary<ushort, BgmPick> BgmByMap { get; set; } = new Dictionary<ushort, BgmPick>();
         internal (ushort bgm, byte type)? DefaultBgm { get; set; }
         internal (ushort bgm, byte type)? DefaultBgmNew { get; set; }
 
@@ -231,7 +234,8 @@ public static partial class Content
             new Dictionary<int, (int, int, int, int)>();
         internal IReadOnlyDictionary<string, double> Tuning { get; set; } =
             new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
-        internal Dictionary<int, Dictionary<int, uint>> LevelExp { get; set; } = new();
+        internal IReadOnlyDictionary<int, IReadOnlyDictionary<int, uint>> LevelExp { get; set; } =
+            new Dictionary<int, IReadOnlyDictionary<int, uint>>();
         internal IReadOnlyList<string> RejectedScripts { get; set; } = Array.Empty<string>();
         internal ContentLoadReport LoadReport { get; set; } = ContentLoadReport.Empty;
 
@@ -362,7 +366,7 @@ public static partial class Content
         internal IReadOnlyDictionary<int, (int StartDx, ushort[] Objs)> DoorSwaps { get; }
         internal IReadOnlyList<(int Lo, int Hi, int Delta)> DoorDeltas { get; }
         internal IReadOnlyDictionary<int, ushort> DoorDefaultOpen { get; }
-        internal IReadOnlyDictionary<ushort, List<CellOverride>> MapCells { get; }
+        internal IReadOnlyDictionary<ushort, IReadOnlyList<CellOverride>> MapCells { get; }
         internal int MapCellCount { get; }
         internal IReadOnlyList<MobDef> Mobs { get; }
         internal IReadOnlyList<SpawnDef> Spawns { get; }
@@ -385,8 +389,8 @@ public static partial class Content
         internal IReadOnlyDictionary<ushort, AmbushMapDef> Ambushes { get; }
         internal IReadOnlyDictionary<string, IReadOnlyList<(string Name, string[] Keys)>> ShopCatalogues { get; }
         internal IReadOnlyDictionary<string, NpcAbilityRef[]> NpcCompositions { get; }
-        internal Dictionary<string, bool> MobFleeOverrides { get; }
-        internal Dictionary<string, bool> MobStationaryOverrides { get; }
+        internal IReadOnlyDictionary<string, bool> MobFleeOverrides { get; }
+        internal IReadOnlyDictionary<string, bool> MobStationaryOverrides { get; }
         internal IReadOnlyList<SpellDef> Spells { get; }
         internal IReadOnlyDictionary<int, string> Paths { get; }
         internal IReadOnlyDictionary<string, SpellFx> SpellFx { get; }
@@ -397,11 +401,11 @@ public static partial class Content
         internal IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> SpellParams { get; }
         internal IReadOnlyDictionary<string, Dictionary<int, LearnCost>> SpellCosts { get; }
         internal IReadOnlyDictionary<int, Dictionary<string, (string Ladder, int Rung)>> LadderOf { get; }
-        internal Dictionary<int, string[]> PathRanks { get; }
+        internal IReadOnlyDictionary<int, IReadOnlyList<string>> PathRanks { get; }
         internal IReadOnlyDictionary<string, (int PathId, int Mark)> PathRankByName { get; }
-        internal Dictionary<int, int> PathIcon { get; }
+        internal IReadOnlyDictionary<int, int> PathIcon { get; }
         internal Dictionary<int, int> PathChat { get; }
-        internal Dictionary<int, int> PathBase { get; }
+        internal IReadOnlyDictionary<int, int> PathBase { get; }
         internal IReadOnlyDictionary<string, int> RageAmount { get; }
         internal IReadOnlyDictionary<string, (double Amt, int Mana)> EnchantSpells { get; }
         internal IReadOnlyDictionary<string, (TrapKind Kind, int Level, int Mana)> TrapSpells { get; }
@@ -415,13 +419,13 @@ public static partial class Content
         internal IReadOnlyDictionary<(int Path, string Tier), (int Level, string Karma)> ArmorQuestGates { get; }
         internal IReadOnlyList<MusicTrack> MusicTracks { get; }
         internal IReadOnlyList<BgmZone> BgmZones { get; }
-        internal Dictionary<ushort, BgmPick> BgmByMap { get; }
+        internal IReadOnlyDictionary<ushort, BgmPick> BgmByMap { get; }
         internal (ushort bgm, byte type)? DefaultBgm { get; }
         internal (ushort bgm, byte type)? DefaultBgmNew { get; }
         internal IReadOnlyDictionary<string, bool> CraftingToggleOverrides { get; }
         internal IReadOnlyDictionary<int, (int HpMin, int HpMax, int MpMin, int MpMax)> PathGrowth { get; }
         internal IReadOnlyDictionary<string, double> Tuning { get; }
-        internal Dictionary<int, Dictionary<int, uint>> LevelExp { get; }
+        internal IReadOnlyDictionary<int, IReadOnlyDictionary<int, uint>> LevelExp { get; }
         internal IReadOnlyList<string> RejectedScripts { get; }
         internal ContentLoadReport LoadReport { get; }
     }

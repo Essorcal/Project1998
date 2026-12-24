@@ -55,7 +55,7 @@ public static partial class Content
     // cave play its area's theme without being listed, and — unlike leaving it to "whatever is already
     // playing" — it also works when you LOG IN inside one, where there is no previous song to inherit.
     public sealed record BgmPick(ushort Track, byte Type, ushort Track5x, byte Type5x, string Zone, int Hops);
-    private static Dictionary<ushort, BgmPick> BgmByMap
+    private static IReadOnlyDictionary<ushort, BgmPick> BgmByMap
     {
         get => _snapshotBuilder?.BgmByMap ?? Snapshot.BgmByMap;
         set => Builder.BgmByMap = value;
