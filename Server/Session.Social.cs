@@ -1085,7 +1085,9 @@ public sealed partial class Session
         // one of them answers: RTK frees the waiting script for every NPC in earshot (clif_sendnpcsay). See
         // DropWaitingDialog.
         DropWaitingDialog("speech to an NPC");
-        _ = RunNpcSayAsync(candidates, say);
+        _conversationStep++;         // a spoken script is a conversation step too: see NoOtherBoxUp
+        try { _ = RunNpcSayAsync(candidates, say); }
+        finally { _conversationStep--; }
     }
 
     private async Task RunNpcSayAsync(List<(Mob npc, NpcDef def, List<INpcSayHandler> handlers)> candidates, string speech)

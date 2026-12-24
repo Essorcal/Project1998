@@ -242,6 +242,8 @@ public sealed partial class Session
 
         var tcs = _shopReply;
         _shopReply = null;
-        tcs?.TrySetResult(new ShopReply(tag, slot, name, second));
+        _conversationStep++;         // see NoOtherBoxUp
+        try { tcs?.TrySetResult(new ShopReply(tag, slot, name, second)); }
+        finally { _conversationStep--; }
     }
 }
