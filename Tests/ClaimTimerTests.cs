@@ -81,7 +81,8 @@ public sealed class ClaimTimerTests : IDisposable
     /// <summary>
     /// A claim that does not commit returns false, throws nothing, and leaves the row, the saved timers in memory, the
     /// live wait and the dirty flag as they were, whichever way it failed. The next claim commits.
-    /// <para>Red without the snapshot put back: "the serializer throws" and "the database refuses the row", whose
+    /// <para>Red with <c>_waitsCapturedAt</c> set at the capture instead of after the commit: the two whose failure
+    /// comes after the capture. Red without the snapshot put back: "the serializer throws" and "the database refuses the row", whose
     /// failure comes after the capture. Red with the capture outside the transaction: "the capture throws", which
     /// then leaves as an exception the claim's callers do not expect.</para>
     /// </summary>
@@ -122,6 +123,9 @@ public sealed class ClaimTimerTests : IDisposable
         Assert.Same(waits, character.SpellWaits);
         Assert.False(SaveScene.Dirty(s));
         Assert.True(SpellCastSupport.AetherLeft(s, Old) > 0);
+
+        // Nor does it count as a write of the waits (#440): a sweep still finds them 90 s old.
+        Assert.True(Environment.TickCount64 - SaveScene.CapturedAt(s) >= 90_000);
 
         s.WithState(() => { buffs.Clear(); character.Karma = 0; });
         _scene.AllowAll();

@@ -20,6 +20,7 @@ internal sealed class SaveScene : IDisposable
     public const ushort Map = 60292;   // no Maps.csv row: nothing spawns here
 
     private static readonly FieldInfo AetherField = SessionField("_aether");
+    private static readonly FieldInfo CapturedField = SessionField("_waitsCapturedAt");
 
     private readonly IsolatedDatabase _db = new();
 
@@ -60,12 +61,18 @@ internal sealed class SaveScene : IDisposable
 
     public static bool Dirty(Session s) => s.DiagState().Contains("dirty True", StringComparison.Ordinal);
 
-    /// <summary>Let <paramref name="ms"/> pass for this session's spell waits.</summary>
+    /// <summary>Let <paramref name="ms"/> pass for this session's spell waits, and for the age of the ones in its
+    /// row.</summary>
     public static void Age(Session s, long ms) => s.WithState(() =>
     {
         var aether = (Dictionary<string, long>)AetherField.GetValue(s)!;
         foreach (string key in aether.Keys.ToArray()) aether[key] -= ms;
+        CapturedField.SetValue(s, CapturedAt(s) - ms);
     });
+
+    /// <summary>The clock reading the waits in this session's row were counted from (<c>_waitsCapturedAt</c>). A sweep
+    /// at this plus some milliseconds finds them exactly that old, however slow the machine is.</summary>
+    public static long CapturedAt(Session s) => s.WithState(() => (long)CapturedField.GetValue(s)!);
 
     /// <summary>The time left the stored row holds for a wait, or null when it holds none.</summary>
     public long? RowWait(Session s, string key) =>

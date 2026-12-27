@@ -22,6 +22,11 @@ namespace Server;
 /// as the time it had left and runs down only while the character is logged in, as RTK's aethers do (the project
 /// owner chose "as RTK"; see Character.SpellWaits). So a wait and a buff cast together come back differently after
 /// a long absence: the buff is gone, the wait is where it stood.
+///
+/// Because a wait is saved as time left, the row is right only at the moment it is written, and every second online
+/// after that is a second a crash would give back. So a character with a wait running is written at least about once
+/// a minute even when nothing else has changed (WaitSaveMs below), as RTK writes everyone. A logout, a kick and a
+/// clean shutdown write the wait as it stands and give nothing back.
 /// </summary>
 public sealed partial class Session
 {
@@ -51,13 +56,45 @@ public sealed partial class Session
         if (_waitsFrozenAt == 0) _waitsFrozenAt = Math.Max(1, Environment.TickCount64);
     }
 
+    /// <summary>The oldest a row may get while its character is online with a spell wait running: 60 s, RTK's save
+    /// interval (<c>rtk/src/map/pc.c:188</c>, <c>pc_starttimer</c> arming <c>pc_savetimer</c> at 60000). RTK saves
+    /// every online character on it; here only one with a wait running needs it, since any other change worth keeping
+    /// marks the character dirty (#440, the project owner's choice "as RTK").</summary>
+    internal const int WaitSaveMs = 60_000;
+
+    /// <summary>The moment (<c>Environment.TickCount64</c>) the spell waits in this character's row were counted from:
+    /// the last capture that went to the database, or the arrival that loaded the row. Read and written under the
+    /// state monitor. Set at the capture, not when the write lands, so a sweep does not write again behind one that is
+    /// still in flight; a write that then fails marks the character dirty, which gets it written by the next sweep
+    /// whatever this says. A claim sets it only once it has committed, because a claim that fails marks nothing
+    /// dirty.</summary>
+    private long _waitsCapturedAt;
+
+    /// <summary>Whether a sweep that finds the waits in the row <paramref name="rowAgeMs"/> old has to write them now:
+    /// yes when the next sweep, <paramref name="sweepEveryMs"/> away, would find them older than
+    /// <see cref="WaitSaveMs"/>. So they are never older than that at a sweep, give or take the time the sweeps
+    /// themselves take, or never older than one interval where the interval is configured longer.</summary>
+    internal static bool WaitsDue(long rowAgeMs, long sweepEveryMs) => rowAgeMs + sweepEveryMs > WaitSaveMs;
+
+    /// <summary>Whether any spell wait is still running down at <paramref name="nowMs"/>. Not after a logout, which
+    /// stops them where they stand (<see cref="_waitsFrozenAt"/>).</summary>
+    private bool WaitRunning(long nowMs)
+    {
+        AssertStateHeld("_aether");
+        if (_waitsFrozenAt != 0) return false;
+        foreach (long until in _aether.Values)
+            if (until > nowMs) return true;
+        return false;
+    }
+
     /// <summary>Snapshot the live timers into <c>_char.Effects</c>, and the running spell waits into
     /// <c>_char.SpellWaits</c>. Called immediately before every character write a session makes, by each of the three
     /// methods that make one: <c>CaptureAndWrite</c> (autosave, high-value save, shutdown flush, duplicate-login kick),
     /// <c>FlushPair</c> (the paired save) and <c>CaptureAndWriteWith</c> (the parcel and mail claims, #441). Always
     /// under the session's state monitor, so the snapshot is never staler than the row it ships in and cannot be taken
     /// while a buff is being added. Expired entries are dropped rather than written.</summary>
-    private void CaptureTimedEffects()
+    /// <returns>The moment the waits were counted from, for <see cref="_waitsCapturedAt"/>.</returns>
+    private long CaptureTimedEffects()
     {
         AssertStateHeld("_char.Effects");
         long now = Environment.TickCount64;
@@ -103,6 +140,7 @@ public sealed partial class Session
         foreach (var (key, until) in _aether)
             if (until > waitNow) waits[key] = until - waitNow;
         _char.SpellWaits = waits;
+        return now;
     }
 
     /// <summary>Re-arm the live timers and the spell waits from the loaded character. Runs in HandleArrival right after the load
@@ -118,6 +156,7 @@ public sealed partial class Session
             foreach (var (key, left) in waits)
                 if (left > 0) _aether[key] = nowTick + left;
         _char.SpellWaits ??= new Dictionary<string, long>();
+        _waitsCapturedAt = nowTick;   // the row is right as of now: its waits ran down for nobody until this moment
 
         var e = _char.Effects;
         if (e is null) { _char.Effects = new TimedEffects(); return; }
@@ -202,11 +241,7 @@ public sealed partial class Session
         if (!Monitor.TryEnter(_state)) return false;   // nothing is entered under it, so no lock order to keep
         try
         {
-            if (_waitsFrozenAt != 0) return false;     // logged out: its waits no longer run
-            long now = Environment.TickCount64;
-            foreach (long until in _aether.Values)
-                if (until > now) return true;
-            return false;
+            return WaitRunning(Environment.TickCount64);
         }
         finally { Monitor.Exit(_state); }
     }
@@ -266,7 +301,8 @@ public sealed partial class Session
             a._dirty = false; b._dirty = false;
             try
             {
-                a.CaptureTimedEffects(); b.CaptureTimedEffects();
+                a._waitsCapturedAt = a.CaptureTimedEffects();
+                b._waitsCapturedAt = b.CaptureTimedEffects();
                 seqA = ++a._saveSeq; seqB = ++b._saveSeq;
                 rows = new[]
                 {
