@@ -150,11 +150,19 @@ public sealed partial class Session
     {
         // Spell waits first, so a row with no Effects still gets them back: each is armed as now plus what was left
         // at the save, so time logged off takes nothing from it. A row saved before waits were kept has none.
+        // SetCooldown takes an int, so the server never writes more than int.MaxValue ms (24.8 days). More than that is a
+        // row edited by hand, and is cut to it (#438): left alone it would overflow the sum here, or the seconds
+        // OnCooldown shows the player, and nothing in the game would ever clear it.
         long nowTick = Environment.TickCount64;
         _aether.Clear();
         if (_char.SpellWaits is { } waits)
             foreach (var (key, left) in waits)
-                if (left > 0) _aether[key] = nowTick + left;
+            {
+                if (left <= 0) continue;
+                if (left > int.MaxValue)
+                    Log.Warn($"   -> '{_char.Name}': the saved wait of spell '{key}', {left} ms, is longer than any spell sets — cut to {int.MaxValue} ms");
+                _aether[key] = nowTick + Math.Min(left, int.MaxValue);
+            }
         _char.SpellWaits ??= new Dictionary<string, long>();
         _waitsCapturedAt = nowTick;   // the row is right as of now: its waits ran down for nobody until this moment
 
