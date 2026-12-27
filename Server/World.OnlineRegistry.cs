@@ -262,10 +262,13 @@ public sealed partial class World
         {
             lock (world._lock)
             {
+                var players = world._maps.Values.SelectMany(m => m.Players)
+                                   .Union(_online.Values)
+                                   .Union(_departed.Values.Select(d => d.Session)).ToList();
+                // Last, so a throw above leaves pruning on: the caller has no list to walk and never ends the walk. Same
+                // hold of the lock, so no sweep can prune between the list and the flag.
                 _shutdownWalk = true;
-                return world._maps.Values.SelectMany(m => m.Players)
-                                  .Union(_online.Values)
-                                  .Union(_departed.Values.Select(d => d.Session)).ToList();
+                return players;
             }
         }
 

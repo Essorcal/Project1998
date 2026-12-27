@@ -232,8 +232,9 @@ public sealed partial class Session
     /// waits behind it at the write gate and goes out whether that one landed or failed. It also carries what a
     /// clean session's last write could not: the time left on a running spell wait, as of now.</summary>
     /// <returns>True when the row holds this character as of this call, or later. Also true with nothing written for
-    /// a session a newer login replaced (its kick wrote the row) and for one that never entered the world. False
-    /// when the database write failed; a capture that throws leaves as an exception.</returns>
+    /// a session a newer login replaced (its kick wrote the row, or the login logged that save as lost; either way
+    /// the row is the newer session's now) and for one that never entered the world. False when the database write
+    /// failed; a capture that throws leaves as an exception.</returns>
     internal bool FlushAtShutdown() => !_enteredWorld || CaptureAndWrite(dirtyGated: false);
 
     /// <summary>Whether this session has a character to save. The shutdown flush counts nobody else.</summary>

@@ -7396,8 +7396,9 @@ public sealed partial class Session
         { secondsLeft = (int)((until - Environment.TickCount64) / 1000); return true; }   // FLOOR, matching RTK — a sub-second remainder shows "0" (e.g. Invisible's 1s aether cast too fast)
         return false;
     }
-    // A new wait marks the character dirty, so the dirty-gated writes (the autosave and the shutdown flush) carry it
-    // even when nothing else in the cast changed the character.
+    // A new wait marks the character dirty, so the dirty-gated writes (the player's own flush and the autosave sweep)
+    // carry it even when nothing else in the cast changed the character. While it runs, the sweep writes the character
+    // again about once a minute, dirty or not (Session.WaitSaveMs). The shutdown flush writes everyone.
     private void SetCooldown(string key, int ms) { _aether[key] = Environment.TickCount64 + ms; MarkDirty(); }
 
     // The world mob a cast should affect: an explicit target id if the client sent one, else the mob on the

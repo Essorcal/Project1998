@@ -123,8 +123,8 @@ public sealed partial class World
         /// rest.</para>
         ///
         /// <para>Returns (saved, failed), and the caller reports both (see TkListener.Shutdown). Saved: the row holds
-        /// the character as it stood at this flush, or later. A session a newer login replaced counts here, since
-        /// its kick wrote the row. Failed: the write was refused or the save threw. A session that has not
+        /// the character as it stood at this flush, or later. A session a newer login replaced counts here too, with
+        /// nothing written: its kick wrote the row, or the login logged that save as lost. Failed: the write was refused or the save threw. A session that has not
         /// entered the world has nothing to save and is in neither count.</para></summary>
         internal (int saved, int failed) SaveAll()
         {
