@@ -52,10 +52,11 @@ public sealed partial class Session
     }
 
     /// <summary>Snapshot the live timers into <c>_char.Effects</c>, and the running spell waits into
-    /// <c>_char.SpellWaits</c>. Called by <c>CaptureAndWrite</c> immediately before every character write (autosave,
-    /// high-value save, shutdown flush, duplicate-login kick), and by <c>FlushPair</c> for the paired save, under the
-    /// session's state monitor, so the snapshot is never staler than the row it ships in and cannot be taken while a
-    /// buff is being added. Expired entries are dropped rather than written.</summary>
+    /// <c>_char.SpellWaits</c>. Called immediately before every character write a session makes, by each of the three
+    /// methods that make one: <c>CaptureAndWrite</c> (autosave, high-value save, shutdown flush, duplicate-login kick),
+    /// <c>FlushPair</c> (the paired save) and <c>CaptureAndWriteWith</c> (the parcel and mail claims, #441). Always
+    /// under the session's state monitor, so the snapshot is never staler than the row it ships in and cannot be taken
+    /// while a buff is being added. Expired entries are dropped rather than written.</summary>
     private void CaptureTimedEffects()
     {
         AssertStateHeld("_char.Effects");
