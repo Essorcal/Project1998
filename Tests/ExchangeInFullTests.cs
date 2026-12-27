@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Text;
+using Protocol.Tk495;
 using Server;
 using Shared;
 using Tests.Support;
@@ -32,8 +33,11 @@ public sealed class ExchangeInFullTests
         typeof(Session).GetField("_trade", BindingFlags.NonPublic | BindingFlags.Instance)!;
     private static readonly MethodInfo SaveChar =
         typeof(Session).GetMethod("SaveChar", BindingFlags.NonPublic | BindingFlags.Instance)!;
-    private static readonly MethodInfo TransferItems =
-        typeof(Session).GetMethod("TransferItems", BindingFlags.NonPublic | BindingFlags.Static)!;
+    private static MethodInfo Private(string name, BindingFlags kind = BindingFlags.Instance) =>
+        typeof(Session).GetMethod(name, BindingFlags.NonPublic | kind)!;
+    private static readonly MethodInfo GivePlaced = Private("GivePlaced"), SendAddItem = Private("SendAddItem"),
+        SendDelItem = Private("SendDelItem"), WithRows = Private("WithRows", BindingFlags.Static),
+        TakeGoods = Private("TakeGoods", BindingFlags.Static), PlaceGoods = Private("PlaceGoods", BindingFlags.Static);
 
     private static int _serial;
 
@@ -90,15 +94,22 @@ public sealed class ExchangeInFullTests
     private static bool Trading(Trader t) => TradeField.GetValue(t.S) is not null;
 
     /// <summary>The second confirm, and what it must do when either side falls short: no goods and no coin move in either
-    /// bag or either saved row, no bag or status packet goes out, and both windows close with the cancel box.</summary>
-    private void SecondConfirmCancels(Trader last, Trader first)
+    /// bag or either saved row, no bag or status packet goes out, both windows close with the cancel box, and the
+    /// log says once, with both names, <paramref name="why"/>.</summary>
+    private void SecondConfirmCancels(Trader last, Trader first, string why)
     {
         foreach (var t in new[] { last, first }) t.S.WithState(() => SaveChar.Invoke(t.S, null));
         string lastHas = Goods(last.C), firstHas = Goods(first.C);
         Assert.True(Trading(last) && Trading(first), "the exchange ended before the confirm");
         last.Out.Clear(); first.Out.Clear();
 
-        Send(last, ExcConfirm, first);
+        string[] lines;
+        using (var log = LogLineSink.Acquire())
+        {
+            Send(last, ExcConfirm, first);
+            lines = log.Lines.Select(e => e.Line).Where(l => l.Contains("cancelled at the confirm")
+                && l.Contains($"'{last.C.Name}'") && l.Contains($"'{first.C.Name}'")).ToArray();
+        }
 
         Assert.Equal((lastHas, firstHas), (Goods(last.C), Goods(first.C)));
         Assert.Equal((lastHas, firstHas), (Row(last), Row(first)));
@@ -107,6 +118,7 @@ public sealed class ExchangeInFullTests
         Assert.Single(last.Out.Frames);
         Assert.Single(first.Out.Frames);
         Assert.False(Trading(last) || Trading(first), "a side still holds the exchange");
+        Assert.Contains("cancelled at the confirm: " + why, Assert.Single(lines));
     }
 
     private void SecondConfirmCompletes(Trader last, Trader first, string lastGets, string firstGets)
@@ -167,7 +179,8 @@ public sealed class ExchangeInFullTests
             }
             Assert.NotEqual(offered, Goods(giver.C));
 
-            SecondConfirmCancels(last, first);
+            SecondConfirmCancels(last, first, $"'{giver.C.Name}' no longer holds " + (loss == Loss.CoinShort ? "the gold offered"
+                : $"item {(loss is Loss.Sipped or Loss.HandedOn or Loss.Renamed or Loss.NewOwner ? Wine : Acorn).Id} as offered"));
         }
         finally { Leave(HeldMap, giver, payer); }
     }
@@ -192,7 +205,7 @@ public sealed class ExchangeInFullTests
             Offer(other, loser, 0, stack ? 5 : 1);
             Send(loser, ExcConfirm, other);
             loser.S.WithState(() => { if (stack) loser.C.Inventory[0].Amount = 5; else loser.C.Inventory.Clear(); });
-            SecondConfirmCancels(other, loser);
+            SecondConfirmCancels(other, loser, $"'{loser.C.Name}' no longer holds item");
         }
         finally { Leave(HeldMap, loser, other); }
     }
@@ -256,7 +269,7 @@ public sealed class ExchangeInFullTests
             Send(receiver, ExcGold, giver, Be32(100));
             var (last, first) = giverLast ? (giver, receiver) : (receiver, giver);
             Send(first, ExcConfirm, last);
-            SecondConfirmCancels(last, first);
+            SecondConfirmCancels(last, first, $"'{receiver.C.Name}' has no room for the {(room == Room.Purse ? "gold" : "goods")}");
         }
         finally { Leave(RoomMap, giver, receiver); }
     }
@@ -295,9 +308,9 @@ public sealed class ExchangeInFullTests
         finally { Leave(RoomMap, giver, receiver); }
     }
 
-    /// <summary>One for one. With a full bag on one side only, the full side's item leaves first and makes the room,
-    /// whichever of the two opened. With both bags full neither can go first and the exchange cancels; it used to
-    /// keep both items where they were and still move the coins.</summary>
+    /// <summary>One for one. With a full bag on one side only, both items have a place once both have left, whichever of
+    /// the two opened. With both bags full neither could be the first into the window (RTK clif.c:14933) and the
+    /// exchange cancels; it used to keep both items where they were and still move the coins.</summary>
     [Theory]
     [InlineData(false, true)]
     [InlineData(false, false)]
@@ -314,68 +327,189 @@ public sealed class ExchangeInFullTests
             Offer(other, full, 0, 1);
             Send(other, ExcGold, full, Be32(100));
             Send(full, ExcConfirm, other);
-            if (bothFull) { SecondConfirmCancels(other, full); return; }
+            if (bothFull) { SecondConfirmCancels(other, full, "both bags are full"); return; }
 
             Send(other, ExcConfirm, full);
             Assert.Equal((600u, 400u), (full.C.Coins, other.C.Coins));
             Assert.Equal(Item("moon_wine").Id, full.C.Inventory.Single(i => i.Slot == 0).ItemId);
-            Assert.Equal(Wine.Id, other.C.Inventory.Single(i => i.Slot == Slots - 1).ItemId);
+            Assert.Equal(Wine.Id, other.C.Inventory.Single(i => i.Slot == (fullSideOpens ? Slots - 1 : 0)).ItemId);
             Assert.Equal((Slots, Slots - 1), (full.C.Inventory.Count, other.C.Inventory.Count));
             Assert.Equal(Finish(0), full.Out.BodiesOf(ExchangeOut)[^1]);
         }
         finally { Leave(RoomMap, full, other); }
     }
 
-    /// <summary>Should a move fall short after the question all the same (the item table can be reloaded in between), the
-    /// giver keeps what the receiver did not take, and the log says so. The move is called alone here.</summary>
-    [Fact]
-    public void AMoveThatFallsShortLeavesTheRestWithItsOwnerAndSaysSo()
+    /// <summary>Room is judged with both offers out of the bags, as in RTK: a full bag swaps two for two with a bag that has
+    /// one free slot, though neither side's two would fit before the other's had left. Whichever side opened, and
+    /// whichever confirms last.</summary>
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public void AFullBagSwapsTwoForTwoWithOneFreeSlot(bool fullSideOpens, bool fullSideLast)
     {
-        var giver = At(RoomMap, 50, 500, Held(0, Acorn, 10));
+        var moon = Item("moon_wine");
+        var full = At(RoomMap, 50, 500, Swords(2, Slots).Append(Held(0, Wine)).Append(Held(1, Wine)).ToArray());
+        var other = At(RoomMap, 51, 500, Swords(2, Slots - 1).Append(Held(0, moon)).Append(Held(1, moon)).ToArray());
+        try
+        {
+            if (fullSideOpens) Send(full, ExcOpen, other); else Send(other, ExcOpen, full);
+            foreach (int slot in new[] { 0, 1 }) { Offer(full, other, slot, 1); Offer(other, full, slot, 1); }
+            string fullGets = Goods(full.C).Replace("wine", "moon_wine"), otherGets = Goods(other.C).Replace("moon_wine", "wine");
+            var (last, first) = fullSideLast ? (full, other) : (other, full);
+            Send(first, ExcConfirm, last);
+            SecondConfirmCompletes(last, first, fullSideLast ? fullGets : otherGets, fullSideLast ? otherGets : fullGets);
+        }
+        finally { Leave(RoomMap, full, other); }
+    }
+
+    /// <summary>The carry cap is judged the same way: 201 and 150 acorns swap 100 for 100, and two players who both carry
+    /// all they may, with slots to spare, can swap too. (RTK refuses that last one: pc_isinvenspace, pc.c:1224.)</summary>
+    [Theory]
+    [InlineData(150, true)]
+    [InlineData(150, false)]
+    [InlineData(201, true)]
+    [InlineData(201, false)]
+    public void AStackAtTheCarryCapSwapsForMoreOfTheSame(int othersAcorns, bool cappedOpens)
+    {
+        var capped = At(RoomMap, 50, 500, Held(0, Acorn, 201));
+        var other = At(RoomMap, 51, 500, Held(0, Acorn, othersAcorns));
+        try
+        {
+            if (cappedOpens) Send(capped, ExcOpen, other); else Send(other, ExcOpen, capped);
+            Offer(capped, other, 0, 100);
+            Offer(other, capped, 0, 100);
+            Send(capped, ExcConfirm, other);
+            SecondConfirmCompletes(other, capped, Goods(other.C), Goods(capped.C));
+        }
+        finally { Leave(RoomMap, capped, other); }
+    }
+
+    /// <summary>What "two completely full bags" means. Both have every slot in use. The first item into the window must
+    /// find a place in a full bag, so it can only top up a stack there. If that takes a whole stack out of its owner's
+    /// bag, the other side can offer into the freed slot and all goes through; if it takes a part of one, no slot
+    /// is freed, nothing more can be offered, and the exchange cancels though the end would have fitted.</summary>
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public void TwoFullBagsSwapOnlyWhereAToppedUpStackFreesASlot(bool wholeStack, bool topperOpens)
+    {
+        var topper = At(RoomMap, 50, 500, Swords(2, Slots).Append(Held(0, Acorn, 10)).Append(Held(1, Wine)).ToArray());
+        var other = At(RoomMap, 51, 500, Swords(2, Slots).Append(Held(0, Acorn, 20)).Append(Held(1, Item("moon_wine"))).ToArray());
+        try
+        {
+            if (topperOpens) Send(topper, ExcOpen, other); else Send(other, ExcOpen, topper);
+            Offer(topper, other, 0, wholeStack ? 10 : 5);
+            Offer(topper, other, 1, 1);
+            Offer(other, topper, 1, 1);
+            Send(topper, ExcConfirm, other);
+            if (!wholeStack) { SecondConfirmCancels(other, topper, "both bags are full"); return; }
+
+            string otherGets = Goods(other.C).Replace("acornx20", "acornx30").Replace("moon_wine", "wine");
+            string swords = string.Join(", ", Enumerable.Range(2, Slots - 2).Select(i => $"{i}:wooden_swordx1/{Sword.Durability}"));
+            SecondConfirmCompletes(other, topper, otherGets, $"500 coins; 0:moon_winex1/{Item("moon_wine").Durability}, {swords}");
+        }
+        finally { Leave(RoomMap, topper, other); }
+    }
+
+    /// <summary>Between two full bags the carry cap counts as RTK counts it: a slot is freed, but neither side can offer
+    /// acorns to a player who already carries all they may (pc_isinvenspace, pc.c:1224).</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TwoFullBagsAtTheCarryCapCannotSwapThatItem(bool topperOpens)
+    {
+        InvItem[] Bag() => Swords(2, Slots).Append(Held(0, Item("pebble"), 5)).Append(Held(1, Acorn, 201)).ToArray();
+        var topper = At(RoomMap, 50, 500, Bag());
+        var other = At(RoomMap, 51, 500, Bag());
+        try
+        {
+            if (topperOpens) Send(topper, ExcOpen, other); else Send(other, ExcOpen, topper);
+            Offer(topper, other, 0, 5);
+            Offer(topper, other, 1, 100);
+            Offer(other, topper, 1, 100);
+            Send(topper, ExcConfirm, other);
+            SecondConfirmCancels(other, topper, "both bags are full");
+        }
+        finally { Leave(RoomMap, topper, other); }
+    }
+
+    /// <summary>Should the bag refuse goods the question had room for (a rule added to one and not the other), what it
+    /// did not take goes back to its owner, whatever the owner's bag looks like by then, and the log says so. The move
+    /// is called alone here: 10 acorns for a bag with room for 6.</summary>
+    [Theory]
+    [InlineData(10, false)]
+    [InlineData(15, false)]
+    [InlineData(10, true)]
+    public void GoodsTheBagDoesNotTakeGoBackToTheirOwner(int held, bool slotTaken)
+    {
+        var giver = At(RoomMap, 50, 500, Held(0, Acorn, held), Held(1, Sword));
         var receiver = At(RoomMap, 51, 500, Held(0, Acorn, 195));
+        var offer = new TradeOffer();
+        offer.Items.Add(Held(0, Acorn, 10));
         try
         {
             string[] lines;
             using (var log = LogLineSink.Acquire())
             {
-                Session.WithStatePair(giver.S, receiver.S, () => TransferItems.Invoke(null,
-                    new object[] { new List<InvItem> { Held(0, Acorn, 10) }, giver.S, receiver.S }));
+                Session.WithStatePair(giver.S, receiver.S, () =>
+                {
+                    object goods = WithRows.Invoke(null, new object[] { offer })!;
+                    TakeGoods.Invoke(null, new[] { goods, giver.S });
+                    if (slotTaken) giver.C.Inventory.Add(Held(0, Wine));
+                    giver.Out.Clear();
+                    PlaceGoods.Invoke(null, new[] { goods, giver.S, receiver.S });
+                });
                 lines = log.Lines.Where(e => e.Line.Contains("fell short")).Select(e => e.Line).ToArray();
             }
-            Assert.Equal((4, 201), (giver.C.Inventory.Single().Amount, receiver.C.Inventory.Single().Amount));
-            Assert.Contains($"'{receiver.C.Name}' got 6 of 10 of item {Acorn.Id} from '{giver.C.Name}'", Assert.Single(lines));
+            var back = giver.C.Inventory.Single(i => i.ItemId == Acorn.Id);
+            Assert.Equal((held - 6, slotTaken ? 2 : 0), (back.Amount, (int)back.Slot));
+            Assert.Equal(giver.C.Inventory.Count, giver.C.Inventory.Select(i => i.Slot).Distinct().Count());
+            Assert.Single(giver.Out.BodiesOf(ServerOp.AddItem));
+            Assert.Equal(201, receiver.C.Inventory.Single().Amount);
+            Assert.Contains($"'{receiver.C.Name}' did not take 4 of 10 of item {Acorn.Id}; back to '{giver.C.Name}'", Assert.Single(lines));
         }
         finally { Leave(RoomMap, giver, receiver); }
     }
 
     /// <summary>The question and the move agree, and nothing that completed in full before is refused. Random small bags
-    /// and offers go through the real exchange beside a twin pair whose goods are moved with no question asked, the
-    /// opener's first, as the finalizer always did (each receiver's own <c>GivePlaced</c> decides). Where the twin moves
-    /// everything, the exchange completes with the same bags and the same bag packets; otherwise it completes in full
-    /// the other way round, or changes nothing.</summary>
-    [Fact]
-    public void RandomExchangesCompleteInFullOrChangeNothing()
+    /// and offers go through the real exchange beside two twins whose goods are moved with no question asked, each
+    /// receiver's own <c>GivePlaced</c> deciding: one as the finalizer always did (the opener's goods first, each stack
+    /// leaving once it has arrived), one with both offers taken out before either is placed. Where the first twin
+    /// moves everything, the exchange ends with its bags and its bag packets, in its order. Else, where the second does,
+    /// with that one's bags, unless both bags were full and RTK would have refused an item in every order. Else
+    /// nothing changes.
+    /// <para>The bags hold stacks above their cap, named and owned goods, and in a quarter of the rounds more than the bag's
+    /// size.</para></summary>
+    [Theory]
+    [InlineData(459)]
+    [InlineData(468468)]
+    public void RandomExchangesCompleteInFullOrChangeNothing(int seed)
     {
-        var rng = new Random(459);
-        var kinds = new[] { Acorn, Ginseng, Sword, Wine };
-        int asBefore = 0, otherWay = 0, cancelled = 0;
+        var rng = new Random(seed);
+        var kinds = new[] { Acorn, Ginseng, Sword, Wine, Item("pebble") };      // pebbles stack to 20, with no carry cap
+        int asBefore = 0, bothLeft = 0, bothFull = 0, cancelled = 0;
         for (int round = 0; round < 1500; round++)
         {
-            int slots = rng.Next(2, 6);
-            InvItem[] Bag() => Enumerable.Range(0, slots).Where(_ => rng.Next(4) > 0).Select(i =>
+            int slots = rng.Next(2, 6), size = Math.Max(1, slots - (rng.Next(4) == 0 ? 1 : 0));
+            int fill = rng.Next(3) == 0 ? 100 : 75;
+            InvItem[] Bag() => Enumerable.Range(0, slots).Where(_ => rng.Next(100) < fill).Select(i =>
             {
                 var d = kinds[rng.Next(kinds.Length)];
-                int cap = d.StackCap;
-                return new InvItem((byte)i, d.Id, rng.Next(3) == 0 ? cap : rng.Next(1, cap + 1), d.Durability)
-                { CustomName = rng.Next(5) == 0 ? "Named" : "" };
+                int cap = d.StackCap, over = d.Stackable && rng.Next(6) == 0 ? rng.Next(1, 4) : 0;
+                return new InvItem((byte)i, d.Id, over > 0 || rng.Next(3) == 0 ? cap + over : rng.Next(1, cap + 1), d.Durability)
+                { CustomName = rng.Next(5) == 0 ? "Named" : "", Owner = !d.Stackable && rng.Next(4) == 0 ? "Someone" : "" };
             }).ToArray();
-            InvItem Copy(InvItem i) => new(i.Slot, i.ItemId, i.Amount, i.Dura) { CustomName = i.CustomName };
             var bagA = Bag(); var bagB = Bag();
-            var pair = new[] { At(RandomMap, 50, 500, bagA), At(RandomMap, 51, 500, bagB) };
-            var twin = new[] { At(RandomMap, 52, 500, bagA.Select(Copy).ToArray()), At(RandomMap, 53, 500, bagB.Select(Copy).ToArray()) };
+            Trader[] Pair(int x) => new[] { At(RandomMap, x, 500, bagA.Select(Copy).ToArray()), At(RandomMap, x + 1, 500, bagB.Select(Copy).ToArray()) };
+            var (pair, before, after) = (Pair(50), Pair(52), Pair(54));
+            var all = pair.Concat(before).Concat(after).ToArray();
             try
             {
-                foreach (var t in pair.Concat(twin)) t.C.MaxInv = (byte)slots;
+                foreach (var t in all) t.C.MaxInv = (byte)size;
                 var (a, b) = (pair[0], pair[1]);
                 Send(a, ExcOpen, b);
                 var offers = new[] { new List<InvItem>(), new List<InvItem>() };
@@ -383,65 +517,116 @@ public sealed class ExchangeInFullTests
                     foreach (var it in pair[side].C.Inventory.Where(_ => rng.Next(2) == 0).ToList())
                     {
                         var part = Copy(it);
-                        part.Amount = rng.Next(1, it.Amount + 1);
+                        part.Amount = rng.Next(2) == 0 ? it.Amount : rng.Next(1, it.Amount + 1);
                         Offer(pair[side], pair[1 - side], it.Slot, part.Amount);
                         offers[side].Add(part);
                     }
 
-                bool full = true;
-                foreach (var t in twin) t.Out.Clear();
+                foreach (var t in all) t.Out.Clear();
+                bool fitsBefore = true, fitsAfter = true;
                 for (int side = 0; side < 2; side++)
-                {
-                    var (from, to) = (twin[side], twin[1 - side]);
-                    var had = Counts(from.C);
-                    Session.WithStatePair(from.S, to.S, () =>
-                        TransferItems.Invoke(null, new object[] { offers[side], from.S, to.S }));
-                    full &= Less(had, offers[side]).SetEquals(Counts(from.C));
-                }
+                    foreach (var part in offers[side])
+                    {
+                        int placed = Place(before[1 - side], part);
+                        fitsBefore &= placed == part.Amount;
+                        if (placed > 0) Take(before[side], part, placed);
+                    }
+                for (int side = 0; side < 2; side++) foreach (var part in offers[side]) Take(after[side], part, part.Amount);
+                for (int side = 0; side < 2; side++)
+                    foreach (var part in offers[side]) fitsAfter &= Place(after[1 - side], part) == part.Amount;
+                bool full = !HasFreeSlot(bagA, size) && !HasFreeSlot(bagB, size);
+                bool refused = full && !RtkTakesAllInSomeOrder(new[] { bagA, bagB }, offers, size);
 
-                string before = Goods(a.C) + " | " + Goods(b.C);
-                var (hadA, hadB) = (Counts(a.C), Counts(b.C));
+                string was = Goods(a.C) + " | " + Goods(b.C);
                 Send(a, ExcConfirm, b);
                 a.Out.Clear(); b.Out.Clear();
                 Send(b, ExcConfirm, a);
-                string after = Goods(a.C) + " | " + Goods(b.C), why = $"round {round}: {before} -> {after}";
+                string now = Goods(a.C) + " | " + Goods(b.C), why = $"round {round}: {was} -> {now}";
 
                 bool done = Assert.Single(a.Out.BodiesOf(ExchangeOut))[0] == 5;
-                if (full)
+                if (fitsBefore)
                 {
                     asBefore++;
                     Assert.True(done, why);
-                    Assert.Equal(Goods(twin[0].C) + " | " + Goods(twin[1].C), after);
-                    Assert.Equal(BagFrames(twin[0]), BagFrames(a));
-                    Assert.Equal(BagFrames(twin[1]), BagFrames(b));
+                    Assert.Equal(Goods(before[0].C) + " | " + Goods(before[1].C), now);
+                    Assert.Equal(BagFrames(before[0]), BagFrames(a));
+                    Assert.Equal(BagFrames(before[1]), BagFrames(b));
                 }
-                else if (done)
+                else if (fitsAfter && !refused)
                 {
-                    otherWay++;
-                    Assert.True(More(Less(hadA, offers[0]), offers[1]).SetEquals(Counts(a.C)), why);
-                    Assert.True(More(Less(hadB, offers[1]), offers[0]).SetEquals(Counts(b.C)), why);
+                    bothLeft++;
+                    Assert.True(done, why);
+                    Assert.Equal(Goods(after[0].C) + " | " + Goods(after[1].C), now);
                 }
-                else { cancelled++; Assert.Equal(before, after); }
+                else
+                {
+                    if (fitsAfter) bothFull++; else cancelled++;
+                    Assert.False(done, why);
+                    Assert.Equal(was, now);
+                }
             }
-            finally { Leave(RandomMap, pair.Concat(twin).ToArray()); }
+            finally { Leave(RandomMap, all); }
         }
-        Assert.True(asBefore > 100 && otherWay > 10 && cancelled > 100, $"{asBefore} / {otherWay} / {cancelled}");
+        Assert.True(asBefore > 100 && bothLeft > 50 && bothFull > 20 && cancelled > 100,
+                    $"{asBefore} / {bothLeft} / {bothFull} / {cancelled}");
     }
 
-    /// <summary>How many of each item, by name given: a set, so two bags compare whatever their slots.</summary>
-    private static HashSet<(int, string, int)> Counts(IEnumerable<InvItem> items) => items
-        .GroupBy(i => (i.ItemId, i.CustomName))
-        .Select(g => (g.Key.ItemId, g.Key.CustomName, g.Sum(i => i.Amount))).Where(x => x.Item3 != 0).ToHashSet();
-    private static HashSet<(int, string, int)> Counts(Character c) => Counts(c.Inventory);
-    private static HashSet<(int, string, int)> More(HashSet<(int Id, string Name, int N)> had, List<InvItem> got, int sign = 1) =>
-        Counts(had.Select(h => new InvItem(0, h.Id, h.N, 0) { CustomName = h.Name })
-                  .Concat(got.Select(g => new InvItem(0, g.ItemId, sign * g.Amount, 0) { CustomName = g.CustomName })));
-    private static HashSet<(int, string, int)> Less(HashSet<(int Id, string Name, int N)> had, List<InvItem> gave) =>
-        More(had, gave, -1);
+    private static InvItem Copy(InvItem i) => new(i.Slot, i.ItemId, i.Amount, i.Dura) { CustomName = i.CustomName, Owner = i.Owner };
 
-    private static List<string> BagFrames(Trader t) =>
-        t.Out.BodiesOf(ServerOp.AddItem).Select(b => "add " + Convert.ToHexString(b))
-            .Concat(t.Out.BodiesOf(ServerOp.DeleteItem).Select(b => "del " + Convert.ToHexString(b))).ToList();
+    private static int Place(Trader to, InvItem part) => to.S.WithState(() => (int)GivePlaced.Invoke(to.S,
+        new object[] { Content.ItemById(part.ItemId)!, part.Amount, part.Dura, part.CustomName, false, part.Owner })!);
+
+    private static void Take(Trader from, InvItem part, int amount) => from.S.WithState(() =>
+    {
+        var have = from.C.Inventory.Single(i => i.Slot == part.Slot);
+        have.Amount -= amount;
+        if (have.Amount > 0) { SendAddItem.Invoke(from.S, new object[] { have }); return; }
+        from.C.Inventory.Remove(have);
+        SendDelItem.Invoke(from.S, new object[] { have.Slot, DelReason.Gave });
+    });
+
+    private static bool HasFreeSlot(IEnumerable<InvItem> bag, int size) => bag.Count(i => i.Slot < size) < size;
+
+    /// <summary>RTK's window, tried in every order: an item goes in only if <c>pc_isinvenspace</c> (pc.c:1199) finds a place
+    /// for it in the other bag, less what that side has put in already (<c>clif_exchange_additem</c>,
+    /// clif.c:14933).</summary>
+    private static bool RtkTakesAllInSomeOrder(InvItem[][] bags, List<InvItem>[] offers, int size)
+    {
+        var items = offers.SelectMany((o, side) => o.Select(i => (Side: side, Item: i))).ToArray();
+        var seen = new HashSet<int>();
+        return Try(0);
+
+        bool Try(int offered)
+        {
+            if (offered == (1 << items.Length) - 1) return true;
+            if (!seen.Add(offered)) return false;
+            for (int n = 0; n < items.Length; n++)
+                if ((offered & 1 << n) == 0 && IsInvenSpace(offered, 1 - items[n].Side, items[n].Item) && Try(offered | 1 << n)) return true;
+            return false;
+        }
+
+        bool IsInvenSpace(int offered, int to, InvItem item)
+        {
+            var bag = bags[to].Select(Copy).ToList();
+            for (int n = 0; n < items.Length; n++)
+                if ((offered & 1 << n) != 0 && items[n].Side == to) bag.Single(i => i.Slot == items[n].Item.Slot).Amount -= items[n].Item.Amount;
+            bag.RemoveAll(i => i.Amount == 0);
+            var d = Content.ItemById(item.ItemId)!;
+            var same = bag.Where(i => i.ItemId == item.ItemId && i.CustomName == item.CustomName).ToList();
+            if (d.MaxAmount > 0 && same.Sum(i => i.Amount) >= d.MaxAmount) return false;
+            return same.Any(i => i.Amount < d.StackAmount) || HasFreeSlot(bag, size);
+        }
+    }
+
+    /// <summary>The bag packets, in the order they were sent.</summary>
+    private static List<string> BagFrames(Trader t)
+    {
+        var sent = new List<string>();
+        foreach (var frame in t.Out.Frames)
+            if (TkPacket.TryParse(frame, out var pkt, out _) && pkt.Opcode is ServerOp.AddItem or ServerOp.DeleteItem)
+                sent.Add($"{pkt.Opcode:x2} {Convert.ToHexString(TkCrypt.Crypt(pkt.Body, pkt.Increment, TkCrypt.LoginKey))}");
+        return sent;
+    }
 
     private void Leave(ushort map, params Trader[] all) { foreach (var t in all) _fx.World.LeaveMap(t.S, map); }
 }

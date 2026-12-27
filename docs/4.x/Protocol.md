@@ -5009,9 +5009,15 @@ Ported rules (`Session.TryStartTrade` / `Session.Exchange.cs`):
   slot / item id / durability / custom name / owner / amount) and the item stays usable until the exchange closes,
   so an interrupted exchange can eat nothing. Instead the finalize asks first (#459): both sides must still hold
   everything they offered, in the slot it was offered from, and have room for everything they get (free slots, part-full
-  stacks, the carry cap, a purse of at most 4,294,967,295). If not, nothing moves and both read *"Exchange cancelled."*
-  The room a side's own goods free counts when the other bag can take those goods first; two full bags cannot
-  swap, as in RTK.
+  stacks, the carry cap, a purse of at most 4,294,967,295). If not, nothing moves, both read *"Exchange cancelled."*
+  and the server log says which of these failed. Room is judged with both offers already out of the bags, as in RTK.
+- **Two completely full bags cannot swap,** as in RTK, where the first item offered to a full bag is refused
+  (`pc_isinvenspace`, `pc.c:1199`). When neither bag has a free slot, the exchange completes only if RTK would have
+  let every item into the window in some order: the first must top up a part-full stack, and a stack that leaves whole
+  frees the slot that lets the other side offer. Three differences remain. RTK refuses at the offer, so what goes in
+  depends on the order the players use; here the order never matters. RTK looks for a place for one of the item, and
+  what does not fit at the end falls on the floor; here all of it must fit. And with a free slot in either bag, two
+  players who each hold all they may carry of one item can swap some of it; RTK refuses the first offer of it.
 - Finalizing (both sides confirm) moves gold and items in one `FinalizeTrade` call and closes both windows
   with the sub-5 `extra=0` half of the latch, carrying RTK's literal closing line, *"You exchanged, and gave
   away ownership of the items."*

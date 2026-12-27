@@ -231,7 +231,7 @@ public sealed partial class Session
     //
     // Rules ported from RTK: FLAG_EXCHANGE gate on the target, same map, not already trading, not dead; any
     // offer change un-confirms both sides (RTK gets that free from escrow — see Session.Exchange.cs); finalize
-    // completes in full or cancels (HoldsOffer, InFullOrder), since nothing is escrowed at offer time.
+    // completes in full or cancels (WhyNotInFull), since nothing is escrowed at offer time.
     //
     // NOT ported, because RTK has none: the distance rule (#170). RTK's exchange asks for the same map at the start
     // (clif.c:14665-14667) and never looks again; clif_parsewalk (:4942-5220) does not mention it. Here an exchange
@@ -356,18 +356,30 @@ public sealed partial class Session
         // have no room for what it was promised. Asked before the first move, so there is never anything to undo.
         // (RTK holds the goods from the offer on, refuses an item the other side has no room for as it is offered,
         // clif_exchange_additem, clif.c:14912, and cancels a confirm the gold is short for, clif.c:14738.)
-        uint goldA = trade.OfferA.Gold, goldB = trade.OfferB.Gold;
-        if (!HoldsOffer(a, trade.OfferA) || !HoldsOffer(b, trade.OfferB)
-            || !PurseHolds(a, goldA, goldB) || !PurseHolds(b, goldB, goldA)
-            || InFullOrder(trade, a, b) is not { } aFirst)
-        { EndTrade(trade, "Exchange cancelled."); return; }
+        // The item rows are read once, here: the table is not under these monitors, and an @reload on another thread
+        // must not change what fits between the question and the move.
+        var fromA = WithRows(trade.OfferA);
+        var fromB = WithRows(trade.OfferB);
+        if (WhyNotInFull(trade, a, b, fromA, fromB, out bool openerFirst) is { } why)
+        {
+            Log.Info($"exchange '{a._char.Name}' <-> '{b._char.Name}' cancelled at the confirm: {why}");
+            EndTrade(trade, "Exchange cancelled.");
+            return;
+        }
+        ExchangeMoveProbeForTest?.Invoke();          // null except under test; see the field
 
+        uint goldA = trade.OfferA.Gold, goldB = trade.OfferB.Gold;
         a._char.Coins = a._char.Coins - goldA + goldB;
         b._char.Coins = b._char.Coins - goldB + goldA;
 
-        if (aFirst) TransferItems(trade.OfferA.Items, a, b);
-        TransferItems(trade.OfferB.Items, b, a);
-        if (!aFirst) TransferItems(trade.OfferA.Items, a, b);
+        // Both sides' goods leave, then both sides' arrive. Where B has room for A's goods with its own still in the
+        // bag, B's leave after A's have arrived instead: that is how every exchange used to go, and it decides which
+        // slots B's new goods land in and the order B's client hears of it.
+        TakeGoods(fromA, a);
+        if (!openerFirst) TakeGoods(fromB, b);
+        PlaceGoods(fromA, a, b);
+        if (openerFirst) TakeGoods(fromB, b);
+        PlaceGoods(fromB, b, a);
 
         a.SendStats(); b.SendStats();
 
@@ -381,78 +393,144 @@ public sealed partial class Session
         EndTrade(trade, TradeDoneText, done: true);
     }
 
-    /// <summary>Whether <paramref name="s"/> still holds all the gold and every stack it offered. Asked of both sides
-    /// before either bag gains anything, or what a side is given could stand in for what it no longer has.</summary>
-    private static bool HoldsOffer(Session s, TradeOffer offer) =>
-        offer.Gold <= s._char.Coins
-        && offer.Items.All(snap => OfferedStack(s._char.Inventory, snap) is { } have && have.Amount >= snap.Amount);
+    /// <summary>One offered stack with the item row it is judged and moved by.</summary>
+    private readonly record struct Goods(InvItem Offered, ItemDef? Row);
+
+    private static List<Goods> WithRows(TradeOffer offer) =>
+        offer.Items.Select(i => new Goods(i, Content.ItemById(i.ItemId))).ToList();
+
+    /// <summary>Test seam (#459): called between the question and the move, under both monitors. Null outside the test
+    /// host.</summary>
+    internal static Action? ExchangeMoveProbeForTest;
+
+    /// <summary>Why this exchange cannot hand over everything both sides offered, in the log's words, or null when it can.
+    /// <para>Room is judged as if both offers had already left the bags, which in RTK they have. One exception, also
+    /// RTK's: see <see cref="WindowTakesAll"/>.</para>
+    /// <para><paramref name="openerFirst"/>: B has room for A's goods even with its own still in the bag.</para>
+    /// <para>Played out on copies of the bags. Nothing is sent, moved or marked.</para></summary>
+    private static string? WhyNotInFull(Trade trade, Session a, Session b, List<Goods> fromA, List<Goods> fromB,
+                                        out bool openerFirst)
+    {
+        openerFirst = false;
+        // Holding is asked of both sides before either gains anything, or what a side is given could stand in for what
+        // it no longer has.
+        if ((WhyNotHeld(a, trade.OfferA) ?? WhyNotHeld(b, trade.OfferB)) is { } notHeld) return notHeld;
+        if (!PurseHolds(a, trade.OfferA.Gold, trade.OfferB.Gold)) return $"'{a._char.Name}' has no room for the gold";
+        if (!PurseHolds(b, trade.OfferB.Gold, trade.OfferA.Gold)) return $"'{b._char.Name}' has no room for the gold";
+        if (fromA.Concat(fromB).Any(g => g.Row is null)) return "an offered item is no longer in the item table";
+
+        if (!HasRoom(a, fromA, fromB)) return $"'{a._char.Name}' has no room for the goods";
+        openerFirst = HasRoom(b, new List<Goods>(), fromA);
+        if (openerFirst) return null;
+        if (!HasRoom(b, fromB, fromA)) return $"'{b._char.Name}' has no room for the goods";
+        return WindowTakesAll(a, b, fromA, fromB) ? null : "both bags are full";
+    }
+
+    /// <summary>What <paramref name="s"/> offered and no longer holds, or null when it holds all of it.</summary>
+    private static string? WhyNotHeld(Session s, TradeOffer offer)
+    {
+        if (offer.Gold > s._char.Coins) return $"'{s._char.Name}' no longer holds the gold offered";
+        foreach (var i in offer.Items)
+            if (OfferedStack(s._char.Inventory, i) is not { } have || have.Amount < i.Amount)
+                return $"'{s._char.Name}' no longer holds item {i.ItemId} as offered";
+        return null;
+    }
 
     /// <summary>Whether the purse can hold what it is given. Coins are a <c>uint</c>: past the top the sum would wrap and
     /// destroy the purse. Only asked once the side is known to hold what it <paramref name="gives"/>.</summary>
     private static bool PurseHolds(Session s, uint gives, uint gets) =>
         (ulong)s._char.Coins - gives + gets <= uint.MaxValue;
 
-    /// <summary>Whether both bags have room for every offered item, and in which order they move: true for
-    /// A's goods first, false for B's first, null when neither order moves everything. A's first is the ordinary
-    /// order. B's first is tried when that falls short, because a side's own goods leaving can be what
-    /// makes room for the other's: a full bag can swap with one that has a free slot, whichever of the two opened the
-    /// exchange. Two full bags cannot swap, as in RTK, where the first item offered to a full bag is refused.
-    /// <para>Both orders are played out on copies of the two bags. Nothing is sent, moved or marked.</para></summary>
-    private static bool? InFullOrder(Trade trade, Session a, Session b)
-    {
-        if (Fits(trade.OfferA, a, trade.OfferB, b)) return true;
-        if (Fits(trade.OfferB, b, trade.OfferA, a)) return false;
-        return null;
-
-        static bool Fits(TradeOffer firstOffer, Session first, TradeOffer secondOffer, Session second)
-        {
-            var firstBag = CopyOf(first);
-            var secondBag = CopyOf(second);
-            return MovesInFull(firstOffer.Items, firstBag, secondBag, second._char.MaxInv)
-                && MovesInFull(secondOffer.Items, secondBag, firstBag, first._char.MaxInv);
-        }
-
-        static List<InvItem> CopyOf(Session s) => s._char.Inventory
-            .Select(i => new InvItem(i.Slot, i.ItemId, i.Amount, i.Dura) { CustomName = i.CustomName, Owner = i.Owner })
-            .ToList();
-    }
-
-    /// <summary><see cref="TransferItems"/> on two plain bags, for offers known to be held: false as soon as a stack
-    /// does not fit in full. The placing is <see cref="GivePlaced"/>'s own rule (the carry cap over the whole bag,
+    /// <summary>Whether <paramref name="s"/>'s bag, once <paramref name="gives"/> has left it, takes all of
+    /// <paramref name="gets"/>. The placing is <see cref="GivePlaced"/>'s own rule (the carry cap over the whole bag,
     /// then part-full stacks, then free slots), and has to stay so: ExchangeInFullTests plays random bags
     /// through both.</summary>
-    private static bool MovesInFull(List<InvItem> offered, List<InvItem> from, List<InvItem> to, int toSlots)
+    private static bool HasRoom(Session s, List<Goods> gives, List<Goods> gets)
     {
-        foreach (var snap in offered)
+        var bag = BagWithout(s, gives);
+        foreach (var (it, row) in gets)
         {
-            if (OfferedStack(from, snap) is not { } have || Content.ItemById(snap.ItemId) is not { } def) return false;
-
-            var same = to.Where(i => i.ItemId == snap.ItemId && i.CustomName == snap.CustomName).ToList();
-            if (def.Stackable && def.CarryCap > 0 && same.Sum(i => (long)i.Amount) + snap.Amount > def.CarryCap) return false;
-
-            int left = snap.Amount;
-            if (def.Stackable)
-                foreach (var stack in same.Where(i => i.Amount < def.StackCap))
-                {
-                    int put = Math.Min(def.StackCap - stack.Amount, left);
-                    stack.Amount += put;
-                    left -= put;
-                }
-            while (left > 0)
+            if (it.Amount > CarryRoomIn(bag, it, row!)) return false;
+            int left = it.Amount;
+            foreach (var stack in PartFull(bag, it, row!))
             {
-                int slot = 0;
-                while (to.Any(i => i.Slot == slot)) slot++;
-                if (slot >= toSlots) return false;
-                int put = Math.Min(def.StackCap, left);
-                to.Add(new InvItem((byte)slot, snap.ItemId, put, snap.Dura) { CustomName = snap.CustomName, Owner = snap.Owner });
+                int put = Math.Min(row!.StackCap - stack.Amount, left);
+                stack.Amount += put;
                 left -= put;
             }
-
-            have.Amount -= snap.Amount;
-            if (have.Amount <= 0) from.Remove(have);
+            while (left > 0)
+            {
+                int slot = FreeSlotIn(bag, s);
+                if (slot < 0) return false;
+                int put = Math.Min(row!.StackCap, left);
+                bag.Add(new InvItem((byte)slot, it.ItemId, put, it.Dura) { CustomName = it.CustomName });
+                left -= put;
+            }
         }
         return true;
     }
+
+    /// <summary>The exception to judging room by what has left: two completely full bags cannot swap, as in RTK. There an
+    /// item goes into the window only while the other bag has a place for it (<c>clif_exchange_additem</c>,
+    /// clif.c:14933), and leaves its owner's bag as it does. So when neither bag has a free slot, every offered item must
+    /// find its place in SOME order of offering. The first can only be one that tops up a part-full stack; if its whole
+    /// stack leaves, the slot it frees lets the other side offer, and so on. With a free slot in either bag this is
+    /// always so, and is not asked.
+    /// <para>Taking the first item that fits, over and over, finds an order if there is one: an item that has left only
+    /// ever makes more room in its owner's bag.</para></summary>
+    private static bool WindowTakesAll(Session a, Session b, List<Goods> fromA, List<Goods> fromB)
+    {
+        var nothing = new List<Goods>();
+        if (FreeSlotIn(BagWithout(a, nothing), a) >= 0 || FreeSlotIn(BagWithout(b, nothing), b) >= 0) return true;
+
+        List<Goods> inA = new(), inB = new(), leftA = new(fromA), leftB = new(fromB);
+        while (leftA.Count + leftB.Count > 0)
+            if (!OfferNext(leftA, inA, BagWithout(b, inB), b) && !OfferNext(leftB, inB, BagWithout(a, inA), a)) return false;
+        return true;
+
+        static bool OfferNext(List<Goods> waiting, List<Goods> offered, List<InvItem> receiver, Session to)
+        {
+            int next = waiting.FindIndex(g => HasPlace(receiver, to, g));
+            if (next < 0) return false;
+            offered.Add(waiting[next]);
+            waiting.RemoveAt(next);
+            return true;
+        }
+
+        // RTK pc_isinvenspace (pc.c:1199): a place for ONE of it, whatever the amount.
+        static bool HasPlace(List<InvItem> bag, Session s, Goods g) =>
+            CarryRoomIn(bag, g.Offered, g.Row!) > 0
+            && (PartFull(bag, g.Offered, g.Row!).Count > 0 || FreeSlotIn(bag, s) >= 0);
+    }
+
+    // The bag questions of GivePlaced, CarryRoom and FreeSlot, asked of a plain list.
+    private static List<InvItem> BagWithout(Session s, List<Goods> gone)
+    {
+        var bag = s._char.Inventory
+            .Select(i => new InvItem(i.Slot, i.ItemId, i.Amount, i.Dura) { CustomName = i.CustomName, Owner = i.Owner })
+            .ToList();
+        foreach (var g in gone)
+        {
+            var have = OfferedStack(bag, g.Offered)!;       // WhyNotHeld asked
+            have.Amount -= g.Offered.Amount;
+            if (have.Amount <= 0) bag.Remove(have);
+        }
+        return bag;
+    }
+
+    private static int FreeSlotIn(List<InvItem> bag, Session s)
+    {
+        for (int i = 0; i < s._char.MaxInv; i++)
+            if (bag.All(it => it.Slot != i)) return i;
+        return -1;
+    }
+
+    private static long CarryRoomIn(List<InvItem> bag, InvItem it, ItemDef row) =>
+        !row.Stackable || row.CarryCap <= 0 ? long.MaxValue
+        : row.CarryCap - bag.Where(i => i.ItemId == it.ItemId && i.CustomName == it.CustomName).Sum(i => (long)i.Amount);
+
+    private static List<InvItem> PartFull(List<InvItem> bag, InvItem it, ItemDef row) =>
+        bag.Where(i => i.ItemId == it.ItemId && i.CustomName == it.CustomName && i.Amount < row.StackCap).ToList();
 
     /// <summary>The stack an offer was made from: the SLOT that was offered (the window keys its rows by slot too), still
     /// holding the same item. A slot emptied and refilled with something else, a used charge or a new owner is not
@@ -461,31 +539,45 @@ public sealed partial class Session
         bag.FirstOrDefault(i => i.Slot == snap.Slot && i.ItemId == snap.ItemId && i.Dura == snap.Dura
                              && i.CustomName == snap.CustomName && i.Owner == snap.Owner);
 
-    /// <summary>Moves each offered stack from <paramref name="from"/> to <paramref name="to"/>. The finalizer has just
-    /// established, under the same two monitors, that all of it is held and fits (<see cref="HoldsOffer"/>,
-    /// <see cref="InFullOrder"/>), so this moves everything. One thing can still come between:
-    /// the item table is not under those monitors, and an <c>@reload</c> on another thread can lower a cap or drop a row from it. So the giver is still debited by what
-    /// the receiver took and never by more, and a move that fell short is logged.</summary>
-    private static void TransferItems(List<InvItem> offered, Session from, Session to)
+    /// <summary>Takes a side's offered goods out of its bag. <see cref="WhyNotInFull"/> has just established, under the
+    /// same two monitors, that it holds them and that <see cref="PlaceGoods"/> will place them.</summary>
+    private static void TakeGoods(List<Goods> goods, Session from)
     {
-        foreach (var snap in offered)
+        foreach (var (it, _) in goods)
         {
-            var have = OfferedStack(from._char.Inventory, snap);
-            var def = Content.ItemById(snap.ItemId);
-            // RECEIVER FIRST, and debit only what they actually took. The old order deducted from the sender
-            // and then ignored the result, so trading into a full pack — or, since carry caps landed, into
-            // someone already holding their limit — DESTROYED the goods outright.
-            int placed = have is null || def is null
-                ? 0 : to.GivePlaced(def, snap.Amount, snap.Dura, snap.CustomName, owner: snap.Owner);
-            if (placed < snap.Amount)
-                Log.Warn($"exchange fell short after its check: '{to._char.Name}' got {placed} of {snap.Amount} of item " +
-                         $"{snap.ItemId} from '{from._char.Name}'");
-            if (have is null || placed <= 0) continue;  // it stays with its owner
-            have.Amount -= placed;
+            var have = OfferedStack(from._char.Inventory, it)!;
+            have.Amount -= it.Amount;
             // "You gave <item>." — a trade hand-over is exactly what that client line is for (Sold is the
             // vendor's). See the DelReason enum and the table in Content.EquipDelReason.
             if (have.Amount <= 0) { from._char.Inventory.Remove(have); from.SendDelItem(have.Slot, DelReason.Gave); }
             else from.SendAddItem(have);                // part of a stack: redraw what is left
+        }
+    }
+
+    /// <summary>Puts goods taken from <paramref name="from"/> into <paramref name="to"/>'s bag. All of them fit, by the
+    /// same item rows. Should <see cref="GivePlaced"/> ever learn to refuse something <see cref="HasRoom"/> does not know
+    /// of, what it did not place goes back to its owner, whatever the caps say, and the log says so: goods that have
+    /// left one bag are never dropped.</summary>
+    private static void PlaceGoods(List<Goods> goods, Session from, Session to)
+    {
+        foreach (var (it, row) in goods)
+        {
+            int rest = it.Amount - to.GivePlaced(row!, it.Amount, it.Dura, it.CustomName, owner: it.Owner);
+            if (rest <= 0) continue;
+
+            Log.Warn($"exchange fell short after its check: '{to._char.Name}' did not take {rest} of {it.Amount} of item " +
+                     $"{it.ItemId}; back to '{from._char.Name}'");
+            var bag = from._char.Inventory;
+            var back = OfferedStack(bag, it);
+            if (back is not null) back.Amount += rest;
+            else
+            {
+                int slot = it.Slot;                     // its own, unless something has landed there since
+                if (bag.Any(i => i.Slot == slot)) for (slot = 0; bag.Any(i => i.Slot == slot);) slot++;
+                back = new InvItem((byte)slot, it.ItemId, rest, it.Dura) { CustomName = it.CustomName, Owner = it.Owner };
+                bag.Add(back);
+            }
+            from.SendAddItem(back);
         }
     }
 
