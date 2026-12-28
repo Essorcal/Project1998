@@ -3694,8 +3694,8 @@ public sealed partial class World
         }
 
         // Repeating status effects queued above (venom's per-tick zap, doze/sleep's drowse, a curse's graphic): the 0x29
-        // alone, re-sent over the afflicted creature for as long as the status holds. Only a boss's healing, which rides
-        // the same queue, brings a sound (0x19) with it.
+        // alone, re-sent over the afflicted creature for as long as the status holds. Only a boss's healing (a mythic boss's,
+        // Sute's), which rides the same queue, brings a sound (0x19) with it.
         foreach (var fr in q.FxRepeats)
         {
             BroadcastWideArea(fr.map, fr.x, fr.y, p => p.EffectOver(fr.id, fr.anim));

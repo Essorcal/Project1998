@@ -1337,7 +1337,7 @@ public sealed partial class Session
 
     /// <summary>"Believe in magic" / Magic Effect (0x1b sub-5): when off, this viewer is sent no spell graphics
     /// at all (<see cref="EffectOver"/> asks it for every one), nor the sound of a cast (<see cref="BroadcastFx"/>). The
-    /// sounds of a creature's spell on a player and of a mythic boss's healing do not ask it. On by default
+    /// sounds of a creature's spell on a player and of a boss's healing (the mythic bosses', Sute's) do not ask it. On by default
     /// (SettingBit(5) is in the SettingFlags seed).</summary>
     internal bool WantsMagicFx => _char.HasSetting(0x05);
 
