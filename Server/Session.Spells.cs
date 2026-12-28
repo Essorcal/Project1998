@@ -2596,7 +2596,8 @@ public sealed partial class Session
 
     /// <summary>The world heartbeat's call, beside <see cref="TickSleep"/>: graphic 34 over a cursed player once a second, no
     /// sound, to everyone the drowse reaches. Timed from when the last one was due (<see cref="Cadence.NextDue"/>), as RTK's
-    /// timer re-arms. The hint is read before the monitor for <see cref="TickPoison"/>'s reason, and under its rules.
+    /// timer re-arms. Each viewer's Magic Effect option is asked, this player's own too. The hint is read
+    /// before the monitor for <see cref="TickPoison"/>'s reason, and under its rules.
     /// <para>Nothing over a dead player. Nothing over an invisible one either: the scripts ask <c>block.state ~= 2</c>, and
     /// state 2 is <c>PC_INVIS</c> (<c>rtk/src/map/map.h:72</c>). Pestilence's asks nothing (<c>mage/pestilence.lua:51-53</c>),
     /// so RTK draws it even then; here it draws none, so that no curse gives an unseen player away (the project owner,
@@ -2871,7 +2872,7 @@ public sealed partial class Session
         if (victim.mob is not { IsNpc: false, Alive: true } mob) return false;
         if (_world.HealMob(mob, amt))
             _world.BroadcastWideArea(map, mob.X, mob.Y, p => p.DamageOver(mob.Id, HpPercent(mob), 0));   // its over-head bar
-        if (anim >= 0) _world.BroadcastWideArea(map, mob.X, mob.Y, p => { if (p.WantsMagicFx) p.EffectOver(mob.Id, anim); });
+        if (anim >= 0) _world.BroadcastWideArea(map, mob.X, mob.Y, p => p.EffectOver(mob.Id, anim));
         if (snd > 0) _world.BroadcastSameArea(map, mob.X, mob.Y, p => { if (p.WantsMagicFx) p.SoundAt(snd, mob.Id); });
         Log.Info($"      (lua) {sp.Name} -> beat healed mob {mob.Id} '{mob.Name}' for {amt} -> {mob.Hp}/{mob.MaxHp}");
         return true;
@@ -2982,11 +2983,11 @@ public sealed partial class Session
 
     /// <summary>Draw <paramref name="anim"/> over <paramref name="overId"/> for this caster alone: RTK's
     /// <c>target:selfAnimation(player.ID, anim, 1)</c>. Nothing when the caster is off <paramref name="map"/> (the entity
-    /// is not in their view) or has spell graphics turned off ("Believe in magic", as <see cref="BroadcastFx"/>
-    /// honours it).</summary>
+    /// is not in their view) or has spell graphics turned off ("Believe in magic", which
+    /// <see cref="EffectOver"/> asks).</summary>
     internal void LuaSelfAnimation(uint? overId, ushort map, int anim)
     {
-        if (overId is not uint id || anim < 0 || map != _char.Map || !WantsMagicFx) return;
+        if (overId is not uint id || anim < 0 || map != _char.Map) return;
         EffectOver(id, anim);
     }
 

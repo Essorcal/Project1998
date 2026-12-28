@@ -345,7 +345,7 @@ public sealed partial class World
             if (mapId == IceBeastMap && mob.Key == IceBeastKey && IsIceBeastLava(nx, ny))
             {
                 trapDamage.Add((mapId, mob, mob.MaxHp, 0));
-                world._deferredFx.Add((mapId, mob.Id, mob.X, mob.Y, IceBeastMeltAnim, 0));
+                world._deferredFx.Add((mapId, mob.Id, mob.X, mob.Y, IceBeastMeltAnim, 0, true));   // no spell's
             }
             var trap = m.Traps.FirstOrDefault(t => t.X == nx && t.Y == ny && !IsPcOnlyTrap(t.Kind));
             if (trap is not null) { m.Traps.Remove(trap); world.TriggerTrapLocked(mapId, mob, trap, trapDamage); }

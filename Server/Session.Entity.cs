@@ -1320,9 +1320,10 @@ public sealed partial class Session
     // keeping a swing on one side of a map from being heard on the other.
     private void BroadcastFx(uint overId, int anim, int sound)
     {
-        // "Believe in magic" / Magic Effect (0x1b sub-5, RTK FLAG_MAGIC): the 0x29 spell graphic — and, per the
-        // in-game description, its sound — are sent only to viewers who left the option ON (RTK gates this in
-        // clif_sendanimation). It's a per-RECIPIENT filter, so your cast still shows for everyone else.
+        // "Believe in magic" / Magic Effect (0x1b sub-5, RTK FLAG_MAGIC): the 0x29 spell graphic (EffectOver asks) —
+        // and, per the in-game description, its sound (asked here) — are sent only to viewers who left the option ON
+        // (RTK gates the graphic in clif_sendanimation). It's a per-RECIPIENT filter, so your cast still shows for
+        // everyone else.
         //
         // RANGE: RTK binds both halves to the ENTITY the effect plays over -- clif_playsound(&mob->bl, ...)
         // and map_foreachinarea(clif_sendanimation, ..., mob->bl.x, mob->bl.y, AREA) -- so a spell landing
@@ -1330,12 +1331,14 @@ public sealed partial class Session
         // see World.SoundHalfW). We fall back to our own tile when the target is already gone (a mob that died
         // to this very cast), which still covers everyone who could see the fight and keeps the caster in range.
         var (cx, cy) = _world.EntityPos(_char.Map, overId) ?? (_char.X, _char.Y);
-        if (anim >= 0)  _world.BroadcastWideArea(_char.Map, cx, cy, p => { if (p.WantsMagicFx) p.EffectOver(overId, anim); });
+        if (anim >= 0)  _world.BroadcastWideArea(_char.Map, cx, cy, p => p.EffectOver(overId, anim));
         if (sound > 0)  _world.BroadcastSameArea(_char.Map, cx, cy, p => { if (p.WantsMagicFx) p.SoundAt(sound, overId); });
     }
 
     /// <summary>"Believe in magic" / Magic Effect (0x1b sub-5): when off, this viewer is sent no spell graphics
-    /// or sounds (see <see cref="BroadcastFx"/>). On by default (SettingBit(5) is in the SettingFlags seed).</summary>
+    /// at all (<see cref="EffectOver"/> asks it for every one), nor the sound of a cast (<see cref="BroadcastFx"/>). The
+    /// sounds of a creature's spell on a player and of a mythic boss's healing do not ask it. On by default
+    /// (SettingBit(5) is in the SettingFlags seed).</summary>
     internal bool WantsMagicFx => _char.HasSetting(0x05);
 
     // Screen tile where the self is drawn (viewport anchor): the client's own tile->screen conversion
