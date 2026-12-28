@@ -2229,8 +2229,8 @@ public sealed partial class Session
     // On a creature, beatAnim is redrawn every beatMs while the curse holds (#447: the script's while_cast, which RTK's
     // creature timer runs once a 1.5 s beat, rtk/src/map/mob.c mob_duratimer), the subpath curses' beat
     // (LuaCurseAround, LuaCurseAimed): the slot, the armour and the graphic share the one key and the one end, so the
-    // graphic stops with the curse however it ends (its time, Mob.EndStatus). beatAnim 0 draws none. A player is
-    // unchanged: no beat on a player (ReceiveCurse).
+    // graphic stops with the curse however it ends (its time, Mob.EndStatus). beatAnim 0 draws none. A player's
+    // graphic does not come from here but from the curse's entry, by key (TickCurseGraphic).
     // The verb asked for the slot before it rolled and paid, but another caster's curse can fill it since (#444). The
     // creature then keeps that curse alone: no armour, no graphic. The caster reads the line the verb's own check gives
     // for a filled slot, in place of "You cast X."; the mana is spent, as on a lost roll.
@@ -2569,7 +2569,50 @@ public sealed partial class Session
         BroadcastStatusFx(_sleepFxAnim);
     }
 
-    /// <summary>The drowse redraw and the venom's flash: one frame, <c>EffectOver(id, anim)</c>, to the wide
+    // ---- a cursed player's graphic: RTK's while_cast on a player --------------------------------------------------
+    // The project owner, 2026-12-23: "As RTK, show it". RTK's curse scripts send sendAnimation(34, 0) from while_cast,
+    // which a player's own timer runs every 1,000 ms (rtk/src/map/pc.c:192, bl_duratimer). The graphic belongs to the curse
+    // and not to the cast, so it is read off the curse's entry in _buffs by key: whatever ends the entry ends it (time, a
+    // cure, a Dispell, death), and a map change or a relog that keeps the entry keeps it.
+
+    /// <summary>The curses that can land on a player and whose own RTK script repeats graphic 34, each read
+    /// (<c>rtklua/Accepted/Spells/</c> unless said). Not here, so no graphic: the Dishearten family, whose script has no
+    /// while_cast, and Suppress and Deteriorate, which have no RTK script (the project owner: they stay as they are).</summary>
+    internal static readonly HashSet<string> CurseGraphicKeys = new(StringComparer.Ordinal)
+    {
+        "pestilence_mage", "hindrance_mage", "ju_jak_curse_mage",                               // mage/<name>.lua
+        "vex_mage", "deaths_face_mage", "unnatural_selection_mage", "flaw_mage",                // mage/vex.lua
+        "scourge_poet", "damage_will_poet", "drop_guard_poet", "unalign_armor_poet",            // poet/scourge.lua
+        "curse", "chill", "corrupt", "taint", "forsake",                                        // NPCs/<name>.lua
+        "insult", "dishonor",                                                                   // Subpaths/Barbarian/
+        "soften_skin", "earths_spite",                                                          // Subpaths/Geomancer/
+        World.TripwireTrap,                               // rtklua/Accepted/NPCs/trap/rogue_traps/Spy/tripwire.lua:53-60
+        "mob_Vex", "mob_Scourge",                         // a mythic boss's (AI/mob_ai_mythic.lua:69, :71): NPCs/vex.lua, scourge.lua
+    };
+    private const int CurseGraphicAnim = 34, CurseGraphicMs = 1_000;
+
+    private long _curseFxUntil;   // the latest end among the flashing curses in _buffs, 0 for none (RecomputeNextBuffExpiry)
+    private long _curseFxNext;    // when the next graphic is due (BuffAdd starts it)
+
+    /// <summary>The world heartbeat's call, beside <see cref="TickSleep"/>: graphic 34 over a cursed player once a second, no
+    /// sound, to everyone the drowse reaches. Timed from when the last one was due (<see cref="Cadence.NextDue"/>), as RTK's
+    /// timer re-arms. The hint is read before the monitor for <see cref="TickPoison"/>'s reason, and under its rules.
+    /// <para>Nothing over a dead player. Nothing over an invisible one either: the scripts ask <c>block.state ~= 2</c>, and
+    /// state 2 is <c>PC_INVIS</c> (<c>rtk/src/map/map.h:72</c>). Pestilence's asks nothing (<c>mage/pestilence.lua:51-53</c>),
+    /// so RTK draws it even then; here it draws none, so that no curse gives an unseen player away (the project owner,
+    /// 2026-12-28, "Never while invisible"). The beat goes on undrawn, and the graphic is back once they can be seen.</para></summary>
+    internal void TickCurseGraphic(long? clock = null)
+    {
+        if (Volatile.Read(ref _curseFxUntil) == 0) return;   // the common case: no monitor entered at all
+        using var _ = EnterState();   // #29: cross-thread entry into this session's state
+        long now = clock ?? Environment.TickCount64;
+        if (now >= _curseFxUntil || now < _curseFxNext) return;
+        _curseFxNext = Cadence.NextDue(_curseFxNext, CurseGraphicMs, now);
+        if (IsDead || Stealthed) return;
+        BroadcastStatusFx(CurseGraphicAnim);
+    }
+
+    /// <summary>The drowse redraw, the venom's flash and a curse's: one frame, <c>EffectOver(id, anim)</c>, to the wide
     /// area around this player. It is a METHOD rather than the two lines it replaced for one measured reason.
     ///
     /// <para>The lambda captures a local, and the compiler builds the display class that holds it at the top

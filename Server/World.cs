@@ -3734,12 +3734,13 @@ public sealed partial class World
 
         // The PLAYER half of the same thing: a dozed player's drowse redraws and their hold lapses. Kept out
         // here with the other broadcasts rather than in the mob loop — it is per-session, not per-mob, and it
-        // sends. Only sleepers do any work; TickSleep returns immediately for everyone else. A caster's periodic spell
+        // sends. Only the afflicted do any work; each returns immediately for everyone else. A caster's periodic spell
         // ticks (Shaman's torment) beat here too, outside the lock, as a cast would run them (Session.TickSpellTicks).
         foreach (var s in Online.All())
         {
             Try(s, static x => x.TickSleep(), "TickSleep");
             Try(s, static x => x.TickPoison(), "TickPoison");
+            Try(s, static x => x.TickCurseGraphic(), "TickCurseGraphic");
             Try(s, static x => x.TickSpellTicks(), "TickSpellTicks");
         }
         PhaseProbeForTest?.Invoke();   // null except under test — see World.PhaseProbeForTest

@@ -913,7 +913,8 @@ local CURSE_CHANCE = { curses = 75, minorcurses = 85, disheartens = 80 }
 -- :205-211, :282-288; poet/scourge.lua:55-61, :136-142, :217-223, :298-304; NPCs/curse.lua:55-61; NPCs/chill.lua:57-63;
 -- NPCs/corrupt.lua:55-61; NPCs/taint.lua:55-61; NPCs/forsake.lua:55-61. A key not here draws none: the Dishearten
 -- family's script (poet/dishearten.lua) has no while_cast, and suppress_mage and deteriorate_poet have no RTK script
--- at all (left for the project owner, so they stay as they were). A player is untouched: only a creature beats here.
+-- at all (left for the project owner, so they stay as they were). Only a creature beats from here: a player's graphic is
+-- the engine's, once a second by the curse's key (Session.CurseGraphicKeys, which must name these spells too).
 local CURSE_BEAT_ANIM = {
   pestilence_mage = 34, hindrance_mage = 34, ju_jak_curse_mage = 34,
   vex_mage = 34, deaths_face_mage = 34, unnatural_selection_mage = 34, flaw_mage = 34,
