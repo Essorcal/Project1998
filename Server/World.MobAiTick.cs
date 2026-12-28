@@ -176,8 +176,8 @@ public sealed partial class World
 
             // Repeating status animations (RTK `while_cast`): venom's per-tick zap, doze/sleep's drowse, a curse's
             // graphic. Each running effect has its own, on its own cadence to its own end, and those due on one beat
-            // go out in the order RTK walks a creature's durations (Mob.FxRepeats). Driven here so they keep running
-            // while the mob is frozen — which is exactly when you need to see them.
+            // go out by place, first free place first taken, which is RTK's order but for two differences (Mob.FxRepeats).
+            // Driven here so they keep running while the mob is frozen — which is exactly when you need to see them.
             if (mob.FxRepeats is not { } repeats) return;
             foreach (var fx in repeats)
             {

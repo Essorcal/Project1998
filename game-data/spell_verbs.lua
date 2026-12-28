@@ -2003,8 +2003,9 @@ end
 -- as RTK's getTargetsAround walks them: each creature, and each player the caster may attack (a PvP map), that carries
 -- no curse or protection already (the category's BLOCKS), with the spell's graphic and, over a creature, the scripts'
 -- while_cast graphic 34 every 1.5 s: RTK runs a creature's while_cast from its creature timer (rtk/src/map/mob.c,
--- mob_duratimer), once a 1.5 s beat (the project owner, 2026-11-16, "As RTK: 1.5 s"); a player here draws none. A
--- player holds it for `duration` ms of clock time (425 s); a creature for `duration` as RTK's creature timer counts it,
+-- mob_duratimer), once a 1.5 s beat (the project owner, 2026-11-16, "As RTK: 1.5 s"), and over a player once
+-- a second (the engine's, by the curse's key: Session.CurseGraphicKeys). A player
+-- holds it for `duration` ms of clock time (425 s); a creature for `duration` as RTK's creature timer counts it,
 -- 1,000 off every 1.5 s (637.5 s; ctx:curseAround converts it with World.CreatureTimerMs; the project owner,
 -- 2026-11-12, "As RTK: 637.5 s"). A player reads "<caster> attacks you with <spell> spell." and at the end the spell's
 -- SpellText.csv fade line. A dead player met on the walk ends it there, as the scripts' `return` does. The mana is
@@ -3059,7 +3060,7 @@ end
 --   * Spy kit's menu is not dropped by a later cast (RTK's cast handler frees a waiting script, sl_async_freeco).
 --   * A player springs a trap by walking onto it (RTK also when a refused step, a refresh or a warp puts them on its
 --     tile, clif_sendxy); with two traps on one tile the older springs (RTK: the first NPC its cell lists). Tripwire's
---     beat graphic plays over a creature only (players have no repeating status graphic here, Insult's rule). The
+--     beat graphic plays over a creature every 1.5 s and over a player every second, as Insult's does. The
 --     rest of the traps' rules are World.cs's (the Spy kit block, at TriggerTrapLocked and CheckPlayerTrapTrigger).
 -- =========================================================================================================
 

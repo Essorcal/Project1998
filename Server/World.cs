@@ -1471,7 +1471,8 @@ public sealed partial class World
     //     for its whole time, whatever the victim does (the project owner, 2026-11-09, "Tick its full time": RTK's beat
     //     takes its vita through the victim's recorded attacker, which its engine clears at each of their casts).
     //   * tripwire: refused while a curse or a protection holds; else armour +30 (more damage taken) in the curses slot,
-    //     graphic 1, and over a creature graphic 34 each beat (the script's while_cast).
+    //     graphic 1, then graphic 34 while it holds (the script's while_cast): each beat over a creature, each second
+    //     over a player (Session.TickCurseGraphic).
     //   * smoke_screen: refused while a blind holds; else a creature's blind, a player's blinds slot.
     // A creature's figure is RTK's setDuration count, which its creature timer takes 1,000 off every 1.5 s
     // (rtk/src/map/mob.c, mob_timer_spawns and mob_duratimer), so it runs 1.5 times as long as on a player, whose
@@ -3683,8 +3684,6 @@ public sealed partial class World
             Broadcast(tn.map, p => p.SideMob(tn.id, tn.dir));
         MarkPhase(PhMoves);
 
-        // Repeating status effects queued above (venom's per-tick zap, doze/sleep's drowse) — the same 0x29 +
-        // 0x19 pair a cast plays, re-sent over the afflicted creature for as long as the status holds.
         // Bars for health that changed without a hit (the self-heal). Same 0x13 the damage path uses, so the
         // bar animates up exactly the way it animates down.
         foreach (var hs in q.HealthShows)
@@ -3693,6 +3692,9 @@ public sealed partial class World
             BroadcastWideArea(hs.map, hs.mob.X, hs.mob.Y, p => p.DamageOver(hs.mob.Id, pct, 0));
         }
 
+        // Repeating status effects queued above (venom's per-tick zap, doze/sleep's drowse, a curse's graphic): the 0x29
+        // alone, re-sent over the afflicted creature for as long as the status holds. Only a boss's healing, which rides
+        // the same queue, brings a sound (0x19) with it.
         foreach (var fr in q.FxRepeats)
         {
             BroadcastWideArea(fr.map, fr.x, fr.y, p => p.EffectOver(fr.id, fr.anim));

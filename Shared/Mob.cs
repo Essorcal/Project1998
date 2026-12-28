@@ -251,8 +251,11 @@ public sealed class Mob
     /// own, so all of them play side by side, two with the same graphic number included (<c>rtk/src/map/mob.c:463-514</c>,
     /// <c>mob_duratimer</c>'s walk over <c>mob->da</c>; the project owner, 2026-12-23, "As RTK, show each one"). A creature
     /// used to hold one, so a later effect silenced an earlier one that still held.
-    /// <para>In RTK's order: its timers walk the creature's durations by place, and a new duration takes the first free
-    /// place (<c>rtk/src/map/sl.c</c>, <c>mobl_setduration</c>), so an ended graphic leaves its place here for the next.</para>
+    /// <para>The order on one beat is by place, and a new effect takes the first free one, as RTK's timers walk a creature's
+    /// durations and <c>mobl_setduration</c> fills them (<c>rtk/src/map/sl.c</c>). It is RTK's order only among the effects
+    /// that have a graphic here, and not always then: in RTK a duration with no graphic (a paralysis) takes a place too, and
+    /// a venom's <c>while_cast_1500</c> never runs on the step of a curse's or a sleep's <c>while_cast</c>
+    /// (<c>rtk/src/map/mob.c:644-655</c>), where here they can share a beat.</para>
     /// <para>The graphic alone, with no sound: that is all the <c>while_cast</c> of every effect here sends. A sleep used to
     /// repeat its sound too; RTK plays it once, at the cast (<c>rtklua/Accepted/Spells/mage/sleep.lua:31</c>, and
     /// <c>:42-48</c> for the repeat; the project owner, 2026-12-28, "As RTK, play it once").</para>
