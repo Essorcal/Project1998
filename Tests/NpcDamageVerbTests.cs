@@ -1077,7 +1077,7 @@ public sealed class NpcDamageVerbTests
         var parts = new List<string>();
         if (m.Statuses is { } st) parts.AddRange(st.Where(kv => kv.Value.Until > now).Select(kv => kv.Key));
         if (m.PoisonUntil > now) parts.Add("poison");
-        if (m.FxRepeatUntil > now) parts.Add("fx repeat");
+        if (m.FxRepeats?.Any(f => f.Until > now) == true) parts.Add("fx repeat");
         return string.Join(",", parts);
     }
 

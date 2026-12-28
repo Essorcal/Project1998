@@ -99,8 +99,11 @@ public sealed class BaseCurseBeatTests
             _fx.World.UnderWorldLockForTest(() =>
             {
                 slotUntil = mob.Statuses![slot].Until;
-                fxUntil = mob.FxRepeatUntil; fxAnim = mob.FxRepeatAnim; fxEvery = mob.FxRepeatEvery; fxKey = mob.FxRepeatKey;
-                mob.FxRepeatNext = 0;   // the beat is due now
+                if (mob.FxRepeats?.Single() is { } fx)
+                {
+                    fxUntil = fx.Until; fxAnim = fx.Anim; fxEvery = fx.EveryMs; fxKey = fx.Key;
+                    fx.Next = 0;   // the beat is due now
+                }
                 var ctx = _fx.World.MobTickContextForTest(BeatMap);
                 World.MobAiTick.Step(ctx, mob);
                 queued = ctx.FxRepeats.Any(f => f.id == mob.Id && f.anim == 34);
@@ -219,7 +222,8 @@ public sealed class BaseCurseBeatTests
         _fx.World.UnderWorldLockForTest(() =>
         {
             long now = Environment.TickCount64;
-            r = (mob.Ac, mob.FxRepeatUntil == 0 ? 0 : Math.Max(0, mob.FxRepeatUntil - now), mob.FxRepeatKey);
+            var fx = mob.FxRepeats?.SingleOrDefault(f => f.Until != 0);
+            r = (mob.Ac, fx is null ? 0 : Math.Max(0, fx.Until - now), fx?.Key ?? "");
         });
         return r;
     }

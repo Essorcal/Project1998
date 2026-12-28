@@ -229,10 +229,11 @@ public sealed class CurseSlotAndArmourTests
         {
             long now = Environment.TickCount64;
             var slot = mob.Statuses is { } s && s.TryGetValue("curses", out var held) ? held : default;
+            var fx = mob.FxRepeats?.SingleOrDefault(f => f.Until != 0);
             r = new CurseRead(mob.Ac, string.Join(",", (mob.Buffs ?? new()).Select(b => $"{b.Key}{b.Amount:+0;-0}")),
                               mob.Buffs is { Count: > 0 } b0 ? b0[0].ExpiresAt : 0, mob.StatusKey("curses", now), slot.Until,
-                              Math.Max(0, slot.Until - now), mob.FxRepeatKey, mob.FxRepeatEvery, mob.FxRepeatUntil,
-                              Math.Max(0, mob.FxRepeatUntil - now));
+                              Math.Max(0, slot.Until - now), fx?.Key ?? "", fx?.EveryMs ?? 0, fx?.Until ?? 0,
+                              Math.Max(0, (fx?.Until ?? 0) - now));
         });
         return r;
     }

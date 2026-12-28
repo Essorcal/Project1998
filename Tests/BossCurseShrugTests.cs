@@ -85,8 +85,9 @@ public sealed class BossCurseShrugTests
         _fx.World.UnderWorldLockForTest(() =>
         {
             long now = Environment.TickCount64;
+            var fx = mob.FxRepeats?.Where(f => f.Until != 0).ToList() ?? new();   // every graphic still running
             r = (mob.Ac, string.Join(",", (mob.Buffs ?? new()).Select(b => $"{b.Key}{b.Amount:+0;-0}")),
-                 mob.FxRepeatUntil == 0 ? 0 : mob.FxRepeatUntil - now, mob.FxRepeatKey,
+                 fx.Count == 0 ? 0 : fx.Min(f => f.Until) - now, string.Join(",", fx.Select(f => f.Key)),
                  mob.HasStatus("curses", now) || mob.HasStatus("minorcurses", now));
         });
         return r;
@@ -140,8 +141,8 @@ public sealed class BossCurseShrugTests
     }
 
     /// <summary>Only the curse's own effects end. An armour buff from another spell (Harden armor, -10, under its own
-    /// key) stays on and keeps its entry; a venom laid on after the curse owns the repeating graphic, and its flash keeps
-    /// running with its poison. The curse's armour and slot still go.</summary>
+    /// key) stays on and keeps its entry; a venom laid on after the curse flashes beside it, and its flash keeps running with
+    /// its poison. The curse's armour, slot and own graphic still go.</summary>
     [Fact]
     public void TheShrugLeavesAnotherSpellsArmourAndGraphic()
     {
@@ -151,6 +152,7 @@ public sealed class BossCurseShrugTests
             Curse(boss, "insult", 30, beat: true);
             _fx.World.ApplyMobBuff(boss, "armor", -10, CurseMs, "harden_armor");
             Assert.True(_fx.World.PoisonMob(boss, 1000, CurseMs, CurseMs, ownerId: 0, fxAnim: 1, spellKey: "venom_mage"));
+            Assert.Equal("insult,venom_mage", Read(boss).FxKey);
             var (beats, flash) = Shrug(KeepMap, boss);
             var after = Read(boss);
             bool venom = _fx.World.MobHasStatus(boss, "venoms");

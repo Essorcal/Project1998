@@ -1627,7 +1627,7 @@ public sealed class GeomancerSpellTests
             _fx.World.UnderWorldLockForTest(() =>
             {
                 left = mob.Statuses!["curses"].Until - now; by = mob.Statuses["curses"].Key; ac = mob.Ac;
-                beat = mob.FxRepeatAnim; every = mob.FxRepeatEvery;
+                beat = mob.FxRepeatOf(key)?.Anim ?? 0; every = mob.FxRepeatOf(key)?.EveryMs ?? 0;
             });
             Assert.True(left > 637_500 - SlackMs && left <= 637_500 && by == key && ac == amount && beat == 34 && every == 1_500
                         && Effects(cOut, mob.Id).Contains(1) && Sounds(cOut).Contains(702) && cc.Mp == Mana - 500

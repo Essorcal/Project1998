@@ -2314,7 +2314,11 @@ public sealed partial class World
             mob.PoisonNextTick  = now + PoisonTickMs;
             mob.PoisonTickDam   = flatTick > 0 ? flatTick : Math.Clamp((int)(mob.MaxHp * 0.01), 1, tickCap);
             mob.PoisonOwnerId   = ownerId;
+            string replaced = mob.StatusKey("venoms", now);
             mob.SetStatus("venoms", mob.PoisonUntil, spellKey);
+            // A poison dart trap's poison replaces a spell's (TriggerTrapLocked), whose slot and flash run on; once the
+            // trap's is over, a new venom takes that slot, and what it replaces is over, flash and all.
+            if (replaced.Length > 0 && replaced != spellKey) mob.EndFxRepeat(replaced);
             // Same 1500ms cadence as the damage tick, so the flash and the hit land together.
             if (fxAnim > 0) mob.SetFxRepeat(fxAnim, fxSound, PoisonTickMs, mob.PoisonUntil, now, spellKey);
             return true;

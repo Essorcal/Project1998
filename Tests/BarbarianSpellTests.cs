@@ -764,8 +764,8 @@ public sealed class BarbarianSpellTests
             Assert.True(cc.Mp == Mana - 200 && Lines(cOut) == $"You cast {name}." && SpellCastSupport.AetherLeft(caster, key) == 0,
                         $"spent {Mana - cc.Mp}, lines [{Lines(cOut)}], wait {SpellCastSupport.AetherLeft(caster, key)}");
             foreach (var m in mobs)
-                Assert.True(_fx.World.MobStatusKey(m, "curses") == key && m.Ac == armor && m.FxRepeatAnim == 34 && m.FxRepeatEvery == 1_500,
-                            $"creature at ({m.X},{m.Y}): slot {_fx.World.MobStatusKey(m, "curses")}, AC {m.Ac}, beat {m.FxRepeatAnim}/{m.FxRepeatEvery}");
+                Assert.True(_fx.World.MobStatusKey(m, "curses") == key && m.Ac == armor && m.FxRepeatOf(key) is { Anim: 34, EveryMs: 1_500 },
+                            $"creature at ({m.X},{m.Y}): slot {_fx.World.MobStatusKey(m, "curses")}, AC {m.Ac}, beat {m.FxRepeatOf(key)?.Anim}/{m.FxRepeatOf(key)?.EveryMs}");
         }
         finally { Leave(CurseMap, caster); foreach (var m in mobs) _fx.World.DespawnMob(CurseMap, m); }
     }
@@ -861,8 +861,8 @@ public sealed class BarbarianSpellTests
             var curse = CreatureCurse(mob, key);
             Assert.True(curse.KeyPast425s == key && curse.KeyPast637s == "" && Near(curse.SlotLeft, CreatureCurseMs)
                         && Near(curse.ArmorLeft, CreatureCurseMs) && Near(curse.BeatLeft, CreatureCurseMs) && mob.Ac == armor
-                        && mob.FxRepeatAnim == 34 && mob.FxRepeatEvery == CreatureBeatMs,
-                        $"{key} on a creature: {curse}, AC {mob.Ac}, beat {mob.FxRepeatAnim}/{mob.FxRepeatEvery}");
+                        && mob.FxRepeatOf(key) is { Anim: 34 } fx && fx.EveryMs == CreatureBeatMs,
+                        $"{key} on a creature: {curse}, AC {mob.Ac}, beat {mob.FxRepeatOf(key)?.Anim}/{mob.FxRepeatOf(key)?.EveryMs}");
         }
         finally { Leave(CurseMap, caster); _fx.World.DespawnMob(CurseMap, mob); }
     }
@@ -934,7 +934,7 @@ public sealed class BarbarianSpellTests
             long now = Environment.TickCount64;
             long slot = mob.Statuses is { } st && st.TryGetValue("curses", out var s) && s.Key == key ? s.Until - now : 0;
             long armor = mob.Buffs?.FirstOrDefault(tb => tb.Key == key) is { } buff ? buff.ExpiresAt - now : 0;
-            long beat = Math.Max(0, mob.FxRepeatUntil - now);
+            long beat = Math.Max(0, (mob.FxRepeatOf(key)?.Until ?? 0) - now);
             read = new CreatureCurseRead(slot, armor, beat, mob.StatusKey("curses", now + PlayerCurseMs + CreatureBeatMs),
                                          mob.StatusKey("curses", now + CreatureCurseMs + CreatureBeatMs));
         });

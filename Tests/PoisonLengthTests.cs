@@ -123,35 +123,46 @@ public sealed class PoisonLengthTests
         Assert.Equal((0L, length / Gap - 1), RunOut(TrapMap, mob, start, length, (TrapAnim, 0)));
     });
 
-    /// <summary>A creature draws one repeating graphic at a time and the latest is the one seen. The trap's takes the place of
-    /// a Spirit's Leech's (whose poison the trap replaces too, as before) and of a sleep's; a sleep laid on after the trap
-    /// takes the trap's, and the poison runs on unseen. A hit that wakes the sleeper stops the sleep's graphic and leaves the
-    /// trap's. Red with the trap's graphic filed under the sleep's key, or under none started at all.</summary>
+    /// <summary>The trap's flash plays beside another effect's, whichever came first. Beside a Spirit's Leech's, which runs on
+    /// with its slot though the trap has replaced its poison (as before); a venom laid on once the trap's poison is over takes
+    /// that slot, and the Leech's flash ends there. Beside a sleep's; a hit that wakes the sleeper stops the sleep's graphic
+    /// and leaves the trap's. Red with one graphic to a creature: only the latest is there; red with the slot's old flash
+    /// left running: the Leech's beside the venom's.</summary>
     [Fact]
-    public void TheLatestRepeatingGraphicIsTheOneSeen()
+    public void TheTrapsFlashPlaysBesideTheOthers()
     {
         WithMob(TrapMap, mob =>
         {
-            Assert.True(_fx.World.PoisonMob(mob, 1_000, 30_000, 30_000, ownerId: 0, fxAnim: LeechAnim, spellKey: "spirits_leech_mage"));
+            Assert.True(_fx.World.PoisonMob(mob, 1_000, 300_000, 300_000, ownerId: 0, fxAnim: LeechAnim, spellKey: "spirits_leech_mage"));
+            long leech = mob.PoisonUntil;
             Spring(mob);
-            Assert.Equal((TrapAnim, TrapKey, mob.PoisonUntil), (mob.FxRepeatAnim, mob.FxRepeatKey, mob.FxRepeatUntil));
+            Assert.Equal(new[] { (LeechAnim, "spirits_leech_mage", leech), (TrapAnim, TrapKey, mob.PoisonUntil) }, Running(mob));
+            mob.PoisonUntil = 1;   // the trap's poison is over
+            Assert.True(_fx.World.PoisonMob(mob, 1_000, 30_000, 30_000, ownerId: 0, fxAnim: TrapAnim, spellKey: "venom_mage"));
+            Assert.Null(mob.FxRepeatOf("spirits_leech_mage"));
+            Assert.Equal(mob.PoisonUntil, mob.FxRepeatOf("venom_mage")!.Until);
         });
         WithMob(TrapMap, mob =>
         {
             Sleep(mob);
             Spring(mob);
-            Assert.Equal((TrapAnim, TrapKey, mob.PoisonUntil), (mob.FxRepeatAnim, mob.FxRepeatKey, mob.FxRepeatUntil));
+            Assert.Equal(new[] { (2, "sleep_mage", mob.FrozenUntil), (TrapAnim, TrapKey, mob.PoisonUntil) }, Running(mob));
             mob.Wake(Environment.TickCount64);
-            Assert.Equal((TrapAnim, mob.PoisonUntil), (mob.FxRepeatAnim, mob.FxRepeatUntil));
+            Assert.Equal(new[] { (TrapAnim, TrapKey, mob.PoisonUntil) }, Running(mob));
         });
         WithMob(TrapMap, mob =>
         {
             Spring(mob);
             long until = mob.PoisonUntil;
             Sleep(mob);
-            Assert.Equal((2, "sleep_mage", until), (mob.FxRepeatAnim, mob.FxRepeatKey, mob.PoisonUntil));
+            Assert.Equal(until, mob.PoisonUntil);
+            Assert.Equal(new[] { (TrapAnim, TrapKey, until), (2, "sleep_mage", mob.FrozenUntil) }, Running(mob));
         });
     }
+
+    /// <summary>Every repeating graphic the creature carries, in the order it draws them.</summary>
+    private static (int Anim, string Key, long Until)[] Running(Mob mob) =>
+        mob.FxRepeats!.Where(f => f.Until != 0).Select(f => (f.Anim, f.Key, f.Until)).ToArray();
 
     /// <summary>The control: the same six spells hold a player for 160 s of clock time, as before. Green on the base too; red
     /// with the creature timer put on the player's length.</summary>

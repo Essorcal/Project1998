@@ -52,7 +52,8 @@ public sealed class SleepBeatTests
             {
                 caster.Receive(SpellCastSupport.CastFrame(0, mob.Id));
                 if (_fx.World.MobStatusKey(mob, Mob.SleepSlot) != key) continue;
-                Assert.Equal((SleepAnim, 1_500, key), (mob.FxRepeatAnim, mob.FxRepeatEvery, mob.FxRepeatKey));
+                Assert.True(mob.FxRepeatOf(key) is { Anim: SleepAnim, EveryMs: 1_500 },
+                            $"{mob.FxRepeatOf(key)?.Anim}/{mob.FxRepeatOf(key)?.EveryMs}");
                 return;
             }
             finally { _fx.World.DespawnMob(FieldMap, mob); _fx.World.LeaveMap(caster, FieldMap); }
