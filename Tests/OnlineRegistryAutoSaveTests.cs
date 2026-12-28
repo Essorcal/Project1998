@@ -461,7 +461,7 @@ public class OnlineRegistryAutoSaveTests
         Assert.Contains("autosave sweep running on thread", sweepSource);
         Assert.Contains("that player's save is retried next sweep, the others continue", sweepSource);
         Assert.Contains("save LOST — process is exiting, there is no retry", sweepSource);
-        Assert.Contains("FlushIsolated(s, \"autosave\")", sweepSource);
+        Assert.Contains("FlushIsolated(s, \"autosave\", sweptAtMs: nowMs)", sweepSource);
         Assert.Contains("FlushIsolated(s, \"shutdown save\", lastChance: true)", sweepSource);
     }
 

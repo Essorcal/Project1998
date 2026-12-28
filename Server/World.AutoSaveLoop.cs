@@ -17,7 +17,7 @@ public sealed partial class World
     /// <para><b>Lock discipline, unchanged by the move.</b> Nothing here takes <c>World._lock</c> and nothing
     /// here may be called under it. <see cref="OnlineRegistry.All"/> takes the lock for the length of one
     /// snapshot and returns; the flushing happens OUTSIDE it, because <see cref="FlushIsolated"/> calls
-    /// <c>Session.FlushNow</c>, which enters that session's own state monitor — the inversion rule 1 forbids
+    /// <c>Session.FlushFromSweep</c>, which enters that session's own state monitor — the inversion rule 1 forbids
     /// (Session.State.cs) — and because a sweep that held <c>_lock</c> across a synchronous SQLite write would
     /// freeze the world for the length of the sweep. <see cref="Tick(long)"/> and <see cref="SaveAll"/> assert
     /// <c>!HoldsWorldLock</c> at the top: that only writes down what was already true, since the assert in
@@ -28,7 +28,7 @@ public sealed partial class World
     {
         private const string LockNote =
             "the autosave sweep flushes sessions and so runs OUTSIDE World._lock and nowhere else: " +
-            "FlushNow enters the session's state monitor, which is the lock-order inversion rule 1 forbids " +
+            "FlushFromSweep enters the session's state monitor, which is the lock-order inversion rule 1 forbids " +
             "(Server/Session.State.cs), and a sweep holding _lock across a SQLite write freezes the world";
 
         private readonly World world;
@@ -40,6 +40,13 @@ public sealed partial class World
         /// (mutated, then stopped sending packets, so their own read-loop FlushIfDue never gets another
         /// iteration to fire on) — an ACTIVE player is already covered by their own on-thread flush.
         ///
+        /// <para>It also writes a clean player who has a spell wait running, so that the wait in their row is never
+        /// much more than <c>Session.WaitSaveMs</c> (60 s) older than the live one (#440). That is what a hard crash can
+        /// give back of a wait: 60 s, or one interval where <c>P1998_AUTOSAVE_MS</c> is set longer than that, plus the
+        /// time the sweeps themselves take. A write that fails adds one interval, like any other. At the default 15 s
+        /// interval an idle player with a wait running is written about every 45 s, the last sweep before 60 s. A
+        /// player with no wait running is written only when dirty, as before.</para>
+        ///
         /// <para>It also prunes the duplicate-login guard's departed table (#168), inside the one acquisition of
         /// <c>_lock</c> the roster snapshot already makes: a teardown older than one interval is no longer
         /// fenced by the next login.</para></summary>
@@ -50,11 +57,11 @@ public sealed partial class World
         internal void Tick(long nowMs)
         {
             Debug.Assert(!world.HoldsWorldLock, LockNote);
-            foreach (var s in world.Online.AllForSweep(nowMs)) FlushIsolated(s, "autosave");
+            foreach (var s in world.Online.AllForSweep(nowMs)) FlushIsolated(s, "autosave", sweptAtMs: nowMs);
         }
 
         /// <summary>One player's flush, fenced so it can't take the rest of a sweep with it. Before this, one
-        /// throw from FlushNow unwound the whole foreach in <see cref="Run"/>'s catch, and every player AFTER the
+        /// throw from a flush unwound the whole foreach in <see cref="Run"/>'s catch, and every player AFTER the
         /// unlucky one in that snapshot silently missed the interval. Idle dirty players are exactly who the
         /// sweep exists for (see <see cref="Tick()"/>), so a skipped sweep is a real crash-safety hole, not a delay.
         ///
@@ -69,12 +76,14 @@ public sealed partial class World
         /// says so and names the character. The periodic sweep really does retry (a failed write leaves the
         /// session dirty), so there false means only that the flush threw, and a failed write adds no line to the
         /// store's own warning. <paramref name="lastChance"/> picks between the two.</para></summary>
-        internal static bool FlushIsolated(Session s, string sweep, bool lastChance = false)
+        /// <param name="sweptAtMs">The sweep's clock reading (<see cref="Tick(long)"/>), or null for now. The shutdown
+        /// flush writes everyone and has no use for it.</param>
+        internal static bool FlushIsolated(Session s, string sweep, bool lastChance = false, long? sweptAtMs = null)
         {
             const string lost = "save LOST — process is exiting, there is no retry";
             try
             {
-                if (!lastChance) { s.FlushNow(); return true; }
+                if (!lastChance) { s.FlushFromSweep(sweptAtMs ?? Environment.TickCount64); return true; }
                 if (s.FlushAtShutdown()) return true;
                 Log.Error($"{sweep}: flush of '{s.UserKey}' ({s.Remote}) failed at the database — {lost}");
                 return false;
@@ -114,8 +123,8 @@ public sealed partial class World
         /// rest.</para>
         ///
         /// <para>Returns (saved, failed), and the caller reports both (see TkListener.Shutdown). Saved: the row holds
-        /// the character as it stood at this flush, or later. A session a newer login replaced counts here, since
-        /// its kick wrote the row. Failed: the write was refused or the save threw. A session that has not
+        /// the character as it stood at this flush, or later. A session a newer login replaced counts here too, with
+        /// nothing written: its kick wrote the row, or the login logged that save as lost. Failed: the write was refused or the save threw. A session that has not
         /// entered the world has nothing to save and is in neither count.</para></summary>
         internal (int saved, int failed) SaveAll()
         {

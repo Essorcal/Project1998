@@ -189,10 +189,10 @@ public sealed partial class Session : QuestState.ISessionStore
 
     /// <summary>
     /// Force-save now if dirty, ignoring the AutoSaveMs throttle. Used by SaveChar's immediate high-value
-    /// saves, World's periodic sweep (idle players), a GM kick or ban, and the disconnect teardown — several
-    /// different threads, which is the whole reason this is shaped the way it is. (KickForReplacement and the
-    /// shutdown flush, <see cref="FlushAtShutdown"/>, write through <see cref="CaptureAndWrite"/> directly and
-    /// unconditionally; see there.) A session a newer login replaced writes nothing through here (#168).
+    /// saves, World's periodic sweep (idle players, through <see cref="FlushFromSweep"/>), a GM kick or ban, and
+    /// the disconnect teardown — several different threads, which is the whole reason this is shaped the way it
+    /// is. (KickForReplacement and the shutdown flush, <see cref="FlushAtShutdown"/>, write through
+    /// <see cref="CaptureAndWrite"/> directly and unconditionally; see there.) A session a newer login replaced writes nothing through here (#168).
     ///
     /// <para>Returning does not mean the row is written: a clean session returns at once, even while another
     /// thread's write of it is still in flight, and a write that failed is only marked for retry.</para>
@@ -224,7 +224,23 @@ public sealed partial class Session : QuestState.ISessionStore
         if (_enteredWorld) CaptureAndWrite(dirtyGated: true);
     }
 
-    /// <summary>The capture-then-write itself, shared by <see cref="FlushNow"/> (dirty-gated) and the
+    /// <summary>The periodic sweep's flush of this session: <see cref="FlushNow"/>, and also a write when the
+    /// character is clean but has a spell wait running and the row would be more than <see cref="WaitSaveMs"/> old by
+    /// the next sweep (#440; <see cref="WaitsDue"/>). The sweep is the only thing that visits an
+    /// idle player, so it is the only place that asks. A session that never entered the world, has logged out or was
+    /// replaced gets no such write.
+    ///
+    /// <para>Both questions are asked in the one hold of the state monitor a flush of a clean session already took, so
+    /// the sweep waits for a busy session exactly as it did, no longer and no more often. The write itself is the
+    /// ordinary one, outside the monitor. If it fails the character is marked dirty and the next sweep writes it
+    /// again.</para></summary>
+    /// <param name="nowMs">The sweep's clock reading (<c>Environment.TickCount64</c>).</param>
+    internal void FlushFromSweep(long nowMs)
+    {
+        if (_enteredWorld) CaptureAndWrite(dirtyGated: true, sweptAtMs: nowMs);
+    }
+
+    /// <summary>The capture-then-write itself, shared by <see cref="FlushNow"/> (dirty-gated), the sweep and the
     /// unconditional writers: <c>StoreSave</c> (the spellbook/legend edits that write whether or not the dirty flag
     /// happens to be set), the duplicate-login kick and the shutdown flush. One implementation, so there is exactly
     /// one place that decides what "a consistent character row" means and exactly one sequence deciding which row
@@ -239,10 +255,12 @@ public sealed partial class Session : QuestState.ISessionStore
     /// threw (#179), re-dirties the session either way, so the next flush retries the edit rather than
     /// losing it. <c>StoreSave</c>'s own paragraph in Session.TimedEffects.cs says why the unconditional path
     /// needs that.</param>
+    /// <param name="sweptAtMs">Set by the periodic sweep only (<see cref="FlushFromSweep"/>): with nothing pending,
+    /// still write when the spell waits in the row are due at this clock reading.</param>
     /// <returns>False only when the database write itself failed. A capture that throws re-dirties the
     /// session and rethrows; for the autosave sweep, the fence in World.AutoSaveLoop.FlushIsolated is what
     /// catches it.</returns>
-    private bool CaptureAndWrite(bool dirtyGated)
+    private bool CaptureAndWrite(bool dirtyGated, long? sweptAtMs = null)
     {
         string json;
         string user;
@@ -260,13 +278,14 @@ public sealed partial class Session : QuestState.ISessionStore
             // parcel and mail claims' transactional write does not either; CaptureAndWriteWith, below, makes the
             // same check for it.
             if (Volatile.Read(ref _replaced) != 0) return true;
-            if (dirtyGated && !_dirty) return true;   // nothing pending
+            if (dirtyGated && !_dirty                 // nothing pending, and no running wait due (#440)
+                && !(sweptAtMs is { } at && WaitsDue(at - _waitsCapturedAt, AutoSaveMs) && WaitRunning(at))) return true;
             // Cleared on BOTH paths (#88): whatever was pending is in the snapshot about to be taken, since
             // every mutation happens under this monitor. A mutation after the capture re-dirties us as usual.
             _dirty = false;
             try
             {
-                CaptureTimedEffects();           // the live buff/curse/stance timers, as of this instant
+                _waitsCapturedAt = CaptureTimedEffects();   // the live buff/curse/stance timers and waits, as of now
                 json = CharacterStore.Serialize(_char);
                 // The key is captured in here too: @ckm (SendClickMarker) parks a marker string in _char.Name
                 // for the length of one packet, and a name read outside the monitor could be that marker.
@@ -315,6 +334,7 @@ public sealed partial class Session : QuestState.ISessionStore
     /// <c>_writtenSeq</c>. A capture taken before the claim and still on its way to the gate (the autosave
     /// sweep's, a flush's, a trade's pair write) is then dropped there, where it used to land on top of the
     /// claim and roll the row back to before it with the parcel already gone from the queue.</item>
+    /// <item>The row carries the timed effects and spell waits as of the claim (#441), like any other write's.</item>
     /// </list>
     ///
     /// <para>The monitor is held from the number to the commit, because the work gives to the character and the
@@ -322,6 +342,13 @@ public sealed partial class Session : QuestState.ISessionStore
     /// compare does not fire in production; it is here so the rule reads the same at every writer. Unlike
     /// <see cref="CaptureAndWrite"/> this touches neither the dirty flag nor the autosave throttle: a claim never
     /// did, and the give inside it marks the character dirty itself.</para>
+    ///
+    /// <para><b>The timers are captured after the work and before the store serializes</b>, as the last step inside
+    /// the transaction. So a timer or wait the work changed is in the row, work that declined and a store that refused
+    /// the row before it capture nothing, and a capture that throws fails the claim as a serializer that throws does:
+    /// the store catches it, rolls back and returns false. When the transaction fails after the capture, the previous
+    /// snapshot goes back into <c>_char</c>, so a claim that did not commit leaves the character's saved timers as
+    /// they were. The live timers are not rolled back, and never were: only the bag is.</para>
     ///
     /// <para><b>Lock nesting</b> (docs/common/Locking.md): the state monitor (row 2), then this session's write
     /// gate (row 4), then the database. That is the nesting a save reached from inside a handler, and
@@ -342,8 +369,21 @@ public sealed partial class Session : QuestState.ISessionStore
             lock (_writeGate)
             {
                 if (seq < _writtenSeq) return false;   // a newer row already landed: commit nothing
-                if (!_store.SaveWith(_char, work)) return false;
+                var (effects, waits) = (_char.Effects, _char.SpellWaits);
+                long capturedAt = 0;
+                bool committed = _store.SaveWith(_char, (cn, tx) =>
+                {
+                    if (!work(cn, tx)) return false;
+                    capturedAt = CaptureTimedEffects();   // after the work, before SaveWith serializes _char (#441)
+                    return true;
+                });
+                if (!committed)
+                {
+                    (_char.Effects, _char.SpellWaits) = (effects, waits);
+                    return false;
+                }
                 _writtenSeq = seq;
+                _waitsCapturedAt = capturedAt;
                 return true;
             }
         }

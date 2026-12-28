@@ -314,6 +314,35 @@ public sealed class ReplacedSessionClaimTests
         Assert.NotEqual(0u, dropped.Id);
     }
 
+    /// <summary>#441: the row a claim writes carries the player's spell waits as of the claim, at both call sites. The
+    /// wait has run 90 s since the last write; the claim's row says so.
+    ///
+    /// <para>Falsified by taking the capture out of <c>CaptureAndWriteWith</c>: the row kept the last write's time.
+    /// <see cref="ClaimTimerTests"/> has the rest of the rule.</para></summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AClaimsRowCarriesTheSpellWaitAsOfTheClaim(bool mail)
+    {
+        const string key = "claim_site_wait";
+        string name = mail ? "ClaimWaitMail" : "ClaimWaitParcel";
+        using var scene = new Scene(_fx, name);
+        int position = mail ? scene.SendFur(3) : scene.SendGold(250);
+        scene.Old.WithState(() => { scene.Old.LuaSetCooldown(key, 600_000); scene.Old.FlushNow(); });
+        long written = scene.LoadOk().SpellWaits[key];
+        SaveScene.Age(scene.Old, 90_000);
+
+        scene.Old.WithState(() =>
+        {
+            if (mail) ReadMailMethod.Invoke(scene.Old, new object[] { position });
+            else _ = scene.Old.ParcelReceiveFlow(scene.Npc);
+        });
+
+        var row = scene.LoadOk();
+        Assert.True(mail ? Furs(row) == 3 : row.Coins == 250u, "the claim did not reach the row");
+        Assert.InRange(row.SpellWaits[key], SpellCastSupport.AetherLeft(scene.Old, key), written - 90_000);
+    }
+
     /// <summary>Content-free map ids in the instance band (59000-65000), one per pack-full fact, so the floor
     /// each one reads holds only its own drop.</summary>
     private const ushort PackFullParcelMap = 61760, PackFullMailMap = 61761;

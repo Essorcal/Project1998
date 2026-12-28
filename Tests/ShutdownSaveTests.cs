@@ -467,7 +467,57 @@ public sealed class ShutdownSaveTests : IDisposable
         Assert.False(_world.Online.HoldsDepartedForTest(fresh.UserKey, fresh));
     }
 
+    /// <summary>
+    /// A shutdown walk that throws while it takes its list never starts, and the sweep goes on pruning logged-out
+    /// sessions. Nothing in that step throws today short of running out of memory, so the fact breaks it by hand: a map
+    /// entry with nothing in it.
+    ///
+    /// <para>Falsified by setting the walk's flag before the list is taken: the sweep pruned nobody from then
+    /// on.</para>
+    /// </summary>
+    [Fact]
+    public void AWalkThatNeverStartsLeavesPruningOn()
+    {
+        const ushort broken = 60293;
+        var (s, _) = Player("SdNoWalk");
+        _world.Online.Register(s.UserKey, s, out _);
+        LogOut(s);
+        var maps = (System.Collections.IDictionary)typeof(World)
+            .GetField("_maps", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(_world)!;
+
+        maps.Add(broken, null);
+        Assert.Throws<NullReferenceException>(() => _world.AutoSave.SaveAll());
+        maps.Remove(broken);
+
+        Assert.True(_world.Online.HoldsDepartedForTest(s.UserKey, s));
+        _world.AutoSave.Tick(Environment.TickCount64 + 10L * Session.AutoSaveMs);
+        Assert.False(_world.Online.HoldsDepartedForTest(s.UserKey, s), "the sweep no longer prunes");
+    }
+
     // ---- the order --------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// A player with a spell wait running has something pending while online, clean or not, because the time left in
+    /// the row is as old as the last write. Once logged out, nothing is: the waits have stopped, and the row has them as
+    /// they stopped.
+    ///
+    /// <para>Falsified by taking the ended-session test out of <c>WaitRunning</c>: the logged-out session still read
+    /// as pending, and would have been written ahead of players whose rows are behind.</para>
+    /// </summary>
+    [Fact]
+    public void ALoggedOutPlayersStoppedWaitIsNothingPending()
+    {
+        var (s, _) = Player("SdStopped");
+        _world.Online.Register(s.UserKey, s, out _);
+        s.WithState(() => { s.LuaSetCooldown("shutdown_stopped_wait", 600_000); s.FlushNow(); });
+        Assert.Contains("dirty False", s.DiagState());
+        Assert.True(s.SavePending());
+
+        LogOut(s);
+
+        Assert.Contains("dirty False", s.DiagState());
+        Assert.False(s.SavePending());
+    }
 
     /// <summary>
     /// Players with something pending are written before clean ones, whatever order they stand in: here a clean one,
