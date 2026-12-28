@@ -1292,7 +1292,7 @@ public sealed partial class World
                 mob.PoisonTickDam = Math.Clamp((int)(mob.MaxHp * 0.01), 1, 1000);
                 mob.PoisonOwnerId = trap.OwnerId;
                 // Under its own key, so that ending another status never stops it (Mob.EndStatus, Mob.Wake).
-                mob.SetFxRepeat(PoisonDartBeatAnim, 0, PoisonTickMs, mob.PoisonUntil, now, PoisonDartKey);
+                mob.SetFxRepeat(PoisonDartBeatAnim, PoisonTickMs, mob.PoisonUntil, now, PoisonDartKey);
                 break;
             case "bladestorm":
             {
@@ -2211,7 +2211,7 @@ public sealed partial class World
     /// <paramref name="hold"/> freezes movement (paralyze/sleep/slow), <paramref name="blind"/> takes its
     /// sight. Both false = a pure stat curse, which only occupies the slot.</summary>
     public bool ApplyMobStatus(Mob mob, string category, int durMs, bool hold, bool blind,
-                               int fxAnim = 0, int fxSound = 0, int fxEveryMs = 0, string spellKey = "")
+                               int fxAnim = 0, int fxEveryMs = 0, string spellKey = "")
     {
         if (durMs <= 0) return false;
         lock (_lock)
@@ -2224,7 +2224,7 @@ public sealed partial class World
             // short — the two are different categories and are allowed to overlap.
             if (hold)  mob.Hold(until, sleep: category == Mob.SleepSlot);
             if (blind) { mob.BlindUntil = Math.Max(mob.BlindUntil, until); mob.TargetId = 0; }
-            if (fxAnim > 0 && fxEveryMs > 0) mob.SetFxRepeat(fxAnim, fxSound, fxEveryMs, until, now, spellKey);
+            if (fxAnim > 0 && fxEveryMs > 0) mob.SetFxRepeat(fxAnim, fxEveryMs, until, now, spellKey);
             return true;
         }
     }
@@ -2243,7 +2243,7 @@ public sealed partial class World
     {
         lock (_lock)
         {
-            if (!ApplyMobStatus(mob, category, durMs, hold: false, blind: false, fxAnim: fxAnim, fxSound: 0,
+            if (!ApplyMobStatus(mob, category, durMs, hold: false, blind: false, fxAnim: fxAnim,
                                 fxEveryMs: fxEveryMs, spellKey: spellKey)) return false;
             CurseStepProbeForTest?.Invoke(mob);   // null outside the test host
             ApplyMobBuff(mob, stat, amount, durMs, spellKey);
@@ -2304,7 +2304,7 @@ public sealed partial class World
     /// weapon Venom, which have no graphic here; RTK's scripts draw 1 on each of theirs). The poison dart trap
     /// starts its own.</param>
     public bool PoisonMob(Mob mob, int tickCap, int lowFigure, int highFigure, uint ownerId, int flatTick = 0,
-                          int fxAnim = 0, int fxSound = 0, string spellKey = "")
+                          int fxAnim = 0, string spellKey = "")
     {
         lock (_lock)
         {
@@ -2320,7 +2320,7 @@ public sealed partial class World
             // trap's is over, a new venom takes that slot, and what it replaces is over, flash and all.
             if (replaced.Length > 0 && replaced != spellKey) mob.EndFxRepeat(replaced);
             // Same 1500ms cadence as the damage tick, so the flash and the hit land together.
-            if (fxAnim > 0) mob.SetFxRepeat(fxAnim, fxSound, PoisonTickMs, mob.PoisonUntil, now, spellKey);
+            if (fxAnim > 0) mob.SetFxRepeat(fxAnim, PoisonTickMs, mob.PoisonUntil, now, spellKey);
             return true;
         }
     }

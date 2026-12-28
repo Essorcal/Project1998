@@ -185,7 +185,7 @@ public sealed partial class World
                 else if (now >= fx.Next)
                 {
                     fx.Next = Cadence.NextDue(fx.Next, fx.EveryMs, now);
-                    ctx.FxRepeats.Add((ctx.MapId, mob.Id, mob.X, mob.Y, fx.Anim, fx.Sound));
+                    ctx.FxRepeats.Add((ctx.MapId, mob.Id, mob.X, mob.Y, fx.Anim, 0));   // the graphic alone (Mob.FxRepeats)
                 }
             }
         }

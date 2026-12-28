@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Reflection;
 using Server;
 using Shared;
@@ -22,7 +23,7 @@ namespace Tests;
 public sealed class SleepBeatTests
 {
     private const ushort FieldMap = 63965, Arena = 3014;   // content-free; Elixir Arena (Maps.csv MapPvP 1, MapSpells 1)
-    private const int SleepAnim = 2, Tries = 40;
+    private const int SleepAnim = 2, SleepSound = 305, Tries = 40;
 
     private static readonly FieldInfo PlayerEvery =
         typeof(Session).GetField("_sleepFxEvery", BindingFlags.Instance | BindingFlags.NonPublic)!;
@@ -60,6 +61,62 @@ public sealed class SleepBeatTests
         }
         Assert.Fail($"{key} held no creature in {Tries} casts");
     }
+
+    /// <summary>The sound plays once, at the cast, and the graphic alone repeats (RTK's <c>sleep.lua:31</c> plays it and
+    /// <c>:42-48</c>, the <c>while_cast</c>, does not; <c>doze.lua:27</c> and <c>:53-59</c>; the project owner, 2026-12-28,
+    /// "As RTK, play it once"). The beats are the world's own, each with the graphic made due. Red with the sound handed to
+    /// the repeat: one more a beat.</summary>
+    [Theory]
+    [InlineData("doze_mage")]
+    [InlineData("voids_touch_mage")]
+    [InlineData("still_ethers_mage")]
+    [InlineData("still_waters_mage")]
+    [InlineData("sleep_mage")]
+    [InlineData("sweet_musings_mage")]
+    [InlineData("essence_of_poppies_mage")]
+    [InlineData("stillness_mage")]
+    public void ASleepsSoundPlaysOnceAtTheCastAndItsGraphicRepeats(string key)
+    {
+        for (int i = 0; i < Tries; i++)
+        {
+            var mob = new Mob(_fx.World.AllocateMobId(), 1, 11, 10, $"Sleep sound {Interlocked.Increment(ref _serial)}", 50_000);
+            _fx.World.AddMob(FieldMap, mob);
+            var caster = Caster(key, FieldMap);
+            var (watcher, heard, _) = _fx.PlayerWith($"SleepBeatW{Interlocked.Increment(ref _serial)}",
+                c => { c.MaxHp = 500; c.Hp = 500; c.MapXs = 100; c.MapYs = 100; }, FieldMap, 12, 12);
+            try
+            {
+                heard.Clear();
+                caster.Receive(SpellCastSupport.CastFrame(0, mob.Id));
+                if (_fx.World.MobStatusKey(mob, Mob.SleepSlot) != key) continue;
+                Assert.Equal(1, Sounds(heard));
+                Assert.Equal(1, Graphics(heard, mob.Id));
+                for (int beat = 1; beat <= 4; beat++)
+                {
+                    _fx.World.UnderWorldLockForTest(() => mob.FxRepeatOf(key)!.Next = 0);
+                    _fx.World.TickOnceForTest();
+                    Assert.Equal(1 + beat, Graphics(heard, mob.Id));
+                    Assert.Equal(1, Sounds(heard));
+                }
+                return;
+            }
+            finally
+            {
+                _fx.World.DespawnMob(FieldMap, mob);
+                _fx.World.LeaveMap(caster, FieldMap); _fx.World.LeaveMap(watcher, FieldMap);
+            }
+        }
+        Assert.Fail($"{key} held no creature in {Tries} casts");
+    }
+
+    /// <summary>The sleep's sound frames: <c>type(0) | P0 | id(u16 BE) | …</c> (<c>Session.SendSound</c>).</summary>
+    private static int Sounds(RecordingOutbound to) =>
+        to.BodiesOf(ServerOp.Audio).Count(b => b.Length >= 4 && b[0] == 0
+            && BinaryPrimitives.ReadUInt16BigEndian(b.AsSpan(2)) == SleepSound);
+
+    private static int Graphics(RecordingOutbound to, uint over) =>
+        to.BodiesOf(ServerOp.Effect).Count(b => b.Length >= 5 && BinaryPrimitives.ReadUInt32BigEndian(b.AsSpan(0)) == over
+            && b[4] - ServerConfig.Current.EfxWireOffset == SleepAnim);
 
     /// <summary>The Doze family, the ones that can hold a player, keep the 1,000 ms setting. This reads the setting, not the
     /// rate it gives, which is about 1.33 s (the class note). Red with the creature's figure given to both: 1,500.</summary>

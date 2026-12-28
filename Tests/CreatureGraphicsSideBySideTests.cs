@@ -78,7 +78,7 @@ public sealed class CreatureGraphicsSideBySideTests
     {
         long t0 = LayThree(mob);
         var others = mob.FxRepeats!.Where(f => f.Key != Curse).Select(f => (f.Key, f.Next, f.Until)).ToList();
-        mob.SetFxRepeat(CurseAnim, 0, Gap, t0 + 900_000, t0 + 1_000, Curse);
+        mob.SetFxRepeat(CurseAnim, Gap, t0 + 900_000, t0 + 1_000, Curse);
         Assert.Equal(new[] { Sleep, Curse, Venom }, mob.FxRepeats!.Select(f => f.Key));
         Assert.Equal((t0 + 1_000 + Gap, t0 + 900_000), (mob.FxRepeatOf(Curse)!.Next, mob.FxRepeatOf(Curse)!.Until));
         Assert.Equal(others, mob.FxRepeats!.Where(f => f.Key != Curse).Select(f => (f.Key, f.Next, f.Until)));

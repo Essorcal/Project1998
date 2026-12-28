@@ -52,7 +52,7 @@ public sealed class WakeEndsOnlyTheSleepTests
     /// <summary>Put the creature to sleep as the sleep verb does: the "sleeps" slot, the hold, and the drowse graphic.</summary>
     private void Sleep(Mob mob, int ms) =>
         Assert.True(_fx.World.ApplyMobStatus(mob, "sleeps", ms, hold: true, blind: false,
-                                             fxAnim: SleepAnim, fxSound: 0, fxEveryMs: SleepEveryMs, spellKey: SleepKey));
+                                             fxAnim: SleepAnim, fxEveryMs: SleepEveryMs, spellKey: SleepKey));
 
     private (bool Asleep, long Frozen, long FxUntil, string FxKey, long Now) Read(Mob mob)
     {

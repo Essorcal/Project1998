@@ -238,7 +238,7 @@ public sealed class Mob
         /// <summary>The spell key of the effect it belongs to, so ending that effect early stops this graphic and never
         /// another's.</summary>
         public string Key = "";
-        public int Anim, Sound;
+        public int Anim;
         /// <summary>The cadence in ms, kept on average whatever the heartbeat: each replay is timed from when the last
         /// one was due (<see cref="Cadence.NextDue"/>).</summary>
         public int EveryMs;
@@ -253,6 +253,9 @@ public sealed class Mob
     /// used to hold one, so a later effect silenced an earlier one that still held.
     /// <para>In RTK's order: its timers walk the creature's durations by place, and a new duration takes the first free
     /// place (<c>rtk/src/map/sl.c</c>, <c>mobl_setduration</c>), so an ended graphic leaves its place here for the next.</para>
+    /// <para>The graphic alone, with no sound: that is all the <c>while_cast</c> of every effect here sends. A sleep used to
+    /// repeat its sound too; RTK plays it once, at the cast (<c>rtklua/Accepted/Spells/mage/sleep.lua:31</c>, and
+    /// <c>:42-48</c> for the repeat; the project owner, 2026-12-28, "As RTK, play it once").</para>
     /// <para>Null until the first one: most creatures never carry any. Written under <c>World._lock</c>.</para></summary>
     public List<FxRepeat>? FxRepeats;
 
@@ -268,12 +271,12 @@ public sealed class Mob
     /// <summary>Start the repeating graphic of the effect <paramref name="key"/> (its spell key), or restart it when that
     /// effect is laid again. Every other effect's graphic goes on untouched. <paramref name="everyMs"/> is the cadence;
     /// the first replay lands one cadence AFTER the cast, since the cast already drew frame one.</summary>
-    public void SetFxRepeat(int anim, int sound, int everyMs, long until, long now, string key)
+    public void SetFxRepeat(int anim, int everyMs, long until, long now, string key)
     {
         if (anim <= 0 || everyMs <= 0) { EndFxRepeat(key); return; }
         var fx = FxRepeatOf(key) ?? FxRepeats?.Find(f => f.Until <= now);
         if (fx is null) (FxRepeats ??= new()).Add(fx = new FxRepeat());
-        fx.Key = key; fx.Anim = anim; fx.Sound = sound; fx.EveryMs = everyMs;
+        fx.Key = key; fx.Anim = anim; fx.EveryMs = everyMs;
         fx.Until = until; fx.Next = now + everyMs;
     }
 

@@ -2008,7 +2008,7 @@ public sealed partial class Session
     /// "sleeps" · "blinds" · "slows"); <paramref name="hold"/> freezes it in place, <paramref name="blind"/>
     /// takes its sight. <paramref name="repeatFxMs"/> &gt; 0 keeps re-drawing the spell's own animation on
     /// that cadence for as long as the status runs (RTK <c>while_cast</c> — doze/sleep do this, paralyze
-    /// doesn't).
+    /// doesn't). The spell's sound plays once, here, and does not repeat.
     /// <para>Mostly mob-only: RTK's paralyze, static, blind and Sleep all reject <c>BL_PC</c>. <b>Doze is the
     /// exception</b> (<see cref="Content.HoldHitsPlayers"/>) and lands on another player in a PvP map — see
     /// <see cref="ReceiveSleep"/> for what a hold can and can't mean against a 4.95 client.</para>
@@ -2044,7 +2044,7 @@ public sealed partial class Session
         if (mob!.IsBoss && durMs > BossHoldMs) durMs = BossHoldMs;
         // The slot is asked again here, under the world lock, because HoldRefused's read of it is not: another
         // caster's hold may have filled it since.
-        if (!_world.ApplyMobStatus(mob, category, durMs, hold, blind, anim, snd, repeatFxMs, sp.Key))
+        if (!_world.ApplyMobStatus(mob, category, durMs, hold, blind, anim, repeatFxMs, sp.Key))
         { SendMiniText(BlockedStatusMsg(_world.MobStatusKey(mob, category) == sp.Key)); Log.Info($"      -x {sp.Name}: mob {mob.Id} already carries a [{category}]"); return false; }
         if (fx is not null) BroadcastFx(mob.Id, anim, snd);
         Log.Info($"      (lua) {sp.Name} -> mob {mob.Id} '{mob.Name}' [{category}] {durMs}ms hold={hold} blind={blind} anim={anim} repeat={repeatFxMs}ms");

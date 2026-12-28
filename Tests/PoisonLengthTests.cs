@@ -248,7 +248,7 @@ public sealed class PoisonLengthTests
 
     private void Sleep(Mob mob) =>
         Assert.True(_fx.World.ApplyMobStatus(mob, Mob.SleepSlot, 300_000, hold: true, blind: false,
-                                             fxAnim: 2, fxSound: 0, fxEveryMs: Gap, spellKey: "sleep_mage"));
+                                             fxAnim: 2, fxEveryMs: Gap, spellKey: "sleep_mage"));
 
     private void WithMob(ushort map, Action<Mob> body)
     {
