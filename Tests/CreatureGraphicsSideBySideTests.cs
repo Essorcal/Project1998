@@ -20,7 +20,7 @@ namespace Tests;
 public sealed class CreatureGraphicsSideBySideTests
 {
     // Content-free maps: no registry row, no terrain, no spawns.
-    private const ushort MobMap = 65310, WireMap = 65311;
+    private const ushort MobMap = 65340, WireMap = 65341;
     private const int Gap = 1_500, SleepAnim = 2, CurseAnim = 34, VenomAnim = 1;
     private const string Sleep = "sleep_mage", Curse = "scourge_poet", Venom = "venom_mage";
 
