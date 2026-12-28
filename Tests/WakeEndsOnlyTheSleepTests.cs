@@ -52,7 +52,7 @@ public sealed class WakeEndsOnlyTheSleepTests
     /// <summary>Put the creature to sleep as the sleep verb does: the "sleeps" slot, the hold, and the drowse graphic.</summary>
     private void Sleep(Mob mob, int ms) =>
         Assert.True(_fx.World.ApplyMobStatus(mob, "sleeps", ms, hold: true, blind: false,
-                                             fxAnim: SleepAnim, fxSound: 0, fxEveryMs: SleepEveryMs, spellKey: SleepKey));
+                                             fxAnim: SleepAnim, fxEveryMs: SleepEveryMs, spellKey: SleepKey));
 
     private (bool Asleep, long Frozen, long FxUntil, string FxKey, long Now) Read(Mob mob)
     {
@@ -60,7 +60,9 @@ public sealed class WakeEndsOnlyTheSleepTests
         _fx.World.UnderWorldLockForTest(() =>
         {
             long now = Environment.TickCount64;
-            r = (mob.HasStatus("sleeps", now), mob.FrozenUntil, mob.FxRepeatUntil, mob.FxRepeatKey, now);
+            var fx = mob.FxRepeats?.Where(f => f.Until != 0).ToList() ?? new();   // every graphic still running
+            r = (mob.HasStatus("sleeps", now), mob.FrozenUntil, fx.Count == 0 ? 0 : fx.Min(f => f.Until),
+                 string.Join(",", fx.Select(f => f.Key)), now);
         });
         return r;
     }
@@ -189,12 +191,9 @@ public sealed class WakeEndsOnlyTheSleepTests
         finally { Remove(HoldMap, mob); if (other == OtherHold.SnareTrap) ClearTraps(HoldMap); }
     }
 
-    /// <summary>Item 3. The waking hit stops the sleep's repeating graphic and no other: a venom laid on a sleeping
-    /// creature took the single graphic slot from the sleep, and its flash keeps running with its poison after the hit.
-    /// Red on the base: the venom's flash stopped with the sleep.
-    /// <para>The other order is pinned as it plays: a venom whose flash the sleep replaced does not get it back on
-    /// waking (one slot, and it held the sleep's), so the creature shows no flash for the rest of the venom though the
-    /// poison still runs. Green on the base too.</para></summary>
+    /// <summary>Item 3. The waking hit stops the sleep's repeating graphic and no other: a venom on the same creature,
+    /// laid on before the sleep or after it, flashed beside the sleep's drowse and goes on flashing with its poison after the
+    /// hit. Red with one graphic to a creature: the venom laid on first lost its flash to the sleep for good.</summary>
     [Fact]
     public void TheWakingHitStopsOnlyTheSleepsGraphic()
     {
@@ -206,13 +205,14 @@ public sealed class WakeEndsOnlyTheSleepTests
             Assert.True(_fx.World.PoisonMob(venomLast, 1000, 300_000, 300_000, ownerId: 0, fxAnim: VenomAnim, spellKey: "venom_mage"));
             Assert.True(_fx.World.PoisonMob(sleepLast, 1000, 300_000, 300_000, ownerId: 0, fxAnim: VenomAnim, spellKey: "venom_mage"));
             Sleep(sleepLast, 300_000);
+            Assert.Equal(("sleep_mage,venom_mage", "venom_mage,sleep_mage"), (Read(venomLast).FxKey, Read(sleepLast).FxKey));
             Assert.True(_fx.World.TryDamage(GraphicMap, venomLast, 10, out _));
             Assert.True(_fx.World.TryDamage(GraphicMap, sleepLast, 10, out _));
             var v = Read(venomLast);
             var s = Read(sleepLast);
             bool venomRuns = _fx.World.MobHasStatus(venomLast, "venoms") && _fx.World.MobHasStatus(sleepLast, "venoms");
             Assert.True(!v.Asleep && v.FxUntil > v.Now && v.FxKey == "venom_mage"
-                        && !s.Asleep && s.FxUntil == 0 && venomRuns,
+                        && !s.Asleep && s.FxUntil > s.Now && s.FxKey == "venom_mage" && venomRuns,
                         $"venom after sleep: asleep {v.Asleep}, graphic {(v.FxUntil == 0 ? "0" : $"{v.FxUntil - v.Now} ms")} '{v.FxKey}'; " +
                         $"sleep after venom: asleep {s.Asleep}, graphic {(s.FxUntil == 0 ? "0" : $"{s.FxUntil - s.Now} ms")} '{s.FxKey}'; " +
                         $"venoms running {venomRuns}");

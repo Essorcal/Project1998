@@ -396,18 +396,18 @@ public sealed class SpySpellTests
                 {
                     long left = mob.PoisonUntil - now;
                     Assert.True(gone && left > 277_500 - SlackMs && left <= 277_500 && mob.PoisonTickDam == 544 && mob.PoisonOwnerId == 77
-                                && _fx.World.MobStatusKey(mob, "venoms") == "toxic_spray" && mob.FxRepeatAnim == 1 && mob.FxRepeatEvery == 1_500,
+                                && _fx.World.MobStatusKey(mob, "venoms") == "toxic_spray" && mob.FxRepeatOf(kind) is { Anim: 1, EveryMs: 1_500 },
                                 $"gone {gone}, poison {left} ms at {mob.PoisonTickDam} by {mob.PoisonOwnerId}, " +
-                                $"slot {_fx.World.MobStatusKey(mob, "venoms")}, repeat {mob.FxRepeatAnim}/{mob.FxRepeatEvery}");
+                                $"slot {_fx.World.MobStatusKey(mob, "venoms")}, repeat {mob.FxRepeatOf(kind)?.Anim}/{mob.FxRepeatOf(kind)?.EveryMs}");
                     break;
                 }
                 case "tripwire":
                 {
-                    long left = mob.FxRepeatUntil - now;
+                    long left = (mob.FxRepeatOf(kind)?.Until ?? 0) - now;
                     Assert.True(gone && mob.Ac == 30 && _fx.World.MobStatusKey(mob, "curses") == "tripwire"
-                                && left > 55_500 - SlackMs && left <= 55_500 && mob.FxRepeatAnim == 34 && mob.FxRepeatEvery == 1_500,
+                                && left > 55_500 - SlackMs && left <= 55_500 && mob.FxRepeatOf(kind) is { Anim: 34, EveryMs: 1_500 },
                                 $"gone {gone}, AC {mob.Ac}, slot {_fx.World.MobStatusKey(mob, "curses")}, repeat " +
-                                $"{mob.FxRepeatAnim}/{mob.FxRepeatEvery} for {left} ms");
+                                $"{mob.FxRepeatOf(kind)?.Anim}/{mob.FxRepeatOf(kind)?.EveryMs} for {left} ms");
                     break;
                 }
                 default:

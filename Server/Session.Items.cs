@@ -1255,17 +1255,19 @@ public sealed partial class Session
     /// <summary>Recompute the hint from the list. Called at the end of every <c>_buffs</c> writer, on a list
     /// that is a handful of entries in practice, under the monitor the writer already holds. The same pass keeps
     /// <c>_secondSightUntil</c>, the other hint <see cref="RegenTick"/> reads without the monitor
-    /// (Session.SecondSight.cs), exact in the same way.</summary>
+    /// (Session.SecondSight.cs), and <c>_curseFxUntil</c>, <see cref="TickCurseGraphic"/>'s, exact in the same way.</summary>
     private void RecomputeNextBuffExpiry()
     {
-        long min = long.MaxValue, sight = 0;
+        long min = long.MaxValue, sight = 0, curse = 0;
         foreach (var b in _buffs)
         {
             if (b.Expires < min) min = b.Expires;
             if (b.Category == SecondSightSlot && b.Expires > sight) sight = b.Expires;
+            if (b.Expires > curse && CurseGraphicKeys.Contains(b.Key)) curse = b.Expires;
         }
         Volatile.Write(ref _nextBuffExpiry, min);
         Volatile.Write(ref _secondSightUntil, sight);
+        Volatile.Write(ref _curseFxUntil, curse);
     }
 
     // ---- the only writers of _buffs (#29) ------------------------------------------------------------
@@ -1284,6 +1286,9 @@ public sealed partial class Session
     {
         AssertStateHeld("_buffs");
         _buffs.Add(b);
+        // A curse with a graphic draws its first one a beat from now, whichever way it came (a cast, a trap, a creature, a
+        // relog's restore). One beside a curse already flashing moves nothing: a player flashes once a second.
+        if (CurseGraphicKeys.Contains(b.Key) && _curseFxUntil <= Environment.TickCount64) _curseFxNext = Environment.TickCount64 + CurseGraphicMs;
         if (b.Category == SecondSightSlot) Interlocked.Increment(ref _secondSightRuns);   // a new run (Session.SecondSight.cs)
         RecomputeNextBuffExpiry();
         PublishBuffTotals();

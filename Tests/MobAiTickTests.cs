@@ -189,6 +189,9 @@ public class MobAiTickTests
         // Inside the FX box the melt broadcasts over the lava tile (World.FxHalfW/FxHalfH, 19x17 either side
         // of (29,14)) and nowhere near the four tiles the wander step chooses between.
         var (watcher, outbound) = _fx.Player("MeltWatcher", KoguryoMap, x: 25, y: 12);
+        // The melt is no spell's graphic, so Magic Effect off does not hide it (MagicEffectOptionTests has those it does).
+        var (noMagic, noMagicOut, _) = _fx.PlayerWith("MeltNoMagic", c => c.SettingFlags &= ~Character.SettingBit(5),
+                                                      KoguryoMap, x: 25, y: 13);
         var beast = new Mob(_fx.World.AllocateMobId(), 1, 29, 13, "Ice Beast", 100)
         {
             Key = "ice_beast",   // World.IceBeastKey: the melt is keyed on this and on the map id
@@ -221,17 +224,21 @@ public class MobAiTickTests
             Assert.Same(beast, melt.mob);
             Assert.Equal((KoguryoMap, beast.MaxHp, 0u), (melt.map, melt.dmg, melt.ownerId));
 
-            outbound.Clear();
+            outbound.Clear(); noMagicOut.Clear();
             _fx.World.FlushTickForTest(q);
-            var overTheBeast = outbound.BodiesOf(0x29)
+            foreach (var seen in new[] { outbound, noMagicOut })
+            {
+                var overTheBeast = seen.BodiesOf(0x29)
                                        .Where(b => BinaryPrimitives.ReadUInt32BigEndian(b) == beast.Id)
                                        .ToList();
-            Assert.Equal(5, Assert.Single(overTheBeast)[4]);   // IceBeastMeltAnim, EfxWireOffset 0
+                Assert.Equal(5, Assert.Single(overTheBeast)[4]);   // IceBeastMeltAnim, EfxWireOffset 0
+            }
         }
         finally
         {
             beast.Hp = 0;   // out of the map's live-mob set: this is a real content map the fixture shares
             _fx.World.LeaveMap(watcher, KoguryoMap);
+            _fx.World.LeaveMap(noMagic, KoguryoMap);
         }
     }
 

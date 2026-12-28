@@ -79,7 +79,7 @@ public class StatusTickAllocationTests
             {
                 long before = GC.GetAllocatedBytesForCurrentThread();
                 for (int beat = 0; beat < Beats; beat++)
-                    foreach (var s in sessions) { s.TickSleep(); s.TickPoison(); s.TickSpellTicks(); }
+                    foreach (var s in sessions) { s.TickSleep(); s.TickPoison(); s.TickCurseGraphic(); s.TickSpellTicks(); }
                 long taken = GC.GetAllocatedBytesForCurrentThread() - before;
                 if (pass == 0) first = taken; else second = taken;
             }

@@ -146,14 +146,14 @@ public sealed partial class World
     /// </summary>
     internal static class MobAiTick
     {
-        /// <summary>The creature's two fixed-interval beats: its poison's damage tick and its repeating status graphic.
+        /// <summary>The creature's fixed-interval beats: its poison's damage tick and each running effect's repeating graphic.
         /// Each next one is timed from when this one was DUE, not from the beat that fired it, so over a window the count
         /// is the window over the interval whatever the heartbeat (<see cref="Cadence.NextDue"/>, #446); RTK's
         /// <c>while_cast_1500</c> runs from a 50 ms timer that re-arms the same way (<c>rtk/src/map/mob.c:633-690</c>,
         /// <c>rtk/src/map/map.c:1863</c>). After a stall, or a stay on a map nobody was on (the sweep skips an empty map),
         /// at most one of each lands and the next is a whole interval away.
         ///
-        /// <para><paramref name="now"/> is ONE reading of <c>Environment.TickCount64</c> for both, and that is what keeps a
+        /// <para><paramref name="now"/> is ONE reading of <c>Environment.TickCount64</c> for them all, and that is what keeps a
         /// poison's flash on the beat of its damage: <see cref="World.PoisonMob"/> starts the two together, and two
         /// readings could fall either side of a due time or restart them a clock step apart after a stall. A test passes
         /// its own.</para></summary>
@@ -174,18 +174,20 @@ public sealed partial class World
                 if (dam > 0) ctx.TrapDamage.Add((ctx.MapId, mob, dam, mob.PoisonOwnerId));
             }
 
-            // Repeating status animation (RTK `while_cast`): venom's per-tick zap, doze/sleep's drowse.
-            // Driven here rather than off each status's own timer so one cadence covers them all, and
-            // so it keeps running while the mob is frozen — which is exactly when you need to see it.
-            if (mob.FxRepeatUntil > now)
+            // Repeating status animations (RTK `while_cast`): venom's per-tick zap, doze/sleep's drowse, a curse's
+            // graphic. Each running effect has its own, on its own cadence to its own end, and those due on one beat
+            // go out by place, first free place first taken, which is RTK's order but for two differences (Mob.FxRepeats).
+            // Driven here so they keep running while the mob is frozen — which is exactly when you need to see them.
+            if (mob.FxRepeats is not { } repeats) return;
+            foreach (var fx in repeats)
             {
-                if (now >= mob.FxRepeatNext)
+                if (fx.Until <= now) fx.Until = 0;   // over (or ended already): its place is free
+                else if (now >= fx.Next)
                 {
-                    mob.FxRepeatNext = Cadence.NextDue(mob.FxRepeatNext, mob.FxRepeatEvery, now);
-                    ctx.FxRepeats.Add((ctx.MapId, mob.Id, mob.X, mob.Y, mob.FxRepeatAnim, mob.FxRepeatSound));
+                    fx.Next = Cadence.NextDue(fx.Next, fx.EveryMs, now);
+                    ctx.FxRepeats.Add((ctx.MapId, mob.Id, mob.X, mob.Y, fx.Anim, 0));   // the graphic alone (Mob.FxRepeats)
                 }
             }
-            else if (mob.FxRepeatUntil != 0) mob.FxRepeatUntil = 0;
         }
 
         public static void Step(MobTickContext ctx, Mob mob)
@@ -245,7 +247,7 @@ public sealed partial class World
                 mob.HomeX = mob.X; mob.HomeY = mob.Y;
             }
 
-            // The poison's tick and the repeating status graphic, regardless of freeze/wander state.
+            // The poison's tick and the repeating status graphics, regardless of freeze/wander state.
             StepStatusBeats(ctx, mob, Environment.TickCount64);
 
             // Last Stand: while it runs, the boss claws HP back every heartbeat (RTK mob_ai_mythic

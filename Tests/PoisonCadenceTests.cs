@@ -57,8 +57,8 @@ public sealed class PoisonCadenceTests
         Assert.InRange(at, 299_000, 300_000);   // the loop reached the end of the window
     });
 
-    /// <summary>Every other status shares the one repeating graphic, each with its own interval: 1,500 ms for a sleep
-    /// and a curse, and any other figure a status may bring.</summary>
+    /// <summary>Every other status has its own repeating graphic at its own interval: 1,500 ms for a sleep and a curse, and
+    /// any other figure a status may bring.</summary>
     [Theory]
     [InlineData("sleeps", 1_500)]
     [InlineData("sleeps", 1_000)]
@@ -67,7 +67,7 @@ public sealed class PoisonCadenceTests
     {
         Assert.True(_fx.World.ApplyMobStatus(mob, category, TenMinutes, hold: false, blind: false,
                                              fxAnim: 34, fxEveryMs: everyMs, spellKey: "cadence_probe"));
-        long start = mob.FxRepeatNext - everyMs;
+        long start = mob.FxRepeats!.Single().Next - everyMs;
         var ctx = _fx.World.MobTickContextForTest(MobMap);
         for (long t = Phase; t <= 300_000; t += 333)
         {
@@ -99,7 +99,7 @@ public sealed class PoisonCadenceTests
         for (long t = 34_733; t < 36_200; t += 333) Assert.Equal((4, 4), At(t));
         Assert.Equal((5, 5), At(36_200));     // and a whole interval from then
         Assert.Equal(start + 37_700, mob.PoisonNextTick);
-        Assert.Equal(mob.PoisonNextTick, mob.FxRepeatNext);
+        Assert.Equal(mob.PoisonNextTick, mob.FxRepeats!.Single().Next);
     });
 
     /// <summary>A poison ten intervals long lands nine ticks: the first an interval after it lands, and none at its end,
@@ -111,7 +111,7 @@ public sealed class PoisonCadenceTests
         Assert.Equal(start + 10 * Gap, mob.PoisonUntil);
         var ctx = _fx.World.MobTickContextForTest(MobMap);
         for (long t = Phase; t <= 20 * Gap; t += 333) World.MobAiTick.StepStatusBeats(ctx, mob, start + t);
-        Assert.Equal((9, 9, 0L), (ctx.TrapDamage.Count, ctx.FxRepeats.Count, mob.FxRepeatUntil));
+        Assert.Equal((9, 9, 0L), (ctx.TrapDamage.Count, ctx.FxRepeats.Count, mob.FxRepeats!.Single().Until));
     });
 
     /// <summary>The real beat (<c>MobAiTick.Step</c>, on the real clock) runs this rule: a tick and a flash due a moment ago
@@ -122,13 +122,13 @@ public sealed class PoisonCadenceTests
         Venom(mob, TenMinutes);
         mob.Hold(long.MaxValue);   // held: Step returns before anything rolls
         long due = Environment.TickCount64 - 200;
-        mob.PoisonNextTick = mob.FxRepeatNext = due;
+        mob.PoisonNextTick = mob.FxRepeats!.Single().Next = due;
         var ctx = _fx.World.MobTickContextForTest(MobMap);
         World.MobAiTick.Step(ctx, mob);
         long after = Environment.TickCount64;
         Assert.Single(ctx.TrapDamage);
         Assert.Single(ctx.FxRepeats);
-        Assert.Equal(mob.PoisonNextTick, mob.FxRepeatNext);
+        Assert.Equal(mob.PoisonNextTick, mob.FxRepeats!.Single().Next);
         // A machine that froze for over a second inside Step may have restarted the schedule, which is right too.
         Assert.True(mob.PoisonNextTick == due + Gap || after >= due + Gap,
                     $"next tick {mob.PoisonNextTick - due} ms after the last was due");
@@ -238,7 +238,7 @@ public sealed class PoisonCadenceTests
     private long Venom(Mob mob, int figure)
     {
         Assert.True(_fx.World.PoisonMob(mob, 1_000, figure, figure, ownerId: 0, flatTick: 1, fxAnim: FlashAnim, spellKey: "cadence_venom"));
-        Assert.Equal(mob.PoisonNextTick, mob.FxRepeatNext);
+        Assert.Equal(mob.PoisonNextTick, mob.FxRepeats!.Single().Next);
         return mob.PoisonNextTick - Gap;
     }
 

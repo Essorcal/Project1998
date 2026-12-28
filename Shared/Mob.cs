@@ -81,7 +81,7 @@ public sealed class Mob
 
     /// <summary>A hit wakes the creature: its sleep ends and nothing else does. The sleep's slot is freed, the hold
     /// falls back to the latest end of the creature's other holds (<see cref="WakeKeepsUntil"/>; 0 when none still
-    /// runs), and the repeating graphic stops only when it is the sleep's own (the slot's spell key). RTK's waking hit
+    /// runs), and of its repeating graphics only the sleep's own stops (the slot's spell key). RTK's waking hit
     /// is the sleep's <c>on_takedamage_while_cast</c>, <c>block:setDuration("sleep_mage", 0)</c>, which ends that one
     /// duration (<c>rtklua/Accepted/Spells/mage/sleep.lua:50-52</c>); a paralysis is its own flag, which it leaves.
     /// Caller holds <c>World._lock</c>.</summary>
@@ -90,7 +90,7 @@ public sealed class Mob
         string key = Statuses is not null && Statuses.TryGetValue(SleepSlot, out var s) ? s.Key : "";
         ClearStatus(SleepSlot);
         FrozenUntil = WakeKeepsUntil > now ? WakeKeepsUntil : 0;
-        if (FxRepeatUntil != 0 && FxRepeatKey == key) FxRepeatUntil = 0;
+        EndFxRepeat(key);
     }
 
     // Set by a Rogue poison trap (RTK NPCs/trap/rogue_traps/poison_dart_trap.lua): a damage-over-time tick
@@ -181,7 +181,7 @@ public sealed class Mob
 
     /// <summary>End the status in <paramref name="category"/>'s slot fully, now, as if its time had run out: the slot
     /// is freed (<see cref="ClearStatus"/>), every timed stat entry its spell put on this creature is reverted and
-    /// dropped (<see cref="Buffs"/>), and its repeating graphic stops (<see cref="FxRepeatUntil"/>). This is RTK's
+    /// dropped (<see cref="Buffs"/>), and its own repeating graphic stops (<see cref="EndFxRepeat"/>). This is RTK's
     /// <c>mob:setDuration(name, 0)</c>, which ends the duration and runs the spell's <c>uncast</c>
     /// (<c>rtk/src/map/sl.c</c> mobl_setduration); a curse's <c>uncast</c> takes its armour back off.
     /// <para>What belongs to the status is told apart by the spell key the slot holds. Every curse writes its slot, its
@@ -202,7 +202,7 @@ public sealed class Mob
                     AdjustBuffField(Buffs[i].Stat, Buffs[i].Amount, -1);
                     Buffs.RemoveAt(i);
                 }
-        if (FxRepeatUntil != 0 && FxRepeatKey == s.Key) FxRepeatUntil = 0;
+        EndFxRepeat(s.Key);
     }
 
     /// <summary>Damage amplifier left by a sleep-family hold: the next attack on this creature is multiplied
@@ -232,29 +232,61 @@ public sealed class Mob
         (Statuses ??= new())[category] = new MobStatus(until, spellKey);
     }
 
-    // A repeating over-head effect, driven by World.Tick, for statuses whose animation is supposed to keep
-    // playing for as long as they hold rather than firing once at cast. This is RTK's `while_cast` hook: venom
-    // re-sends its animation on every 1500ms poison tick, and doze/sleep re-send theirs on every spell-timer
-    // tick. Without it a 50-second hold looks identical to a fizzle after the first frame.
-    // 0 = nothing repeating. FxRepeatEvery is the cadence in ms, kept on average whatever the heartbeat: each
-    // replay is timed from when the last one was due (Cadence.NextDue).
-    public long FxRepeatUntil;
-    public long FxRepeatNext;
-    public int  FxRepeatEvery;
-    public int  FxRepeatAnim;
-    public int  FxRepeatSound;
-    // The spell key of the status that started the repeating effect ("" for none), so ending that status early
-    // (EndStatus) stops its own graphic and never another status's.
-    public string FxRepeatKey = "";
-
-    /// <summary>Start (or replace) the repeating over-head effect. <paramref name="everyMs"/> is the cadence;
-    /// the first replay lands one cadence AFTER the cast, since the cast already drew frame one.
-    /// <paramref name="key"/> is the spell key of the status it belongs to.</summary>
-    public void SetFxRepeat(int anim, int sound, int everyMs, long until, long now, string key = "")
+    /// <summary>One running effect's repeating over-head graphic (<see cref="FxRepeats"/>).</summary>
+    public sealed class FxRepeat
     {
-        if (anim <= 0 || everyMs <= 0) { FxRepeatUntil = 0; FxRepeatKey = ""; return; }
-        FxRepeatAnim = anim; FxRepeatSound = sound; FxRepeatEvery = everyMs;
-        FxRepeatUntil = until; FxRepeatNext = now + everyMs; FxRepeatKey = key ?? "";
+        /// <summary>The spell key of the effect it belongs to, so ending that effect early stops this graphic and never
+        /// another's.</summary>
+        public string Key = "";
+        public int Anim;
+        /// <summary>The cadence in ms, kept on average whatever the heartbeat: each replay is timed from when the last
+        /// one was due (<see cref="Cadence.NextDue"/>).</summary>
+        public int EveryMs;
+        /// <summary>When the next replay is due, and when the effect ends (0 = ended: this place is free).</summary>
+        public long Next, Until;
+    }
+
+    /// <summary>The repeating over-head graphics, one for each running effect that has one, driven by World.Tick for as long
+    /// as each holds rather than once at the cast. This is RTK's <c>while_cast</c>: every duration on a creature runs its
+    /// own, so all of them play side by side, two with the same graphic number included (<c>rtk/src/map/mob.c:463-514</c>,
+    /// <c>mob_duratimer</c>'s walk over <c>mob->da</c>; the project owner, 2026-12-23, "As RTK, show each one"). A creature
+    /// used to hold one, so a later effect silenced an earlier one that still held.
+    /// <para>The order on one beat is by place, and a new effect takes the first free one, as RTK's timers walk a creature's
+    /// durations and <c>mobl_setduration</c> fills them (<c>rtk/src/map/sl.c</c>). It is RTK's order only among the effects
+    /// that have a graphic here, and not always then: in RTK a duration with no graphic (a paralysis) takes a place too, and
+    /// a venom's <c>while_cast_1500</c> never runs on the step of a curse's or a sleep's <c>while_cast</c>
+    /// (<c>rtk/src/map/mob.c:644-655</c>), where here they can share a beat.</para>
+    /// <para>The graphic alone, with no sound: that is all the <c>while_cast</c> of every effect here sends. A sleep used to
+    /// repeat its sound too; RTK plays it once, at the cast (<c>rtklua/Accepted/Spells/mage/sleep.lua:31</c>, and
+    /// <c>:42-48</c> for the repeat; the project owner, 2026-12-28, "As RTK, play it once").</para>
+    /// <para>Null until the first one: most creatures never carry any. Written under <c>World._lock</c>.</para></summary>
+    public List<FxRepeat>? FxRepeats;
+
+    /// <summary>The repeating graphic running under <paramref name="key"/>, or null.</summary>
+    public FxRepeat? FxRepeatOf(string key)
+    {
+        if (FxRepeats is not null)
+            foreach (var fx in FxRepeats)
+                if (fx.Until != 0 && fx.Key == key) return fx;
+        return null;
+    }
+
+    /// <summary>Start the repeating graphic of the effect <paramref name="key"/> (its spell key), or restart it when that
+    /// effect is laid again. Every other effect's graphic goes on untouched. <paramref name="everyMs"/> is the cadence;
+    /// the first replay lands one cadence AFTER the cast, since the cast already drew frame one.</summary>
+    public void SetFxRepeat(int anim, int everyMs, long until, long now, string key)
+    {
+        if (anim <= 0 || everyMs <= 0) { EndFxRepeat(key); return; }
+        var fx = FxRepeatOf(key) ?? FxRepeats?.Find(f => f.Until <= now);
+        if (fx is null) (FxRepeats ??= new()).Add(fx = new FxRepeat());
+        fx.Key = key; fx.Anim = anim; fx.EveryMs = everyMs;
+        fx.Until = until; fx.Next = now + everyMs;
+    }
+
+    /// <summary>Stop the repeating graphic of the effect <paramref name="key"/>, and no other.</summary>
+    public void EndFxRepeat(string key)
+    {
+        if (FxRepeatOf(key) is { } fx) fx.Until = 0;
     }
 
     // Combat AI (RTK's mob_ai_normal.lua targeting: on_attacked sets the target, move/attack

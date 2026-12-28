@@ -174,7 +174,9 @@ function verbs.arch_targetbuff(ctx, row) return apply_buff(ctx, "target", 300000
 -- The sleep's graphic repeats every 1.5 s on a creature (mobRepeatMs), the rate RTK's creature timer runs a while_cast
 -- (rtk/src/map/mob.c mob_duratimer; the project owner, 2026-12-23, "1.5 s, as RTK"). On a player, whom only the Doze
 -- family can hold, repeatMs is set to RTK's 1 s (rtk/src/map/pc.c:192 bl_duratimer), but Session.TickSleep times each
--- redraw from the heartbeat that drew the last one, so at 333 ms a beat it comes about every 1.33 s.
+-- redraw from the heartbeat that drew the last one, so at 333 ms a beat it comes about every 1.33 s. Only the graphic
+-- repeats: the sound is the cast's, once (mage/sleep.lua:31 and :42-48; the project owner, 2026-12-28, "As RTK, play it
+-- once").
 local DEBUFF = {
   blind    = { cat = "blinds", hold = false, blind = true,  repeatMs = 0,    fallback = 60000, amp = 1.0 },
   paralyze = { cat = "paras",  hold = true,  blind = false, repeatMs = 0,    fallback = 20000, amp = 1.0 },
@@ -913,7 +915,8 @@ local CURSE_CHANCE = { curses = 75, minorcurses = 85, disheartens = 80 }
 -- :205-211, :282-288; poet/scourge.lua:55-61, :136-142, :217-223, :298-304; NPCs/curse.lua:55-61; NPCs/chill.lua:57-63;
 -- NPCs/corrupt.lua:55-61; NPCs/taint.lua:55-61; NPCs/forsake.lua:55-61. A key not here draws none: the Dishearten
 -- family's script (poet/dishearten.lua) has no while_cast, and suppress_mage and deteriorate_poet have no RTK script
--- at all (left for the project owner, so they stay as they were). A player is untouched: only a creature beats here.
+-- at all (left for the project owner, so they stay as they were). Only a creature beats from here: a player's graphic is
+-- the engine's, once a second by the curse's key (Session.CurseGraphicKeys, which must name these spells too).
 local CURSE_BEAT_ANIM = {
   pestilence_mage = 34, hindrance_mage = 34, ju_jak_curse_mage = 34,
   vex_mage = 34, deaths_face_mage = 34, unnatural_selection_mage = 34, flaw_mage = 34,
@@ -2000,8 +2003,9 @@ end
 -- as RTK's getTargetsAround walks them: each creature, and each player the caster may attack (a PvP map), that carries
 -- no curse or protection already (the category's BLOCKS), with the spell's graphic and, over a creature, the scripts'
 -- while_cast graphic 34 every 1.5 s: RTK runs a creature's while_cast from its creature timer (rtk/src/map/mob.c,
--- mob_duratimer), once a 1.5 s beat (the project owner, 2026-11-16, "As RTK: 1.5 s"); a player here draws none. A
--- player holds it for `duration` ms of clock time (425 s); a creature for `duration` as RTK's creature timer counts it,
+-- mob_duratimer), once a 1.5 s beat (the project owner, 2026-11-16, "As RTK: 1.5 s"), and over a player once
+-- a second (the engine's, by the curse's key: Session.CurseGraphicKeys). A player
+-- holds it for `duration` ms of clock time (425 s); a creature for `duration` as RTK's creature timer counts it,
 -- 1,000 off every 1.5 s (637.5 s; ctx:curseAround converts it with World.CreatureTimerMs; the project owner,
 -- 2026-11-12, "As RTK: 637.5 s"). A player reads "<caster> attacks you with <spell> spell." and at the end the spell's
 -- SpellText.csv fade line. A dead player met on the walk ends it there, as the scripts' `return` does. The mana is
@@ -3056,7 +3060,7 @@ end
 --   * Spy kit's menu is not dropped by a later cast (RTK's cast handler frees a waiting script, sl_async_freeco).
 --   * A player springs a trap by walking onto it (RTK also when a refused step, a refresh or a warp puts them on its
 --     tile, clif_sendxy); with two traps on one tile the older springs (RTK: the first NPC its cell lists). Tripwire's
---     beat graphic plays over a creature only (players have no repeating status graphic here, Insult's rule). The
+--     beat graphic plays over a creature every 1.5 s and over a player every second, as Insult's does. The
 --     rest of the traps' rules are World.cs's (the Spy kit block, at TriggerTrapLocked and CheckPlayerTrapTrigger).
 -- =========================================================================================================
 

@@ -71,7 +71,7 @@ public class StatusEarlyOutTests
             Exception? thrown = null;
             var sweep = new Thread(() =>
             {
-                try { idle.TickSleep(); idle.TickPoison(); }
+                try { idle.TickSleep(); idle.TickPoison(); idle.TickCurseGraphic(); }
                 catch (Exception e) { thrown = e; }
             }) { IsBackground = true, Name = "EarlyOutSweep" };
 

@@ -1299,7 +1299,13 @@ public sealed partial class Session
     /// so it stays a raw byte and casts unchanged; peers rendering a KNOWN pose take the named overload.</summary>
     public void ActionOver(uint id, byte type, ushort time, byte param) => SendAction(id, (ActionType)type, time, param);  // 0x1A
     public void ActionOver(uint id, ActionType type, ushort time, byte param) => SendAction(id, type, time, param);        // 0x1A
-    public void EffectOver(uint id, int effectId) => SendEffect(id, effectId);                      // 0x29 spell effect
+    /// <summary>A spell's graphic (<c>0x29</c>) over an entity on this client: nothing when this viewer has Magic Effect off
+    /// (<see cref="WantsMagicFx"/>). The one place that asks it, for every cast, creature's spell, trap and repeating
+    /// effect, as RTK asks it of each viewer in <c>clif_sendanimation</c> (<c>rtk/src/map/clif.c:8717</c>; the project
+    /// owner, 2026-12-28, "All of them, as RTK").</summary>
+    public void EffectOver(uint id, int effectId) { if (WantsMagicFx) SendEffect(id, effectId); }
+    /// <summary>The same frame for a graphic that is no spell's, sent whatever the option says.</summary>
+    internal void PlainEffectOver(uint id, int effectId) => SendEffect(id, effectId);
     // MarkSweepPending: this takes an id OUT of our drawn store without the map changing — the morph,
     // stealth, death and pickup broadcasts, and ShowPlayer's own hidden-peer path, all reach here — and the
     // sweep after it is what draws the entity again if it is still in view. Without the flag a stealthed or

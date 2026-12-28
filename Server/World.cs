@@ -544,7 +544,8 @@ public sealed partial class World
 
     // Effects raised from inside the lock (a boss shrugging off a killing blow, say) and flushed by the next
     // Tick — TryDamage can't broadcast where it stands, and its callers only know how to draw the damage.
-    private readonly List<(ushort map, uint id, ushort x, ushort y, int anim, int sound)> _deferredFx = new();
+    // `plain` marks a graphic that is no spell's, which a viewer with Magic Effect off is still sent.
+    private readonly List<(ushort map, uint id, ushort x, ushort y, int anim, int sound, bool plain)> _deferredFx = new();
     // Sprung traps whose spot-traps MARKER still has to be rubbed out on every client that revealed it (RTK
     // removeTrapItem, called by every trap NPC right before it deletes itself). Filled from inside the tick's
     // _lock by TriggerTrapLocked, flushed with _deferredFx once the lock is released — the clear is socket I/O.
@@ -1292,7 +1293,7 @@ public sealed partial class World
                 mob.PoisonTickDam = Math.Clamp((int)(mob.MaxHp * 0.01), 1, 1000);
                 mob.PoisonOwnerId = trap.OwnerId;
                 // Under its own key, so that ending another status never stops it (Mob.EndStatus, Mob.Wake).
-                mob.SetFxRepeat(PoisonDartBeatAnim, 0, PoisonTickMs, mob.PoisonUntil, now, PoisonDartKey);
+                mob.SetFxRepeat(PoisonDartBeatAnim, PoisonTickMs, mob.PoisonUntil, now, PoisonDartKey);
                 break;
             case "bladestorm":
             {
@@ -1353,7 +1354,7 @@ public sealed partial class World
     private void SpringGoodEarthLocked(ushort mapId, Mob mob)
     {
         Debug.Assert(Monitor.IsEntered(_lock));
-        _deferredFx.Add((mapId, mob.Id, mob.X, mob.Y, GoodEarthTrapAnim, 0));
+        _deferredFx.Add((mapId, mob.Id, mob.X, mob.Y, GoodEarthTrapAnim, 0, false));
     }
 
     // ---- Ranger's Pit trap (RTK NPCs/trap/rogue_traps/Ranger/pit_trap.lua, set by Spells/Subpaths/Ranger/pit_trap.lua) ----
@@ -1423,7 +1424,7 @@ public sealed partial class World
                 damageQueue.Add((mapId, mob, dmg, trap.OwnerId));
             }
         }
-        _deferredFx.Add((mapId, mob.Id, mob.X, mob.Y, PitTrapAnim, 0));
+        _deferredFx.Add((mapId, mob.Id, mob.X, mob.Y, PitTrapAnim, 0, false));
     }
 
     /// <summary>A creature's Pit trap strike lands (the tick's trap-damage pass, at the strike's own place in it; #423's
@@ -1471,7 +1472,8 @@ public sealed partial class World
     //     for its whole time, whatever the victim does (the project owner, 2026-11-09, "Tick its full time": RTK's beat
     //     takes its vita through the victim's recorded attacker, which its engine clears at each of their casts).
     //   * tripwire: refused while a curse or a protection holds; else armour +30 (more damage taken) in the curses slot,
-    //     graphic 1, and over a creature graphic 34 each beat (the script's while_cast).
+    //     graphic 1, then graphic 34 while it holds (the script's while_cast): each beat over a creature, each second
+    //     over a player (Session.TickCurseGraphic).
     //   * smoke_screen: refused while a blind holds; else a creature's blind, a player's blinds slot.
     // A creature's figure is RTK's setDuration count, which its creature timer takes 1,000 off every 1.5 s
     // (rtk/src/map/mob.c, mob_timer_spawns and mob_duratimer), so it runs 1.5 times as long as on a player, whose
@@ -1508,7 +1510,7 @@ public sealed partial class World
             {
                 if (!PoisonMob(mob, ToxicSprayTickCap, ToxicSprayMobFigure, ToxicSprayMobFigure, trap.OwnerId,
                                flatTick: ToxicSprayTick(mob.MaxHp), fxAnim: SpyTrapCastAnim, spellKey: ToxicSprayTrap)) return;
-                _deferredFx.Add((mapId, mob.Id, mob.X, mob.Y, SpyTrapCastAnim, 0));
+                _deferredFx.Add((mapId, mob.Id, mob.X, mob.Y, SpyTrapCastAnim, 0, false));
                 return;
             }
             case TripwireTrap:
@@ -1516,7 +1518,7 @@ public sealed partial class World
                 if (MobHasStatus(mob, "curses") || MobHasStatus(mob, "minorcurses") || MobHasStatus(mob, "protections")) return;
                 int ms = CreatureTimerMs(TripwireFigure);
                 if (!ApplyMobCurse(mob, "curses", "armor", TripwireArmor, ms, TripwireTrap, TripwireBeatAnim, CreatureBeatMs)) return;
-                _deferredFx.Add((mapId, mob.Id, mob.X, mob.Y, SpyTrapCastAnim, 0));
+                _deferredFx.Add((mapId, mob.Id, mob.X, mob.Y, SpyTrapCastAnim, 0, false));
                 return;
             }
             case SmokeScreenTrap:
@@ -2211,7 +2213,7 @@ public sealed partial class World
     /// <paramref name="hold"/> freezes movement (paralyze/sleep/slow), <paramref name="blind"/> takes its
     /// sight. Both false = a pure stat curse, which only occupies the slot.</summary>
     public bool ApplyMobStatus(Mob mob, string category, int durMs, bool hold, bool blind,
-                               int fxAnim = 0, int fxSound = 0, int fxEveryMs = 0, string spellKey = "")
+                               int fxAnim = 0, int fxEveryMs = 0, string spellKey = "")
     {
         if (durMs <= 0) return false;
         lock (_lock)
@@ -2224,7 +2226,7 @@ public sealed partial class World
             // short — the two are different categories and are allowed to overlap.
             if (hold)  mob.Hold(until, sleep: category == Mob.SleepSlot);
             if (blind) { mob.BlindUntil = Math.Max(mob.BlindUntil, until); mob.TargetId = 0; }
-            if (fxAnim > 0 && fxEveryMs > 0) mob.SetFxRepeat(fxAnim, fxSound, fxEveryMs, until, now, spellKey);
+            if (fxAnim > 0 && fxEveryMs > 0) mob.SetFxRepeat(fxAnim, fxEveryMs, until, now, spellKey);
             return true;
         }
     }
@@ -2243,7 +2245,7 @@ public sealed partial class World
     {
         lock (_lock)
         {
-            if (!ApplyMobStatus(mob, category, durMs, hold: false, blind: false, fxAnim: fxAnim, fxSound: 0,
+            if (!ApplyMobStatus(mob, category, durMs, hold: false, blind: false, fxAnim: fxAnim,
                                 fxEveryMs: fxEveryMs, spellKey: spellKey)) return false;
             CurseStepProbeForTest?.Invoke(mob);   // null outside the test host
             ApplyMobBuff(mob, stat, amount, durMs, spellKey);
@@ -2304,7 +2306,7 @@ public sealed partial class World
     /// weapon Venom, which have no graphic here; RTK's scripts draw 1 on each of theirs). The poison dart trap
     /// starts its own.</param>
     public bool PoisonMob(Mob mob, int tickCap, int lowFigure, int highFigure, uint ownerId, int flatTick = 0,
-                          int fxAnim = 0, int fxSound = 0, string spellKey = "")
+                          int fxAnim = 0, string spellKey = "")
     {
         lock (_lock)
         {
@@ -2314,9 +2316,13 @@ public sealed partial class World
             mob.PoisonNextTick  = now + PoisonTickMs;
             mob.PoisonTickDam   = flatTick > 0 ? flatTick : Math.Clamp((int)(mob.MaxHp * 0.01), 1, tickCap);
             mob.PoisonOwnerId   = ownerId;
+            string replaced = mob.StatusKey("venoms", now);
             mob.SetStatus("venoms", mob.PoisonUntil, spellKey);
+            // A poison dart trap's poison replaces a spell's (TriggerTrapLocked), whose slot and flash run on; once the
+            // trap's is over, a new venom takes that slot, and what it replaces is over, flash and all.
+            if (replaced.Length > 0 && replaced != spellKey) mob.EndFxRepeat(replaced);
             // Same 1500ms cadence as the damage tick, so the flash and the hit land together.
-            if (fxAnim > 0) mob.SetFxRepeat(fxAnim, fxSound, PoisonTickMs, mob.PoisonUntil, now, spellKey);
+            if (fxAnim > 0) mob.SetFxRepeat(fxAnim, PoisonTickMs, mob.PoisonUntil, now, spellKey);
             return true;
         }
     }
@@ -2886,13 +2892,13 @@ public sealed partial class World
                     mob.LastStandUntil = Environment.TickCount64 + boss.LastStandMs;
                     mob.Hold(mob.LastStandUntil);
                     EndCursesLocked(mob);   // RTK mob:removeDuras(curses): each ends fully, armour and graphic
-                    _deferredFx.Add((mapId, mob.Id, mob.X, mob.Y, LastStandAnim, boss.Sound));
+                    _deferredFx.Add((mapId, mob.Id, mob.X, mob.Y, LastStandAnim, boss.Sound, false));
                 }
 
                 if (saved)
                 {
                     mob.Hp = Math.Min(mob.MaxHp, mob.Hp + boss.HealAmount);
-                    if (!lastStand) _deferredFx.Add((mapId, mob.Id, mob.X, mob.Y, boss.Anim, boss.Sound));
+                    if (!lastStand) _deferredFx.Add((mapId, mob.Id, mob.X, mob.Y, boss.Anim, boss.Sound, false));
                 }
             }
 
@@ -3679,8 +3685,6 @@ public sealed partial class World
             Broadcast(tn.map, p => p.SideMob(tn.id, tn.dir));
         MarkPhase(PhMoves);
 
-        // Repeating status effects queued above (venom's per-tick zap, doze/sleep's drowse) — the same 0x29 +
-        // 0x19 pair a cast plays, re-sent over the afflicted creature for as long as the status holds.
         // Bars for health that changed without a hit (the self-heal). Same 0x13 the damage path uses, so the
         // bar animates up exactly the way it animates down.
         foreach (var hs in q.HealthShows)
@@ -3689,6 +3693,9 @@ public sealed partial class World
             BroadcastWideArea(hs.map, hs.mob.X, hs.mob.Y, p => p.DamageOver(hs.mob.Id, pct, 0));
         }
 
+        // Repeating status effects queued above (venom's per-tick zap, doze/sleep's drowse, a curse's graphic): the 0x29
+        // alone, re-sent over the afflicted creature for as long as the status holds. Only a boss's healing (a mythic boss's,
+        // Sute's), which rides the same queue, brings a sound (0x19) with it.
         foreach (var fr in q.FxRepeats)
         {
             BroadcastWideArea(fr.map, fr.x, fr.y, p => p.EffectOver(fr.id, fr.anim));
@@ -3696,13 +3703,13 @@ public sealed partial class World
         }
 
         // …and anything raised from inside TryDamage, which has no way to send where it stands.
-        List<(ushort map, uint id, ushort x, ushort y, int anim, int sound)> deferred;
+        List<(ushort map, uint id, ushort x, ushort y, int anim, int sound, bool plain)> deferred;
         List<(string key, string hook, ushort map, Mob mob, Session? actor)> hooks;
         List<(ushort map, uint trapId)> trapClears;
         Dictionary<int, double>? pitFigures = null;
         lock (_lock)
         {
-            deferred = new List<(ushort, uint, ushort, ushort, int, int)>(_deferredFx); _deferredFx.Clear();
+            deferred = new List<(ushort, uint, ushort, ushort, int, int, bool)>(_deferredFx); _deferredFx.Clear();
             hooks = new List<(string, string, ushort, Mob, Session?)>(_hooks); _hooks.Clear();
             trapClears = new List<(ushort, uint)>(_deferredTrapClears); _deferredTrapClears.Clear();
             if (_pitStrikeFigures.TryGetValue(q.TrapDamage, out var figures))
@@ -3718,7 +3725,8 @@ public sealed partial class World
             // The tile was captured when the effect was queued, not looked up now — the mob that raised it may
             // already be dead and off the map by the time this flushes, and a death effect still has to be seen
             // and heard from where the body fell.
-            if (fx.anim  > 0) BroadcastWideArea(fx.map, fx.x, fx.y, p => p.EffectOver(fx.id, fx.anim));
+            if (fx.anim  > 0) BroadcastWideArea(fx.map, fx.x, fx.y,
+                                                p => { if (fx.plain) p.PlainEffectOver(fx.id, fx.anim); else p.EffectOver(fx.id, fx.anim); });
             if (fx.sound > 0) BroadcastSameArea(fx.map, fx.x, fx.y, p => p.SoundAt(fx.sound, fx.id));
         }
         MarkPhase(PhFx);
@@ -3730,12 +3738,13 @@ public sealed partial class World
 
         // The PLAYER half of the same thing: a dozed player's drowse redraws and their hold lapses. Kept out
         // here with the other broadcasts rather than in the mob loop — it is per-session, not per-mob, and it
-        // sends. Only sleepers do any work; TickSleep returns immediately for everyone else. A caster's periodic spell
+        // sends. Only the afflicted do any work; each returns immediately for everyone else. A caster's periodic spell
         // ticks (Shaman's torment) beat here too, outside the lock, as a cast would run them (Session.TickSpellTicks).
         foreach (var s in Online.All())
         {
             Try(s, static x => x.TickSleep(), "TickSleep");
             Try(s, static x => x.TickPoison(), "TickPoison");
+            Try(s, static x => x.TickCurseGraphic(), "TickCurseGraphic");
             Try(s, static x => x.TickSpellTicks(), "TickSpellTicks");
         }
         PhaseProbeForTest?.Invoke();   // null except under test — see World.PhaseProbeForTest
