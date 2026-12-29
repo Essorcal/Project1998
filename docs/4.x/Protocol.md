@@ -3401,9 +3401,11 @@ have a row (100 % of the four caster classes' teachable sets); the rest fall bac
   `spellTables.lua`: `mights`, `blessings`, `potency`, `shadowFigures`), and while that slot is running the
   cast is **refused** — *"You already cast that spell."* when the slot holds that same spell, *"Another spell of
   this type is in effect."* when it holds a different one — rather than refreshed. Same slot machinery as curses,
-  wards and holds (though a curse refused over a curse says the second line, a poison over a poison *"Another
-  spell of this type is already cast."*, and a Dishearten or a Bolster over either of the two *"Another spell of that type is
-  already in effect."*, the same spell or not and whoever cast it), which is the point: Might used
+  wards and holds. Many spells say one line instead, RTK's own, the same spell or not and whoever cast it: a curse over a
+  curse the second line; a poison over a poison *"Another spell of this type is already cast."*; a Sleep or a Doze *"This
+  spell is already in effect."*; and a Dishearten, a Bolster, a Harden Armor, a Valor, a rogue's Might, Tiger's might and
+  their kin *"Another spell of that type is already in effect."*. The line is the refused spell's, not the holder's: mage
+  Might over a Valor still says the second line. The slot is the point: Might used
   to be the one status family with no guard at all, so it was spammable *and* Might + Spirit Strength (one slot in
   RTK, two keys here) stacked into +6 might. The slot comes from
   `spell_verbs.lua`'s `BUFF_CATEGORY`, falling back to `spell_effects.csv`'s `cureCat` (which the extractor

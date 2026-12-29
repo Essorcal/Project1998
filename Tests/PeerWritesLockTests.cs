@@ -242,8 +242,8 @@ public sealed class PeerWritesLockTests
             Assert.DoesNotContain("Valor isn't working right now.", bLines);
             Assert.NotEqual(TargetLine(valor, a), $"{a.CharName} casts Dispell on you.");
             int toldA = bLines.Count(l => l == TargetLine(valor, a)), toldB = aLines.Count(l => l == TargetLine(valor, b));
-            int refusedA = aLines.Count(l => l == "You already cast that spell.");
-            int refusedB = bLines.Count(l => l == "You already cast that spell.");
+            int refusedA = aLines.Count(l => l == "Another spell of that type is already in effect.");
+            int refusedB = bLines.Count(l => l == "Another spell of that type is already in effect.");
             Assert.Equal((landedA, landedB), (toldA, toldB));
             Assert.Equal((Rounds, Rounds), (toldA + refusedA, toldB + refusedB));
             Assert.True(toldA > 0 && toldB > 0, $"no Valor landed ({toldA}, {toldB})");

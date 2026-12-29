@@ -987,7 +987,7 @@ public sealed class BarbarianSpellTests
             cOut.Clear();
             FreeSlot(caster);
             caster.Receive(SpellCastSupport.CastFrame(0));
-            Assert.True(Lines(cOut) == "You already cast that spell." && cc.Mp == Mana - 30, $"again [{Lines(cOut)}]");
+            Assert.True(Lines(cOut) == "Another spell of that type is already in effect." && cc.Mp == Mana - 30, $"again [{Lines(cOut)}]");
         }
         finally { Leave(SelfMap, caster); }
     }
