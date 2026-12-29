@@ -3402,7 +3402,7 @@ have a row (100 % of the four caster classes' teachable sets); the rest fall bac
   cast is **refused** — *"You already cast that spell."* when the slot holds that same spell, *"Another spell of
   this type is in effect."* when it holds a different one — rather than refreshed. Same slot machinery as curses,
   wards and holds (though a curse refused over a curse says the second line, a poison over a poison *"Another
-  spell of this type is already cast."*, and a Dishearten over a Dishearten or a Bolster *"Another spell of that type is
+  spell of this type is already cast."*, and a Dishearten or a Bolster over either of the two *"Another spell of that type is
   already in effect."*, the same spell or not and whoever cast it), which is the point: Might used
   to be the one status family with no guard at all, so it was spammable *and* Might + Spirit Strength (one slot in
   RTK, two keys here) stacked into +6 might. The slot comes from
@@ -4209,7 +4209,9 @@ lives in `Server/Combat.cs` so both attack directions use one verified implement
     dart trap skips that tick (`poison_dart_trap.lua`, `while_cast_1500`), so the trap differs from RTK there.
     The tick is cut again where it lands, so it never kills, and an armed Sleep or Doze bonus does not multiply it; a
     tick that wakes the creature ends that bonus with the sleep, as in RTK (`World.ApplyPoisonTick`, `Mob.Wake`).
-    Where RTK's last tick sets the vita to 1 with no hit, and so leaves a sleep and its bonus, this one wakes too.
+    Where RTK's last tick sets the vita to 1 with no hit, and so leaves a sleep and its bonus, this one wakes too. A
+    tick that wakes a player ends their bonus the same way (`Session.TickPoison`), and a sleep that runs out takes its
+    bonus with it, a boss's after 2 s (`World.ArmSleepAmp`).
     **`spot_traps` (the trap-reveal spell) turned out to be a DOG/companion-pet spell**
     (`Spells.csv` `SplPthId=99`, `rtklua/Accepted/Spells/dog/spot_traps.lua`) that a player character never
     learns directly — out of scope here, not silently dropped; revisit only if pets ever cast their own

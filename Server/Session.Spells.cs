@@ -2160,10 +2160,11 @@ public sealed partial class Session
     // (Mob.MobStatus.Key / ActiveBuff.Key), the distinction is general: re-casting the spell that is running reads
     // as "you already cast that", whoever cast it, and anything else in the slot reads as "another spell".
     //
-    // Curses and poisons do not draw it (the project owner, 2026-12-29, "RTK's lines", and for the Dishearten family
-    // "As RTK"). A curse in the curses slot always answers "Another spell of this type is in effect." (mage/vex.lua:25-26
-    // and kin; spell_verbs.lua's verbs.curse, and LuaApplyCurse below), a poison PoisonRefusedMsg, and the Dishearten
-    // family, which runs the curse verb in a slot of its own, DisheartenRefusedMsg.
+    // Curses, poisons and Bolsters do not draw it (the project owner, 2026-12-29, "RTK's lines", and for the Dishearten
+    // family and the Bolsters as RTK). A curse in the curses slot always answers "Another spell of this type is in effect."
+    // (mage/vex.lua:25-26 and kin; spell_verbs.lua's verbs.curse, and LuaApplyCurse below), a poison PoisonRefusedMsg, and
+    // the Dishearten family, which runs the curse verb in a slot of its own, DisheartenRefusedMsg. A Bolster says that same
+    // line, from the ward verb (spell_verbs.lua's OF_THAT_TYPE).
 
     /// <summary>The refusal line for a blocked categorised status. <paramref name="sameSpell"/> = the slot is
     /// held by the very spell being cast again, and the slot is one that says so (a hold's; not a curse's).</summary>
@@ -2498,7 +2499,13 @@ public sealed partial class Session
         // whose PvP foe mark enters another session's monitor (DamageIntake.cs, the note at its end).
         if (DamageImmune) { PoisonLine(); return; }
         _char.Hp -= (uint)dam;
-        WakeUp(byDamage: true);                     // poison counts as damage for the sleep-breaks-on-hit rule
+        // Poison counts as damage for the sleep-breaks-on-hit rule, and the sleep it breaks takes its harder next hit with it,
+        // unspent, as on a creature (Mob.Wake; the project owner, 2026-12-29, as RTK). RTK's tick passes sleep 0, so it is not
+        // multiplied (rtklua/Accepted/Spells/mage/venom.lua:56), and its loss runs the sleep's on_takedamage_while_cast
+        // (rtk/src/map/clif.c:1313-1318), whose uncast sets sleep = 1 (mage/doze.lua:61-67). Here and not in WakeUp, which
+        // TakeDamage calls before it reads the bonus.
+        if (Asleep) { _dmgAmp = 0; _dmgAmpUntil = 0; }
+        WakeUp(byDamage: true);
         SendStats();
         PoisonLine();                               // only on a tick that TOOK health — see the const
         BroadcastPoisonBar();
@@ -2558,16 +2565,29 @@ public sealed partial class Session
         return a;
     }
 
-    /// <summary>Arm the sleep-family damage amplifier on whatever this cast just held (player or mob).</summary>
+    /// <summary><see cref="World.ArmSleepAmp"/> for a player: arm the harder next hit of the sleep now on them, to end with it
+    /// at the latest, and nothing on a player a venom tick has already woken since the hold landed.</summary>
+    private void ArmSleepAmp(double mult, int durMs)
+    {
+        using var _ = EnterState();   // #29: applied to a PEER by the caster's thread
+        if (!Asleep) return;
+        ArmDamageAmp(mult, durMs);
+        _dmgAmpUntil = Math.Min(_dmgAmpUntil, _sleepUntil);
+    }
+
+    /// <summary>Arm the sleep-family damage amplifier on whatever this cast just held (player or mob), for no longer than the
+    /// sleep it goes with.</summary>
     internal void LuaAmplify(double mult, int durMs, StatusTarget target)
     {
         var (pc, mob, _) = target;
-        if (pc is not null) pc.ArmDamageAmp(mult, durMs);
-        else if (mob is not null) _world.ArmDamageAmp(mob, mult, durMs);
+        if (pc is not null) pc.ArmSleepAmp(mult, durMs);
+        else if (mob is not null) _world.ArmSleepAmp(mob, mult, durMs);
     }
 
     /// <summary>Wake up — on damage (RTK's rule), or when the timer lapses. Clears the slot so a Cure isn't
-    /// needed and a second Doze can land later.</summary>
+    /// needed and a second Doze can land later. It leaves the harder next hit alone: <see cref="TakeDamage"/> wakes first and
+    /// takes the bonus after, so clearing it here would lose it to every real hit. A poison tick ends it itself
+    /// (<see cref="TickPoison"/>).</summary>
     internal void WakeUp(bool byDamage)
     {
         if (_sleepUntil == 0) return;
@@ -3309,7 +3329,7 @@ public sealed partial class Session
     // Category check for the ward's own target (PC only — mobs don't carry categories, matching the curse side).
     internal bool LuaWardHasStatus(string category) => _wardPc?.HasStatusCategory(category) ?? false;
     // …and whether the thing occupying that slot is this very ward, so a re-cast reads "You already cast that
-    // spell." instead of the generic "another spell" (which, on your own bolster, is plainly wrong).
+    // spell." instead of the generic "another spell". Not for a Bolster, whose refusal is one line (verbs.ward).
     internal bool LuaWardAlreadyCast(SpellDef sp) => _wardPc?.HasStatusFromSpell(sp.Key) ?? false;
     // Apply the ward: a PC gets the categorized status (ReceiveCurse — shared curse/ward storage, folds into
     // Totals()/AC and expires+reverts on its own); a mob gets just the stat buff (no category). Plays fx + flavor.
@@ -3541,7 +3561,7 @@ public sealed partial class Session
     /// <see cref="CurePoison"/> ("The poison passes."). Those are the writers the timers' own lapses and the
     /// category cures use, under this monitor too. The verb passes true on every won cast. On yourself the frame
     /// never reaches a sleeper (HandleCast answers "You are asleep." first), so what a cast there ends is the venom
-    /// and a Doze's harder next hit that outlived its sleep (a venom tick wakes you and leaves it armed).</para>
+    /// (a venom tick that wakes you has ended the harder next hit already).</para>
     /// <para>Before #339 the caster's thread ran the target's <c>FlushDurations</c> and <c>SendStats</c> without
     /// the target's monitor. In a Debug build the <c>_buffs</c> guard fired inside the verb, so the caster read
     /// "Dispell isn't working right now." with the mana spent and nothing was cleared; in Release it was an

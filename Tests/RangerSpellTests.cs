@@ -590,7 +590,7 @@ public sealed class RangerSpellTests
 
     /// <summary>A sleep-family amplifier armed on the creature after it springs the Pit trap and before the beat's trap
     /// pass lands the strike (a Sleep x1.5 or a Doze x1.3 cast in that gap, through <c>World.ArmDamageAmp</c>, the call
-    /// <c>Session.LuaAmplify</c> makes) goes into the cap, so the strike still leaves a creature at 5,000 vita its last
+    /// <c>Session.LuaAmplify</c> ends in) goes into the cap, so the strike still leaves a creature at 5,000 vita its last
     /// vita, credited to the owner (#423's second re-check, S1, the re-checker's probe). Red with <c>Server/World.cs</c> at
     /// 64f43df, whose cap at landing read no amplifier while the hit that landed the strike multiplied by it: the creature
     /// died inside the world lock, the owner unpaid.</summary>

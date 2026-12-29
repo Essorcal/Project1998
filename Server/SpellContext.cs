@@ -311,7 +311,8 @@ public sealed class SpellContext
 
     /// <summary>Arm the sleep-family damage amplifier on whatever this cast just held: the NEXT attack on
     /// them is multiplied by <paramref name="mult"/> (Doze 1.3x, Sleep 1.5x per NexusAtlas), then it's
-    /// spent. Works on a player or a creature. Reads this cast's one target (<see cref="StatusTarget"/>), the one
+    /// spent. It ends with the sleep at the latest, so a boss's lasts its 2 s, and arms nothing on a target that is not
+    /// asleep. Works on a player or a creature. Reads this cast's one target (<see cref="StatusTarget"/>), the one
     /// the hold landed on, or nobody if it has gone since.</summary>
     public void amplify(double mult, double durMs) => _s.LuaAmplify(mult, (int)durMs, StatusTarget);
 

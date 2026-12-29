@@ -16,7 +16,7 @@ namespace Tests;
 /// <c>:147-150</c>). Now every creature damage site hands <c>TryDamage</c> its figure unfloored, and <c>TryDamage</c>
 /// multiplies the amplifier in, floors once and doubles from behind, under the lock that consumes the amplifier.
 ///
-/// <para>The amplifier is armed with <c>World.ArmDamageAmp</c>, the call <c>Session.LuaAmplify</c> makes for a creature
+/// <para>The amplifier is armed with <c>World.ArmDamageAmp</c>, the call <c>Session.LuaAmplify</c> ends in for a creature
 /// once a hold lands (<c>arch_debuff</c>'s last step), at the data's figures: 1.5 for the Sleep family
 /// (<c>AMP_BY_SPELL</c>) and 1.3 for the Doze family (<c>HOLD.sleep.amp</c>), <c>game-data/spell_verbs.lua</c>. Swings
 /// are real 0x13 frames and casts real 0x0F frames through <c>Session.Receive</c>; the Ambush strike, the area and
