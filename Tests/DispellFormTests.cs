@@ -27,7 +27,7 @@ namespace Tests;
 public sealed class DispellFormTests
 {
     private const ushort EndMap = 63860, EveryMap = 63861, LevelMap = 63862, LostMap = 63863, MountMap = 63864,
-                         StealthMap = 63865, ClearMap = 63866, KeepMap = 63867;
+                         StealthMap = 63865, ClearMap = 63866, KeepMap = 63867, GoneMap = 63868;
     private const ushort CX = 30, CY = 30;
     private const uint Mana = 600_000, Hp = 10_000;
     private const int TenMinutes = 600_000;
@@ -50,7 +50,7 @@ public sealed class DispellFormTests
         MorphUntil = Field("_morphUntil"), DisguiseRun = Field("_disguiseRun"), NextActionTick = Field("_nextActionTick"),
         ActionCount = Field("_actionCount");
     private static readonly MethodInfo Capture = Method("CaptureTimedEffects"), Restore = Method("RestoreTimedEffects"),
-        BuffBox = Method("BuffBoxText"), DieMethod = Method("Die");
+        BuffBox = Method("BuffBoxText"), DieMethod = Method("Die"), TearDown = Method("TearDownWorldState");
 
     private readonly SessionFixture _fx;
     private static int _serial;
@@ -151,6 +151,87 @@ public sealed class DispellFormTests
             Assert.True(SpellCastSupport.AetherLeft(v, "costume") > 225_000 - SlackMs, "Costume's wait went too");
         }
         finally { Leave(EndMap, v, watcher, model); }
+    }
+
+    /// <summary>A player in Beast who then copies another player's look wears both, and is seen as the creature. By all three
+    /// casts and at their time, the copied look goes first, under the creature, then the creature: nobody is sent the copied
+    /// player's look. The "time" row is the order the heartbeat already had. Red for the three casts with the form ended
+    /// first (the copied look is then sent between the two).</summary>
+    [Theory]
+    [InlineData("another")]
+    [InlineData("own")]
+    [InlineData("fate")]
+    [InlineData("time")]
+    public void ACopiedLookUnderAFormIsNotShownOnTheWayOut(string how)
+    {
+        var (model, _, _) = Player(EndMap, CX + 1, CY);
+        model.WithState(() => { var c = CharacterOf(model); c.Sex = 1; c.Face = 12; });
+        var (watcher, wOut, _) = Player(EndMap, CX - 2, CY);
+        var (v, vOut, _) = Player(EndMap, CX, CY, "costume", "dispell_poet");
+        try
+        {
+            string real = Real(v);
+            Wear(v, "beast_mage", 29);
+            v.WithState(() => v.LuaDisguise(Content.SpellByKey("costume")!, TenMinutes));
+            Assert.Equal((true, true), (v.IsMorphed, HasRun(v)));
+            Assert.Equal("creature 29 0", LastLook(wOut, v));
+
+            End(v, how, EndMap, () => { wOut.Clear(); vOut.Clear(); });
+
+            Assert.Equal((false, false), (v.IsMorphed, HasRun(v)));
+            Assert.Equal(new[] { "gone", "creature 29 0", "graphic 16", "sound 411", "gone", real }, Trail(wOut, v));
+            Assert.Equal(new[] { "creature 29 0", "graphic 16", "sound 411", real }, Trail(vOut, v));
+        }
+        finally { Leave(EndMap, v, watcher, model); }
+    }
+
+    // ===== a target who is gone =================================================================================
+
+    /// <summary>The caster has picked their target, and the target is gone before the flush reaches them. Logged out (the
+    /// real teardown, run to its end first, so nothing here waits on a clock): the watcher is sent the figure going and
+    /// nothing after it. Replaced by a second login (the real kick) and still on the map until their own connection unwinds:
+    /// nothing until that teardown takes the figure off, and nothing after. What they wore is saved as it stood at the
+    /// logout, also by the write the next login's kick makes. Red without <c>ReceiveFlush</c>'s test: each way of being gone
+    /// with its own half of it left out.</summary>
+    [Theory]
+    [InlineData("beast_mage", "logout")]
+    [InlineData("beast_mage", "second login")]
+    [InlineData("costume", "logout")]
+    [InlineData("costume", "second login")]
+    public void ATargetWhoIsGoneIsNotDrawnAgain(string key, string how)
+    {
+        bool copied = key == "costume";
+        var (model, _, _) = Player(GoneMap, CX + 1, CY);
+        model.WithState(() => { var c = CharacterOf(model); c.Sex = 1; c.Face = 12; });
+        var (watcher, wOut, _) = Player(GoneMap, CX - 2, CY);
+        var (caster, _, _) = Player(GoneMap, CX, CY + 3);
+        var (v, _, _) = Player(GoneMap, CX, CY);
+        try
+        {
+            if (copied) v.WithState(() => v.LuaDisguise(Content.SpellByKey(key)!, TenMinutes));
+            else Wear(v, key, 29);
+            Assert.Equal((!copied, copied), (v.IsMorphed, HasRun(v)));
+            Assert.True(caster.WithState(() => caster.LuaResolveNamedPcTarget(Content.SpellByKey("reveal_fate")!, v.CharName)));
+            wOut.Clear();
+
+            if (how == "logout") v.WithState(() => TearDown.Invoke(v, null));
+            else Assert.True(v.KickForReplacement());
+            var before = how == "logout" ? new[] { "gone" } : Array.Empty<string>();
+            Assert.Equal(before, Trail(wOut, v));
+
+            caster.WithState(() => caster.LuaFlushTarget(endHolds: true));
+
+            Assert.Equal(before, Trail(wOut, v));
+            Assert.Equal((!copied, copied), (v.IsMorphed, HasRun(v)));
+            if (how == "logout") Assert.True(v.KickForReplacement());   // the next login's
+            else v.WithState(() => TearDown.Invoke(v, null));
+            _fx.World.TickOnceForTest();
+            Assert.Equal(new[] { "gone" }, Trail(wOut, v));
+            var row = _fx.Store.Load(v.CharName);
+            Assert.Equal(CharacterLoadStatus.Ok, row.Status);
+            Assert.Equal(copied ? "" : key, row.Character!.Effects.MorphKey);
+        }
+        finally { Leave(GoneMap, v, caster, watcher, model); }
     }
 
     /// <summary>Every form Morphs.csv lists, not only the ones cast above: each spell's level is 0, as RTK's, and a Dispell

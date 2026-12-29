@@ -3501,6 +3501,10 @@ public sealed partial class Session
     /// <c>StateRank</c> like every peer write (<see cref="ReceiveSleep"/>, <see cref="ReceiveParalysis"/>). On
     /// yourself it is the monitor the cast already holds. The verb decided the cast (its mana and its roll)
     /// under the caster's monitor; nothing here decides it again.
+    /// <para>Nothing happens to a player who is logging out or whom a second login has replaced, asked under their monitor
+    /// (the <see cref="ReceiveFate"/> test): a logout can finish while the caster waits for it, and a form ended after it
+    /// would draw them again for everyone on the map they had left. What they had on is saved as it stood when they went, as
+    /// if the cast had come a moment too late.</para>
     /// <para><paramref name="endHolds"/> (owner, 2026-10-10 for another player, and 2026-10-11 for yourself:
     /// "Same rules on self"): inside the same section, also end the two holds that run on timers of their own and
     /// so outlive their slot entries. A Doze's sleep ends through <see cref="WakeUp"/> ("You wake up."), and the
@@ -3517,6 +3521,7 @@ public sealed partial class Session
     internal void ReceiveFlush(bool endHolds)
     {
         using var _ = EnterState();   // #29: cross-thread entry into this session's state
+        if (_leaving || IsReplaced) return;
         FlushDurations();
         if (endHolds)
         {
@@ -6695,11 +6700,12 @@ public sealed partial class Session
     /// flushDuration runs the form's uncast, which gives the look back (<c>Spells/mage/beast.lua:37-42</c>); the level of
     /// every form spell is 0 there and here, so all of them end. Each ends as it does at its time: the same sound or
     /// graphic, the same redraw (<see cref="RevertMorph"/>, <see cref="EndDisguiseRun"/>). The spell's own wait runs on, as
-    /// RTK's flush leaves the aether.</summary>
+    /// RTK's flush leaves the aether. A player can wear both: the copied look goes first, as in
+    /// <see cref="RevertLapsedLooks"/>, while the creature still hides it, so nobody is sent it on the way out.</summary>
     private void EndFlushedForm()
     {
-        if (_morphLook != 0 && !OutlastsDispell(_morphKey)) RevertMorph();
         if (_disguiseRun is { } run && !OutlastsDispell(run.Key)) EndDisguiseRun();
+        if (_morphLook != 0 && !OutlastsDispell(_morphKey)) RevertMorph();
     }
 
     /// <summary>World.FlushTick's deferred call for a player its morph phase found with a lapsed morph or disguise run,
