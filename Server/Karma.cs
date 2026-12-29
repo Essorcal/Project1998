@@ -89,14 +89,16 @@ public static class Karma
 
 public sealed partial class Session
 {
-    /// <summary>RTK <c>Player.addKarma</c>: raise karma, sparkle (<see cref="EffectOver"/>, so not with
-    /// Magic Effect off), and say which of the two lines applies.
+    /// <summary>RTK <c>Player.addKarma</c>: raise karma, sparkle, and say which of the two lines applies.
+    /// Everyone nearby sees the sparkle (<see cref="PlayEffectOverSelf"/>, a cast's range), each viewer's Magic Effect asked:
+    /// RTK's <c>sendAnimation(49)</c> goes to every player in the area (<c>rtk/src/map/sl.c:405</c>; the project owner,
+    /// 2026-12-29, "As RTK"). The line is this player's alone.
     /// The &lt; 1 split is RTK's own — fractional awards read as "slightly".</summary>
     internal void AddKarma(double amount)
     {
         if (amount == 0) return;   // a no-op award must not claim the player's karma moved
         _char.Karma += amount;
-        EffectOver(_char.Id, Karma.Effect);
+        PlayEffectOverSelf(Karma.Effect);
         SendMiniText(amount < 1 ? "Your karma rises slightly." : "Your karma has risen.");
         Log.Info($"   -> KARMA +{amount} = {_char.Karma:0.###} ({Karma.LevelName(_char.Karma)})");
     }
@@ -107,7 +109,7 @@ public sealed partial class Session
     {
         if (amount == 0) return;
         _char.Karma -= amount;
-        EffectOver(_char.Id, Karma.Effect);
+        PlayEffectOverSelf(Karma.Effect);
         SendMiniText(amount < 1 ? "Your karma decreases." : "Your karma has decreased.");
         Log.Info($"   -> KARMA -{amount} = {_char.Karma:0.###} ({Karma.LevelName(_char.Karma)})");
     }
