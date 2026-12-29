@@ -1,5 +1,7 @@
 using System.Buffers.Binary;
 using System.Reflection;
+using System.Text;
+using Protocol.Tk495;
 using Server;
 using Shared;
 using Tests.Support;
@@ -8,12 +10,14 @@ using Xunit;
 namespace Tests;
 
 /// <summary>
-/// A viewer with Magic Effect off ("Believe in magic", 0x1b sub-5) is sent no spell graphic (<c>0x29</c>) of any kind, and a
-/// viewer beside them with it on is sent every one (the project owner, 2026-12-28, "All of them, as RTK"). RTK asks the option
-/// of each viewer in <c>clif_sendanimation</c> (<c>rtk/src/map/clif.c:8717</c>, <c>FLAG_MAGIC</c>), which every
-/// <c>sendAnimation</c> goes through. Here a cast asked it, and a creature's spell and every repeating graphic did not.
+/// A viewer with Magic Effect off ("Believe in magic", 0x1b sub-5) is sent no graphic (<c>0x29</c>) of any kind, and a
+/// viewer beside them with it on is sent every one. The project owner: 2026-12-28, "All of them, as RTK", and 2026-12-29,
+/// "As RTK: all three are hidden", for the three that are no spell's (the Ice Beast's melt, a karma change's sparkle and the
+/// blessing of the stars). RTK asks the option of each viewer in <c>clif_sendanimation</c>
+/// (<c>rtk/src/map/clif.c:8717</c>, <c>FLAG_MAGIC</c>), which every <c>sendAnimation</c> goes through.
 /// The sounds are pinned as they were: a creature's spell and a boss's healing are heard with the option off.
-/// The Ice Beast's melt, which is no spell's, is <c>MobAiTickTests.AWanderingIceBeastMeltsOnItsLava</c>'s.
+/// The Ice Beast's melt is <c>MobAiTickTests.AWanderingIceBeastMeltsOnItsLava</c>'s. The staff probe <c>@efx</c> does not
+/// ask.
 /// <para>No fact waits: each graphic is made due and the beat run.</para>
 /// </summary>
 [Collection("world")]
@@ -125,14 +129,130 @@ public sealed class MagicEffectOptionTests
         _fx.World.DespawnMob(Map, boss);
     });
 
-    /// <summary>A graphic that is no spell's is left as it was: a karma change's sparkle, on the player's own client.</summary>
-    [Fact]
-    public void AKarmaChangeStillSparkles() => WithThree((s, own, _, _) =>
+    /// <summary>A karma change: the sparkle and then its line, and with the option off the line alone. The karma moves either
+    /// way. RTK: <c>player:sendAnimation(49)</c>, then the line (<c>rtklua/Accepted/player.lua:4556-4557</c>,
+    /// <c>:4569-4570</c>). Red with <c>SendEffect</c> back in <c>AddKarma</c> (the first two) or <c>RemoveKarma</c> (the
+    /// others).</summary>
+    [Theory]
+    [InlineData(1, "Your karma has risen.")]
+    [InlineData(0.5, "Your karma rises slightly.")]
+    [InlineData(-1, "Your karma has decreased.")]
+    [InlineData(-0.5, "Your karma decreases.")]
+    public void AKarmaChange(double by, string line)
     {
-        ((Character)typeof(Session).GetField("_char", Private)!.GetValue(s)!).SettingFlags &= ~Character.SettingBit(5);
-        s.WithState(() => s.AddKarma(1));
-        Assert.Equal(new[] { Karma.Effect }, Over(own, s.PlayerId));
-    });
+        void Change(Session s) => s.WithState(() => { if (by > 0) s.AddKarma(by); else s.RemoveKarma(-by); });
+        var on = Sent("MagicFxKarma", true, c => c.Karma = 5, Map, 5, 5, Change);
+        var off = Sent("MagicFxKarma", false, c => c.Karma = 5, Map, 5, 5, Change);
+        Assert.Equal(new[] { ServerOp.Effect, ServerOp.MiniText }, on.Frames.Select(f => f.Op));
+        OnlyTheGraphicsDiffer(on, off, Karma.Effect);
+        Assert.Equal(line, Assert.Single(off.Lines));
+        Assert.Equal((5 + by, 5 + by), (on.Who.Karma, off.Who.Karma));
+    }
+
+    /// <summary>The staff command that sets karma follows the real change. Red with <c>SendEffect</c> back in
+    /// <c>SetKarmaCmd</c>.</summary>
+    [Fact]
+    public void TheStaffKarmaCommand()
+    {
+        EnsureGmRoster();
+        var on = Sent(GmName, true, _ => { }, Map, 5, 5, s => Say(s, "@karma 7"));
+        var off = Sent(GmName, false, _ => { }, Map, 5, 5, s => Say(s, "@karma 7"));
+        OnlyTheGraphicsDiffer(on, off, Karma.Effect);
+        Assert.Contains(off.Lines, l => l.StartsWith("karma set to 7 "));
+        Assert.Equal((7d, 7d), (on.Who.Karma, off.Who.Karma));
+    }
+
+    /// <summary>The staff probe shows the graphics it is given whatever the option says. Red with <c>EffectOver</c> in
+    /// <c>EffectProbe</c>.</summary>
+    [Fact]
+    public void TheStaffGraphicProbeDoesNotAsk()
+    {
+        EnsureGmRoster();
+        var on = Sent(GmName, true, _ => { }, Map, 5, 5, s => Say(s, "@efx 5 63"));
+        var off = Sent(GmName, false, _ => { }, Map, 5, 5, s => Say(s, "@efx 5 63"));
+        Assert.Equal(new[] { 5, 63 }, on.Graphics);
+        Assert.Equal(new[] { 5, 63 }, off.Graphics);
+    }
+
+    /// <summary>The blessing of the stars, from a white amber dropped in the Mythic Nexus's middle circle: the cloud, the swirl,
+    /// then its two lines, and with the option off everything but the two graphics. The amber goes and the legend comes either
+    /// way. RTK: <c>rtklua/Accepted/Items/Quest/white_amber.lua:13-25</c>. Red with <c>SendEffect</c> back for either
+    /// graphic.</summary>
+    [Fact]
+    public void TheBlessingOfTheStars()
+    {
+        var amber = Content.ItemByKey(BlessedByTheStars.Offering)!;
+        void Bearer(Character c)
+        {
+            c.Level = BlessedByTheStars.MinLevel;
+            c.Inventory.Add(new InvItem { Slot = 0, ItemId = amber.Id, Amount = 2 });
+        }
+        static void Drop(Session s) => s.Receive(SessionFixture.Frame(ClientOp.DropItem, new byte[] { 1, 0, 0 }));
+        var on = Sent("MagicFxStars", true, Bearer, BlessedByTheStars.NexusMap, 30, 32, Drop);
+        var off = Sent("MagicFxStars", false, Bearer, BlessedByTheStars.NexusMap, 30, 32, Drop);
+        OnlyTheGraphicsDiffer(on, off, BlessedByTheStars.CloudEffect, BlessedByTheStars.SwirlEffect);
+        foreach (var sent in new[] { on, off })
+        {
+            Assert.Equal(new[] { "Energy from the stars fills your body.", "The white amber is absorbed in a flash of light." },
+                         sent.Lines.Take(2));
+            Assert.Equal(1, Assert.Single(sent.Who.Inventory).Amount);
+            Assert.Single(sent.Who.Legends, l => l.Name == ArmorQuest.BlessedLegend);
+        }
+    }
+
+    /// <summary>What one player's own client was sent by <paramref name="act"/>, every frame in order.</summary>
+    private sealed record Received(Character Who, List<(byte Op, string Body)> Frames, List<int> Graphics, List<string> Lines);
+
+    private Received Sent(string name, bool option, Action<Character> shape, ushort map, ushort x, ushort y, Action<Session> act)
+    {
+        var (s, to, who) = _fx.PlayerWith(name, c =>
+        {
+            c.Hp = 100; c.MaxHp = 100;
+            if (!option) c.SettingFlags &= ~Character.SettingBit(5);
+            shape(c);
+        }, map, x, y);
+        try
+        {
+            to.Clear();
+            act(s);
+            var frames = to.Frames.Select(f =>
+            {
+                Assert.True(TkPacket.TryParse(f, out var pkt, out _));
+                return (pkt.Opcode, Convert.ToHexString(TkCrypt.Crypt(pkt.Body, pkt.Increment, TkCrypt.LoginKey)));
+            }).ToList();
+            return new Received(who, frames, Over(to, s.PlayerId), SpellCastSupport.MiniTexts(to));
+        }
+        finally { _fx.World.LeaveMap(s, map); }
+    }
+
+    /// <summary>With the option on, <paramref name="graphics"/> in order, together and right before the first line; with it off,
+    /// the same frames in the same order without them.</summary>
+    private static void OnlyTheGraphicsDiffer(Received on, Received off, params int[] graphics)
+    {
+        Assert.Equal(graphics, on.Graphics);
+        int line = on.Frames.FindIndex(f => f.Op == ServerOp.MiniText);
+        Assert.All(Enumerable.Range(line - graphics.Length, graphics.Length), i => Assert.Equal(ServerOp.Effect, on.Frames[i].Op));
+        Assert.Equal(on.Frames.Where(f => f.Op != ServerOp.Effect), off.Frames);
+    }
+
+    private const string GmName = "cmdgm";   // the roster name every GM-command class writes (see GmExpCommandTests)
+    private static bool _rosterWritten;
+
+    private static void EnsureGmRoster()
+    {
+        lock (TestProcessState.Gate)
+        {
+            if (_rosterWritten) return;
+            Directory.CreateDirectory(TestProcessState.StateDirectory);
+            File.WriteAllText(Path.Combine(TestProcessState.StateDirectory, "gm_accounts.txt"), GmName + "\n");
+            StaffAccounts.Load();
+            _rosterWritten = true;
+        }
+    }
+
+    /// <summary>A line said as the client sends it, a framed <c>0x0E</c> of type 0.</summary>
+    private static void Say(Session s, string text) =>
+        s.Receive(SessionFixture.Frame(0x0E, new byte[] { 0, (byte)text.Length }.Concat(Encoding.ASCII.GetBytes(text)).ToArray()));
 
     private static void Afflict(Session s)
     {

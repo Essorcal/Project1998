@@ -14,8 +14,8 @@ namespace Server;
 ///
 /// NOT SHOWN ON THE 4.95 PROFILE. The 0x39 self-profile grammar (Session.SendSelfProfile) has no karma
 /// field — the client cannot render one — so the only feedback the player gets is the minitext + sparkle
-/// that <see cref="Session.AddKarma"/> sends, exactly as in RTK. <see cref="LevelName"/> exists for NPC
-/// dialog and GM inspection, not for the profile pane.
+/// that <see cref="Session.AddKarma"/> sends (the minitext alone with Magic Effect off), exactly as in RTK.
+/// <see cref="LevelName"/> exists for NPC dialog and GM inspection, not for the profile pane.
 /// </summary>
 public static class Karma
 {
@@ -89,13 +89,14 @@ public static class Karma
 
 public sealed partial class Session
 {
-    /// <summary>RTK <c>Player.addKarma</c>: raise karma, sparkle, and say which of the two lines applies.
+    /// <summary>RTK <c>Player.addKarma</c>: raise karma, sparkle (<see cref="EffectOver"/>, so not with
+    /// Magic Effect off), and say which of the two lines applies.
     /// The &lt; 1 split is RTK's own — fractional awards read as "slightly".</summary>
     internal void AddKarma(double amount)
     {
         if (amount == 0) return;   // a no-op award must not claim the player's karma moved
         _char.Karma += amount;
-        SendEffect(_char.Id, Karma.Effect);
+        EffectOver(_char.Id, Karma.Effect);
         SendMiniText(amount < 1 ? "Your karma rises slightly." : "Your karma has risen.");
         Log.Info($"   -> KARMA +{amount} = {_char.Karma:0.###} ({Karma.LevelName(_char.Karma)})");
     }
@@ -106,7 +107,7 @@ public sealed partial class Session
     {
         if (amount == 0) return;
         _char.Karma -= amount;
-        SendEffect(_char.Id, Karma.Effect);
+        EffectOver(_char.Id, Karma.Effect);
         SendMiniText(amount < 1 ? "Your karma decreases." : "Your karma has decreased.");
         Log.Info($"   -> KARMA -{amount} = {_char.Karma:0.###} ({Karma.LevelName(_char.Karma)})");
     }

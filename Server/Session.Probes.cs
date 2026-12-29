@@ -707,7 +707,7 @@ public sealed partial class Session
         for (int i = 0; i < a.Count && played < 8; i++)
         {
             if (!a.Int(i, out var id) || id < 0 || id > 127) continue;
-            SendEffect(_char.Id, id);
+            SendEffect(_char.Id, id);   // not EffectOver: a probe shows its graphic with Magic Effect off too
             Reply($"effect {id}");
             Log.Info($"   -> @efx {id}");
             played++;
