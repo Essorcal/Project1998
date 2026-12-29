@@ -6531,8 +6531,9 @@ public sealed partial class Session
     public bool IsMorphExpired => _morphLook != 0 && Environment.TickCount64 >= _morphUntil;
 
     /// <summary>Clears morph state and re-broadcasts our real human look to everyone, including ourselves.
-    /// Called from the toggle-off cast above, and from World.Tick (via IsMorphExpired) when the duration
-    /// lapses on its own.</summary>
+    /// Called from the toggle-off cast above, from World.Tick (via IsMorphExpired) when the duration
+    /// lapses on its own, and where every other duration ends: a won Dispell (<see cref="EndFlushedForm"/>), death and
+    /// @dispel (<see cref="ClearAllTimedEffects"/>).</summary>
     public void RevertMorph()
     {
         using var _ = EnterState();   // #29: cross-thread entry into this session's state
@@ -6590,7 +6591,7 @@ public sealed partial class Session
     public bool IsDisguiseExpired => _disguiseRun is { } r && Environment.TickCount64 >= r.Until;
 
     /// <summary>Is <paramref name="key"/> a disguise spell, one whose SpellParams.csv row binds the <c>disguise</c> verb?
-    /// Its morph slot then ends with the spell's graphic (<see cref="RevertMorph"/>), and a won Dispell ends it.</summary>
+    /// Its morph slot then ends with the spell's graphic (<see cref="RevertMorph"/>).</summary>
     private static bool IsDisguiseSpell(string key) =>
         key.Length > 0 && Content.SpellParams.TryGetValue(key, out var row) && row.GetValueOrDefault("verb", "") == "disguise";
 
@@ -6689,13 +6690,16 @@ public sealed partial class Session
         Log.Info($"   -> {run.Name} ended for {_char.Name}");
     }
 
-    /// <summary>End the disguise RTK's death, its <c>flushDuration</c> (a won Dispell) and @dispel end: a creature's
-    /// form worn by a disguise spell, and a player-look or NPC run. A morph from any other spell is left to its own
-    /// rules.</summary>
-    private void EndDisguise()
+    /// <summary>End the form a won Dispell ends, by the level rule every other duration takes
+    /// (<see cref="OutlastsDispell"/>): a creature's form, whichever spell put it on, and a player-look or NPC run. RTK's
+    /// flushDuration runs the form's uncast, which gives the look back (<c>Spells/mage/beast.lua:39-44</c>); the level of
+    /// every form spell is 0 there and here, so all of them end. Each ends as it does at its time: the same sound or
+    /// graphic, the same redraw (<see cref="RevertMorph"/>, <see cref="EndDisguiseRun"/>). The spell's own wait runs on, as
+    /// RTK's flush leaves the aether.</summary>
+    private void EndFlushedForm()
     {
-        if (_morphLook != 0 && IsDisguiseSpell(_morphKey)) RevertMorph();
-        EndDisguiseRun();
+        if (_morphLook != 0 && !OutlastsDispell(_morphKey)) RevertMorph();
+        if (_disguiseRun is { } run && !OutlastsDispell(run.Key)) EndDisguiseRun();
     }
 
     /// <summary>World.FlushTick's deferred call for a player its morph phase found with a lapsed morph or disguise run,
@@ -6958,16 +6962,16 @@ public sealed partial class Session
     // RTK's `player:flushDuration()`, the write a won Dispell-family cast makes (the cleanse verb) and Reveal fate's
     // dispel. It ends what RTK gives dispel level 0: the buff list (stat buffs, curses, the Human Barrier hold), the
     // named durations (Harden Body and the other wards, the two potions, "creative"), the Sanctuary line's reduction,
-    // a single-tier fury, stealth, and the Backstab and Flank stances. It leaves every climbing fury whole (multiplier,
-    // tier, armour, and so its drain when it lapses by itself), Baekho's Cunning whole (its duration, reduction, multiplier
-    // and stances), and the weapon enchant, which is no duration in RTK: only @dispel and death end those
-    // (ClearAllTimedEffects). It leaves Propose's wait and every spell wait. It does not touch a creature's form that is
-    // no disguise spell's (EndDisguise), nor the two holds that run on timers of their own: a Doze's _sleepUntil and a
-    // venom's _poisonUntil keep running after their slot entries go, unless ReceiveFlush is asked to end them too (every
+    // a single-tier fury, stealth, the Backstab and Flank stances, and the form the player wears (Beast, Gangrel, a guise,
+    // a uniform, Costume: EndFlushedForm). It leaves every climbing fury whole (multiplier, tier, armour, and so its drain
+    // when it lapses by itself), Baekho's Cunning whole (its duration, reduction, multiplier and stances), and the weapon
+    // enchant, which is no duration in RTK: only @dispel and death end those (ClearAllTimedEffects). It leaves Propose's
+    // wait and every spell wait. It does not touch the two holds that run on timers of their own: a Doze's _sleepUntil and
+    // a venom's _poisonUntil keep running after their slot entries go, unless ReceiveFlush is asked to end them too (every
     // won Dispell-family cast). Reached from another player's cast only through ReceiveFlush, inside this player's monitor.
     private void FlushDurations()
     {
-        EndDisguise();             // Costume's run: RTK's flushDuration runs its uncast (SplDispel 0)
+        EndFlushedForm();          // before the buff list, as RevertMorph takes the form's own entry out of it
         Interlocked.Increment(ref _durationsEnded);   // a Song of the Goddess run another player holds on us ends
 
         // The rage slot and a climbing fury's armour part (a buff under a key of its own) both stay or both go.
@@ -7031,7 +7035,7 @@ public sealed partial class Session
     /// <summary>"@dispel" — strip EVERY timed effect on the caster, buff and debuff alike, and re-render.
     /// A superset of <see cref="FlushDurations"/> (a won Dispell, which leaves what RTK's dispel level protects, the
     /// climbing furies and Propose's wait): this also ends those furies, Baekho's Cunning, that wait's status flag and the enchant
-    /// multiplier, and reverts a stealth or morph disguise so the look snaps back.
+    /// multiplier, and a form whatever its spell's dispel level.
     /// Persists (MarkDirty), so a cleared effect can't be restored by a relog.</summary>
     internal void DispelSelf()
     {
