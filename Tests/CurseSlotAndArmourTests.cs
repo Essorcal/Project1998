@@ -118,16 +118,18 @@ public sealed class CurseSlotAndArmourTests
     /// cast. What the caster sees:
     /// <list type="bullet">
     /// <item>Vex has paid by then, so the 60 mana is gone, and the caster reads the line the verb's own check gives for a
-    /// filled slot, without "You cast Vex.".</item>
+    /// filled slot, without "You cast Vex.". It is the same line when the rival's curse is Vex too (RTK
+    /// <c>rtklua/Accepted/Spells/mage/vex.lua:25-26</c>; the project owner, 2026-12-29).</item>
     /// <item>Insult strikes whatever is around, so it passes the creature by, as it does one already cursed.</item>
     /// <item>Soften skin is refused before it pays, and says nothing.</item>
     /// </list>
     /// <para>Red for Vex with <c>LuaApplyCurse</c>'s old two calls: armour 80 (40 for its own key), graphic 1 over the
-    /// creature, "You cast Vex." and the curse line in the log. Red for the other two with their slot's answer
+    /// creature, "You cast Vex." and the curse line in the log. Red for Vex under Vex with <c>LuaApplyCurse</c> telling the
+    /// same spell from another: "You already cast that spell.". Red for the other two with their slot's answer
     /// ignored.</para></summary>
     [Theory]
     [InlineData("vex_mage", "corrupt", 60, "Another spell of this type is in effect.")]
-    [InlineData("vex_mage", "vex_mage", 60, "You already cast that spell.")]
+    [InlineData("vex_mage", "vex_mage", 60, "Another spell of this type is in effect.")]
     [InlineData("insult", "corrupt", 200, "You cast Insult.")]
     [InlineData("soften_skin", "corrupt", 0, "")]
     public void ARefusedCurseLeavesNothingOnTheCreature(string key, string rival, int spent, string lines)

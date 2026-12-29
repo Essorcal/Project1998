@@ -155,11 +155,12 @@ public sealed class Mob
     /// bookkeeping, and they can differ (a boss's doze is shortened to 2s but still occupies the slot).</para>
     /// Null until something is applied — most mobs never carry a status, and this is per-mob on maps that
     /// hold thousands of them.
-    /// <para>The slot remembers WHICH SPELL filled it, not just when it lapses, so a refusal can tell you
-    /// whether you are re-casting your own running spell ("You already cast that spell.") or bouncing off a
-    /// different one that got there first ("Another spell of this type is in effect."). RTK draws the same
-    /// distinction — paralyze.lua answers the former on its own <c>target.paralyzed</c>, static.lua the
-    /// latter — it just couldn't express it in general, having only one boolean flag per mechanic.</para></summary>
+    /// <para>The slot remembers WHICH SPELL filled it, not just when it lapses, so a refused hold or dishearten can
+    /// tell you whether that very spell is running ("You already cast that spell.") or a different one got there
+    /// first ("Another spell of this type is in effect."). RTK draws the same distinction — paralyze.lua answers the
+    /// former on its own <c>target.paralyzed</c>, static.lua the latter — it just couldn't express it in general,
+    /// having only one boolean flag per mechanic. A refused curse or poison says one line for both cases, as RTK's
+    /// curse and poison scripts do (<c>Session.BlockedStatusMsg</c>, <c>Session.PoisonRefusedMsg</c>).</para></summary>
     public Dictionary<string, MobStatus>? Statuses;
 
     /// <summary>One occupied status slot: when it lapses, and the spell key that put it there.</summary>

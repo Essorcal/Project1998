@@ -88,7 +88,7 @@ public sealed class DartTrapPoisonTests
         finally { _fx.World.LeaveMap(far, Map); }
     });
 
-    /// <summary>A venom cast on a creature under a dart trap's poison is refused with the line it always had, and the slot is the
+    /// <summary>A venom cast on a creature under a dart trap's poison is refused with RTK's poison line, and the slot is the
     /// dart's, to the end of its poison. Once that is over the venom lands and the slot, the poison and the one flash are the
     /// venom's; a dart trap then leaves that alone. Red with the trap leaving the slot free: no key in it.</summary>
     [Fact]
@@ -99,7 +99,7 @@ public sealed class DartTrapPoisonTests
         Move(mob, TenMinutes);
         var before = State(mob);
         Assert.False(Cast(caster, "venom_mage", mob, out string line));
-        Assert.Equal("Another spell of this type is in effect.", line);
+        Assert.Equal("Another spell of this type is already cast.", line);
         Assert.Equal(before, State(mob));
 
         Move(mob, Environment.TickCount64 - mob.PoisonUntil);   // its time runs out
