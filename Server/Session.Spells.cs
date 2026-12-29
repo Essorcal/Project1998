@@ -3402,9 +3402,10 @@ public sealed partial class Session
         SendStats();
     }
 
-    // Play a scripted NPC cast's animation over the player. The 50000-block spells carry no spell_effects row
-    // of their own; where a player-castable twin exists (stormstrike_mage) its row holds the animation, so try
-    // the NPC key first and fall back to the twin. No fx anywhere is not an error — the act still happened.
+    // Play a scripted NPC cast's animation over the player. Most 50000-block spells, the two played here among
+    // them, carry no spell_effects row of their own (venom and burn do); where a player-castable twin exists
+    // (stormstrike_mage) its row holds the animation, so try the NPC key first and fall back to the twin. No fx
+    // anywhere is not an error — the act still happened.
     private void PlayNpcSpellFx(string key)
     {
         var sp = Content.SpellByKey(key) ?? Content.SpellByKey(key + "_mage");

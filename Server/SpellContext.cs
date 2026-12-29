@@ -254,7 +254,9 @@ public sealed class SpellContext
     public bool onCooldown(string key)                => _s.LuaOnCooldown(key);
     /// <summary>Start a named cooldown for <paramref name="ms"/> milliseconds.</summary>
     public void setCooldown(string key, double ms)    => _s.LuaSetCooldown(key, (int)ms);
-    /// <summary>Arm the melee rage multiplier (whole-swing ×amount) for <paramref name="durMs"/> ms.</summary>
+    /// <summary>Arm the melee rage multiplier (whole-swing ×amount) for <paramref name="durMs"/> ms. Call it only after
+    /// the verb's last refusal: a climbing fury still in the slot is settled first, which can cost the caster vita
+    /// (<c>Session.LuaSetRage</c>).</summary>
     public void rage(double amount, double durMs)     => _s.LuaSetRage((int)amount, (int)durMs, _sp.Name);
     /// <summary>Arm Baekho's Cunning damage-reduction (its own slot, independent of the Sanctuary line — Sanctuary
     /// overrides it while up, then it re-asserts). <paramref name="mult"/> is the incoming-damage multiplier.</summary>

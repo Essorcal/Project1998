@@ -86,7 +86,9 @@ Two layers, use whichever fits:
    that composes primitives. The reference example is Baekho's Cunning (`verbs.baekhos_cunning`): a tier-1→6
    state machine built from `ctx:rage(mult, ms)` (whole-swing multiplier), `ctx:deduction(mult, ms)`
    (incoming-damage reduction), `ctx:stance("backstab"/"flank", on, ms)`, plus state via `ctx:reg/setReg`
-   (transient per-caster ints), `ctx:hasDuration/setDuration`, and `ctx:onCooldown/setCooldown`. Rule of thumb:
+   (transient per-caster ints), `ctx:hasDuration/setDuration`, and `ctx:onCooldown/setCooldown`. Call `ctx:rage`
+   only after the verb's last refusal: it first settles a climbing fury still in the slot, which can cost the
+   caster vita. Rule of thumb:
    single effect → ride the archetype default; many effects → **compose primitives in one verb**. Never invent
    combined archetypes (`DamageBuff`, `StanceControl`, …) — that path explodes combinatorially.
 

@@ -159,14 +159,15 @@ public sealed partial class World
         /// its own.</para></summary>
         internal static void StepStatusBeats(MobTickContext ctx, Mob mob, long now)
         {
-            // Poison DOT (RTK poison_dart_trap.lua while_cast_1500): ticks every 1500ms and — per RTK — never
-            // fires a tick that would finish the kill.
+            // Poison DOT, every poison on a creature: ticks every 1500ms, and a tick that would finish the kill is
+            // cut to what leaves 1 vita.
             if (mob.PoisonUntil > now && now >= mob.PoisonNextTick)
             {
                 mob.PoisonNextTick = Cadence.NextDue(mob.PoisonNextTick, PoisonTickMs, now);
                 // "Poison will not kill a target but rather bring them to the lowest possible health"
                 // (NexusAtlas). RTK's while_cast says the same in code: `if health > damage then
-                // remove else health = 1`. This used to SKIP the tick once HP fell to the tick
+                // remove else health = 1`, but for its poison dart trap's, which has no else and
+                // skips the tick. This used to SKIP the tick once HP fell to the tick
                 // amount, which left the victim parked wherever it happened to be instead of at 1 —
                 // so a venomed creature stopped short of the state the spell is supposed to leave it in.
                 int lethal = Math.Max(0, mob.Hp - 1);
