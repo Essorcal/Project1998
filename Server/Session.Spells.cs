@@ -1591,8 +1591,8 @@ public sealed partial class Session
 
         // An NPC gets the answer nothing gets (#349's review, F1), as Endear, Amnesia, Confuse and the holds already
         // answer one, before the verb spends anything. The poison engine used to take it: 60 mana (the book, or a Blood
-        // weapon's proc) or 200 (Flamefang's Burn proc), "You cast X.", and a venom that could never tick (the mage
-        // Venom family's animation repeating over the NPC for the whole window; Burn and the proc's Venom draw none).
+        // weapon's proc) or 200 (Flamefang's Burn proc), "You cast X.", and a venom that could never tick, its
+        // animation repeating over the NPC for the whole window.
         // A tick strikes through World.TryDamage, which refuses an NPC, and a placed NPC's 1 HP leaves no tick to take.
         if (mob is null || mob.IsNpc) { SendMiniText("It doesn't work."); return false; }
         // The animation is handed to the poison engine as well as played once here: RTK's while_cast_1500

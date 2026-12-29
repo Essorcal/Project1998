@@ -2302,9 +2302,8 @@ public sealed partial class World
     /// weaken it against anything under 100k HP.</para></summary>
     /// <param name="fxAnim">Effect id to re-draw over the victim on every 1500ms tick, mirroring RTK's
     /// <c>while_cast_1500</c>, which calls <c>target:sendAnimation(1)</c> each time it deals damage — the
-    /// poison is meant to keep flashing for its whole window, not once at cast. 0 = no repeat (Burn and the
-    /// weapon Venom, which have no graphic here; RTK's scripts draw 1 on each of theirs). The poison dart trap
-    /// starts its own.</param>
+    /// poison is meant to keep flashing for its whole window, not once at cast. 0 = no repeat; every poison
+    /// laid through here has one. The poison dart trap starts its own.</param>
     public bool PoisonMob(Mob mob, int tickCap, int lowFigure, int highFigure, uint ownerId, int flatTick = 0,
                           int fxAnim = 0, string spellKey = "")
     {
