@@ -34,14 +34,18 @@ function verbs.arch_heal(ctx, row)
   return true
 end
 
--- The refusal line for a blocked exclusivity slot, shared by EVERY verb that has one (arch_buff,
--- arch_targetbuff, arch_debuff, curse, ward). `already` = the slot is held by THIS VERY SPELL, still running.
+-- The refusal line for a blocked exclusivity slot, shared by five verbs: arch_buff, arch_targetbuff, arch_debuff,
+-- curse and ward. Not by every verb a slot can refuse: venom's and blind's lines are the engine's
+-- (Session.PoisonRefusedMsg; Session.BlockedStatusMsg, which makes the choice below for the engine's own checks),
+-- and soften says its two itself.
+-- `already` = the slot is held by THIS VERY SPELL, still running, whoever cast it.
 -- RTK words that case differently from somebody else's spell being in the way -- paralyze.lua answers "You
 -- already cast that spell." off its own `target.paralyzed`, static.lua answers "A more powerful spell is in
 -- effect." off the very same flag -- and the only reason it had to hand-write the choice per script is that a
 -- mob stored one boolean per mechanic, never the identity of whatever set it. Our slots carry the spell key,
--- so the choice is made once, here. A protection keeps its own more specific line: that isn't a same-type
--- collision, it's the target being immune, and it can never be the spell you just cast.
+-- so the choice is made once for the five, here. The curses slot does not make it: every curse reads "Another spell of this
+-- type is in effect.", its own spell or not (verbs.curse, RTK's line). A protection keeps its own more specific
+-- line: that isn't a same-type collision, it's the target being immune, and it can never be the spell you just cast.
 -- (Declared up here, not next to its first curse/ward caller, because a `local` further down the file would be
 -- invisible to arch_buff/arch_debuff above it.)
 local function blockMsg(cat, already)
@@ -538,7 +542,8 @@ function verbs.stance_flank(ctx, row)    return arm_positional(ctx, "flank")    
 --   row.pcDurMs   PLAYER window, ms       -- tswolf 160000, fixed, overrides the random roll
 --
 -- Both player numbers are one @reload away from being retuned once someone measures them on a live server.
--- Blocked if the target is already venomed (checkIfCast(venoms)), and PvP-gated for another player.
+-- Blocked if the target is already poisoned, by any poison and whoever's (checkIfCast(venoms); applyVenom says RTK's
+-- "Another spell of this type is already cast."), and PvP-gated for another player.
 function verbs.venom(ctx, row)
   local mana = row.mana or 60
   if not ctx:enoughMana(mana) then return false end
@@ -897,6 +902,11 @@ end
 -- Blocked if the target already carries a status in this category's BLOCK list (checkIfCast) — which is what
 -- makes self-pestilence a real defense (occupy your own 'curses' slot with a mild curse; row.amount is the stat
 -- effect, e.g. armor +5 -> raises effective AC -> take MORE damage) AND what makes a protection curse-immune.
+-- A curse in the way answers "Another spell of this type is in effect.", whichever curse it is and whoever cast it (the
+-- project owner, 2026-12-29, "RTK's lines"; mage/vex.lua:25-26, mage/pestilence.lua:25-26, poet/scourge.lua:25-26,
+-- NPCs/curse.lua:25-26 and kin). mage/hindrance.lua:21 and mage/ju_jak_curse.lua:21 word it "Another spell of that type
+-- is already in effect."; here they say what the other curses say. The disheartens slot was not in that decision and
+-- still tells the same spell from another.
 -- Row: mana, category (curses/disheartens/...), stat, amount, duration. Removed later by a Cure of that category.
 -- canCurse, hasStatus, alreadyCast and applyCurse all read the cast's one target, resolved at canCurse (#343's
 -- review, F1), so the slot checked is the slot written; a target that has left since is nobody.
@@ -931,7 +941,7 @@ function verbs.curse(ctx, row)
   if not ctx:enoughMana(mana) then return false end
   if not ctx:canCurse() then return false end                  -- PvP-legal PC (incl self) or a creature; not an NPC
   local by = blockedBy(function(c) return ctx:hasStatus(c) end, row.category)
-  if by then ctx:say(blockMsg(by, ctx:alreadyCast(by))); return false end
+  if by then ctx:say(blockMsg(by, by ~= "curses" and ctx:alreadyCast(by))); return false end
   local ch = row.chance or CURSE_CHANCE[row.category] or 100
   if ch < 100 and not ctx:roll(ch) then ctx:debitMana(mana); ctx:say("Something went wrong."); return true end
   ctx:debitMana(mana)

@@ -1579,7 +1579,7 @@ public sealed partial class Session
             if (!Content.IsPvpMap(_char.Map))
             { SendMiniText("You can't attack that target."); return false; }
             if (pc.Poisoned || pc.HasStatusCategory("venoms"))
-            { SendMiniText(BlockedStatusMsg(pc.HasStatusFromSpell(sp.Key))); return false; }
+            { SendMiniText(PoisonRefusedMsg); return false; }
             int durMs = pcDurMs > 0 ? pcDurMs : 1 + Random.Shared.Next(lowMs, highMs + 1);
             pc.ReceivePoison(pcDps, durMs, _char.Id, vAnim, sp.Key, sp.Name, pcPerTick);
             if (fx is not null) BroadcastFx(pc._char.Id, vAnim, vSnd);
@@ -1599,7 +1599,7 @@ public sealed partial class Session
         // re-sends it on EVERY damage tick, so the venom keeps flashing for its whole window. Sound is
         // deliberately not repeated — a zap sfx every 1.5s for 30s is unbearable; only the graphic loops.
         if (!_world.PoisonMob(mob, tickCap, lowMs, highMs, _char.Id, flatTick, vAnim, spellKey: sp.Key))
-        { SendMiniText(BlockedStatusMsg(_world.MobStatusKey(mob, "venoms") == sp.Key)); return false; }
+        { SendMiniText(PoisonRefusedMsg); return false; }
         if (fx is not null) BroadcastFx(mob.Id, vAnim, vSnd);
         Log.Info($"      (lua) {sp.Name} -> venom mob {mob.Id} '{mob.Name}' tick {(flatTick > 0 ? $"flat {flatTick}" : $"MaxHp*1% cap {tickCap}")}");
         return true;
@@ -2145,13 +2145,23 @@ public sealed partial class Session
     // cast that spell." off its own `target.paralyzed`, static.lua answers "A more powerful spell is in effect."
     // off the same flag. It could only ever manage that by hand, per script, because a mob carried one boolean
     // per mechanic and not the identity of what set it. Now that a slot remembers its spell key on both sides
-    // (Mob.MobStatus.Key / ActiveBuff.Key), the distinction is general: re-casting YOUR OWN running spell reads
-    // as "you already cast that", anything else in the slot reads as "another spell".
+    // (Mob.MobStatus.Key / ActiveBuff.Key), the distinction is general: re-casting the spell that is running reads
+    // as "you already cast that", whoever cast it, and anything else in the slot reads as "another spell".
+    //
+    // Curses and poisons do not draw it (the project owner, 2026-12-29, "RTK's lines"). A curse in the curses slot
+    // always answers "Another spell of this type is in effect." (mage/vex.lua:25-26 and kin; spell_verbs.lua's
+    // verbs.curse, and LuaApplyCurse below), a poison PoisonRefusedMsg. The Dishearten family runs the curse verb too,
+    // but in its own slot, which was not in that decision and still draws it.
 
     /// <summary>The refusal line for a blocked categorised status. <paramref name="sameSpell"/> = the slot is
-    /// held by the very spell being cast again.</summary>
+    /// held by the very spell being cast again, and the slot is one that says so (not the curses slot).</summary>
     internal static string BlockedStatusMsg(bool sameSpell) =>
         sameSpell ? "You already cast that spell." : "Another spell of this type is in effect.";
+
+    /// <summary>The refusal line for a poison cast at anyone already poisoned, by whatever poison and whoever's: RTK's
+    /// <c>checkIfCast(venoms)</c> line (<c>rtklua/Accepted/Spells/mage/venom.lua:21-22</c> and its three clones,
+    /// <c>NPCs/venom.lua:17-18</c>, <c>:25-26</c>, <c>NPCs/burn.lua:13-14</c>, <c>:21-22</c>).</summary>
+    private const string PoisonRefusedMsg = "Another spell of this type is already cast.";
 
     /// <summary>Is a still-running categorised status on THIS player the work of <paramref name="key"/>? Only
     /// categorised entries count: an ordinary buff (Might &amp;c) refreshes rather than blocks, so it never
@@ -2170,7 +2180,8 @@ public sealed partial class Session
 
     /// <summary>Was the slot that just blocked this cast filled by this same spell? <paramref name="category"/>
     /// is the category that actually did the blocking (which for a curse may be a broader one than the spell's
-    /// own — a protection bouncing a curse, say — in which case this is simply false).</summary>
+    /// own — a protection bouncing a curse, say — in which case this is simply false). The curse verb does not ask it
+    /// of the curses slot, whose line is the same either way.</summary>
     internal bool LuaAlreadyCastOnTarget(string category, SpellDef sp, StatusTarget target)
     {
         var (pc, mob, _) = target;
@@ -2255,7 +2266,7 @@ public sealed partial class Session
             string slot = CatFamily(category);
             if (!_world.ApplyMobCurse(mob, slot, stat, amount, durMs, sp.Key, beatAnim, beatMs))
             {
-                SendMiniText(BlockedStatusMsg(_world.MobStatusKey(mob, slot) == sp.Key));
+                SendMiniText(BlockedStatusMsg(slot != "curses" && _world.MobStatusKey(mob, slot) == sp.Key));
                 LuaMarkNarrated();
                 Log.Info($"      -x {sp.Name}: mob {mob.Id} already carries a [{slot}]");
                 return;

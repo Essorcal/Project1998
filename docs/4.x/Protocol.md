@@ -3399,10 +3399,12 @@ have a row (100 % of the four caster classes' teachable sets); the rest fall bac
   `ActiveBuff`, folded live into the HUD/profile/melee through `Session.Totals()` (gear + buffs) and persisted
   across a relog (§ timed-effect persistence). A buff belongs to an **exclusivity slot** (RTK `checkIfCast` /
   `spellTables.lua`: `mights`, `blessings`, `potency`, `shadowFigures`), and while that slot is running the
-  cast is **refused** — *"You already cast that spell."* for your own, *"Another spell of this type is in
-  effect."* for anyone's — rather than refreshed. Same slot machinery as curses, wards and holds, which is the
-  point: Might used to be the one status family with no guard at all, so it was spammable *and* Might + Spirit
-  Strength (one slot in RTK, two keys here) stacked into +6 might. The slot comes from
+  cast is **refused** — *"You already cast that spell."* when the slot holds that same spell, *"Another spell of
+  this type is in effect."* when it holds a different one — rather than refreshed. Same slot machinery as curses,
+  wards and holds (though a curse refused over a curse says the second line, and a poison over a poison *"Another
+  spell of this type is already cast."*, the same spell or not and whoever cast it), which is the point: Might used
+  to be the one status family with no guard at all, so it was spammable *and* Might + Spirit Strength (one slot in
+  RTK, two keys here) stacked into +6 might. The slot comes from
   `spell_verbs.lua`'s `BUFF_CATEGORY`, falling back to `spell_effects.csv`'s `cureCat` (which the extractor
   filled from RTK's `removeDuras(<table>)` calls; it could not see the `checkIfCast(<table>)` half, hence the
   explicit table).

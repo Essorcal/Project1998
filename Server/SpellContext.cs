@@ -441,9 +441,10 @@ public sealed class SpellContext
     /// checkIfCast guard — a same-category curse is then blocked, which is what makes self-pestilence a defense.)</summary>
     public bool hasStatus(string category) => _s.LuaCurseHasCategory(category, StatusTarget);
     /// <summary>Is the status occupying <paramref name="category"/> on the resolved target THIS spell's own? Pass
-    /// the category that actually blocked the cast (see blockedBy) — the answer picks the refusal wording:
-    /// "You already cast that spell." for your own running spell, "Another spell of this type…" for anyone
-    /// else's. False when the blocker is a broader category you didn't put there (a protection, say).</summary>
+    /// the category that actually blocked the cast (see blockedBy) — for a hold or a dishearten the answer picks the
+    /// refusal wording: "You already cast that spell." when this spell is the one running, whoever cast it, "Another
+    /// spell of this type…" for any other. The curses slot is not asked: a curse always reads the second. False when
+    /// the blocker is a category this spell does not fill (a protection, say).</summary>
     public bool alreadyCast(string category) => _s.LuaAlreadyCastOnTarget(category, _sp, StatusTarget);
     /// <summary>Apply a categorized status to the resolved curse target: <paramref name="category"/> occupies the
     /// exclusivity slot; <paramref name="stat"/>/<paramref name="amount"/> is the effect (e.g. armor -5 → take more
