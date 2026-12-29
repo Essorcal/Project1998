@@ -10,12 +10,13 @@ namespace Tests;
 /// What a caster reads when a curse or a poison is refused because one is already there (the project owner, 2026-12-29,
 /// "RTK's lines"): a curse says "Another spell of this type is in effect.", a poison "Another spell of this type is already
 /// cast.", whichever spell holds the slot and whoever cast it. Both used to say "You already cast that spell." when the slot
-/// held the same spell, so a second player's Vex told them they had cast it, and nothing complained.
+/// held the same spell, so a second player's Vex told them they had cast it, and nothing complained. The Dishearten family
+/// did the same until the project owner's later answer that day ("As RTK"): "Another spell of that type is already in
+/// effect.", over a Dishearten or a Bolster, the same spell or not and whoever cast it.
 ///
 /// <para>RTK's lines were read spell by spell (<see cref="Refusals"/>; paths under <c>rtklua/Accepted/Spells/</c>). Hindrance
 /// and Ju Jak Curse word theirs "Another spell of that type is already in effect."; the project owner's words cover every
-/// curse, so they say what the others do. The Dishearten family runs the same verb in a slot of its own, which the decision
-/// did not name: its two lines are pinned here as they were.</para>
+/// curse, so they say what the others do. The Dishearten family runs the same verb in a slot of its own, with its own script's line.</para>
 ///
 /// <para>A refused cast here is the real 0x0F frame through <c>Session.Receive</c>, at a creature or at a player on the Savage
 /// Arena (3018, a PvP map with no spawns), and the verb refuses before its take-hold roll, so none is a matter of luck. The
@@ -31,7 +32,7 @@ public sealed class RefusalLineTests
     private const uint Mana = 50_000;
     private const string CurseLine = "Another spell of this type is in effect.",
                          PoisonLine = "Another spell of this type is already cast.",
-                         SameSpell = "You already cast that spell.",
+                         DisheartenLine = "Another spell of that type is already in effect.",
                          Protected = "The target is already protected.";
 
     private static readonly FieldInfo NextActionTick =
@@ -76,12 +77,11 @@ public sealed class RefusalLineTests
         ["corruption_mage"]          = ("burn", PoisonLine, PoisonLine, "mage/venom.lua:268-269"),
         ["venom"]                    = ("burn", PoisonLine, PoisonLine, "NPCs/venom.lua:17-18, :25-26"),
         ["burn"]                     = ("venom", PoisonLine, PoisonLine, "NPCs/burn.lua:13-14, :21-22"),
-        // Not in the decision: as they were before it.
-        ["dishearten_poet"]          = ("dark_fear_poet", SameSpell, CurseLine, "poet/dishearten.lua:29-30, other words"),
-        ["dark_fear_poet"]           = ("dishearten_poet", SameSpell, CurseLine, "poet/dishearten.lua:95-96, other words"),
-        ["break_will_poet"]          = ("dishearten_poet", SameSpell, CurseLine, "poet/dishearten.lua:161-162, other words"),
-        ["harshen_attack_poet"]      = ("dishearten_poet", SameSpell, CurseLine, "poet/dishearten.lua:227-228, other words"),
-        ["deteriorate_poet"]         = ("dishearten_poet", SameSpell, CurseLine, "no RTK script"),
+        ["dishearten_poet"]          = ("dark_fear_poet", DisheartenLine, DisheartenLine, "poet/dishearten.lua:24-32"),
+        ["dark_fear_poet"]           = ("dishearten_poet", DisheartenLine, DisheartenLine, "poet/dishearten.lua:90-98"),
+        ["break_will_poet"]          = ("dishearten_poet", DisheartenLine, DisheartenLine, "poet/dishearten.lua:156-164"),
+        ["harshen_attack_poet"]      = ("dishearten_poet", DisheartenLine, DisheartenLine, "poet/dishearten.lua:222-230"),
+        ["deteriorate_poet"]         = ("dishearten_poet", DisheartenLine, DisheartenLine, "no RTK script"),
     };
 
     public static TheoryData<string, bool> Spells
@@ -102,17 +102,19 @@ public sealed class RefusalLineTests
                                         .Select(kv => kv.Key).Order(), Refusals.Keys.Order());
 
     /// <summary>Player A's spell takes hold. A casts it again, and player B casts the same one: each reads RTK's one line, pays
-    /// nothing, and the target carries exactly what it carried. Red with either family telling the same spell from another:
+    /// nothing, and the target carries exactly what it carried. Red with any of the three families telling the same spell from another:
     /// "You already cast that spell." to both.</summary>
     [Theory]
     [InlineData("vex_mage", false, CurseLine)]
     [InlineData("vex_mage", true, CurseLine)]
+    [InlineData("dishearten_poet", false, DisheartenLine)]
+    [InlineData("dishearten_poet", true, DisheartenLine)]
     [InlineData("venom_mage", false, PoisonLine)]
     [InlineData("venom_mage", true, PoisonLine)]
     public void TheSameSpellIsRefusedAlikeForItsCasterAndForAnother(string key, bool atPlayer, string line) =>
         Scene(key, atPlayer, (caster, target) =>
         {
-            for (int i = 0; ; i++)   // Vex rolls to take hold, 85 % a cast
+            for (int i = 0; ; i++)   // Vex and Dishearten roll to take hold, 85 and 80 % a cast
             {
                 Assert.True(i < 40, $"{key} lost its roll 40 times");
                 if (!Cast(caster, target.Id).Lines.Contains("Something went wrong.")) break;
@@ -133,17 +135,17 @@ public sealed class RefusalLineTests
             finally { _fx.World.LeaveMap(other, Arena); }
         });
 
-    /// <summary>Each spell over itself, over another of its slot and, for a curse, over a protection: the line, for free, and
-    /// the target as it was. For a curse or a poison red with the same spell told from another ("You already cast that
-    /// spell."), and for a poison with the curses' line; for the Dishearten family red with its slot answered as the curses
-    /// slot is.</summary>
+    /// <summary>Each spell over itself, over another of its slot, for a Dishearten over a Bolster and, for a curse, over a
+    /// protection: the line, for free, and the target as it was. Red with the same spell told from another ("You already cast
+    /// that spell."), and for a poison or a Dishearten with the curses' line.</summary>
     [Theory]
     [MemberData(nameof(Spells))]
     public void EveryCurseAndPoisonIsRefusedInItsOwnLine(string key, bool atPlayer)
     {
         var (other, own, others, rtk) = Refusals[key];
-        foreach (var (holder, line) in new[] { (key, own), (other, others), ("hoche_warrior", Protected) })
+        foreach (var (holder, line) in new[] { (key, own), (other, others), ("bolster_poet", DisheartenLine), ("hoche_warrior", Protected) })
         {
+            if (holder == "bolster_poet" && own != DisheartenLine) continue;   // a Bolster stops only a Dishearten
             if (line == Protected && own == PoisonLine) continue;   // a protection stops no poison
             Scene(key, atPlayer, (caster, target) =>
             {
@@ -189,14 +191,13 @@ public sealed class RefusalLineTests
         });
 
     /// <summary>The second route: the slot fills after the verb has looked at it, so the refusal is the curse's own write
-    /// (<c>Session.LuaApplyCurse</c>, which only a creature's slot can refuse). The same line as the verb's for a curse, and the
-    /// Dishearten family's two as they were. Red for Vex under Vex with the slot's spell compared there; red for Dishearten under
-    /// itself with that comparison taken out for every slot.</summary>
+    /// (<c>Session.LuaApplyCurse</c>, which only a creature's slot can refuse). The same line as the verb's. Red for a
+    /// spell under itself with the slot's spell compared there; red for Dishearten with the curses' line for every slot.</summary>
     [Theory]
     [InlineData("vex_mage", "vex_mage", CurseLine)]
     [InlineData("vex_mage", "scourge_poet", CurseLine)]
-    [InlineData("dishearten_poet", "dishearten_poet", SameSpell)]
-    [InlineData("dishearten_poet", "dark_fear_poet", CurseLine)]
+    [InlineData("dishearten_poet", "dishearten_poet", DisheartenLine)]
+    [InlineData("dishearten_poet", "dark_fear_poet", DisheartenLine)]
     public void ASlotFilledMeanwhileIsRefusedInTheSameLine(string key, string rival, string line) =>
         Scene(key, false, (caster, target) =>
         {
