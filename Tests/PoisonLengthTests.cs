@@ -96,9 +96,9 @@ public sealed class PoisonLengthTests
 
     /// <summary>A creature that steps on a poison dart trap is poisoned for RTK's 1 + random(1500, 30000) at its creature
     /// timer, and graphic 1 is drawn over it, with no sound, on the beat of every tick and on no other, until the poison
-    /// ends (<c>rtklua/Accepted/NPCs/trap/rogue_traps/poison_dart_trap.lua:40</c>, <c>:52-64</c>). The slot stays free, as
-    /// before. Forty traps. Red without the graphic: no flash; red with the figure read as clock time: a length that is no
-    /// whole number of beats.</summary>
+    /// ends (<c>rtklua/Accepted/NPCs/trap/rogue_traps/poison_dart_trap.lua:40</c>, <c>:52-64</c>). It fills the venoms slot
+    /// for just as long, as a venom does. Forty traps. Red without the graphic: no flash; red with the slot left free; red with
+    /// the figure read as clock time: a length that is no whole number of beats.</summary>
     [Fact]
     public void ThePoisonDartTrapFlashesOnEveryTickForRtksLength()
     {
@@ -107,7 +107,7 @@ public sealed class PoisonLengthTests
             Spring(mob);
             long start = mob.PoisonNextTick - Gap, length = mob.PoisonUntil - start;
             Assert.True(length % Gap == 0 && length is >= 3_000 and <= 46_500, $"trap {i}: {length} ms");
-            Assert.False(mob.HasStatus("venoms", start));
+            Assert.Equal(new Mob.MobStatus(mob.PoisonUntil, TrapKey), mob.Statuses!["venoms"]);
             Assert.Equal((length / Gap - 1, length / Gap - 1), RunOut(TrapMap, mob, start, length, (TrapAnim, 0)));
         });
     }
@@ -123,11 +123,10 @@ public sealed class PoisonLengthTests
         Assert.Equal((0L, length / Gap - 1), RunOut(TrapMap, mob, start, length, (TrapAnim, 0)));
     });
 
-    /// <summary>The trap's flash plays beside another effect's, whichever came first. Beside a Spirit's Leech's, which runs on
-    /// with its slot though the trap has replaced its poison (as before); a venom laid on once the trap's poison is over takes
-    /// that slot, and the Leech's flash ends there. Beside a sleep's; a hit that wakes the sleeper stops the sleep's graphic
-    /// and leaves the trap's. Red with one graphic to a creature: only the latest is there; red with the slot's old flash
-    /// left running: the Leech's beside the venom's.</summary>
+    /// <summary>The trap's flash never joins another poison's: a creature under a Spirit's Leech that steps on a dart trap keeps
+    /// the Leech's alone (<see cref="DartTrapPoisonTests"/>). It plays beside a sleep's, whichever came first; a hit that wakes
+    /// the sleeper stops the sleep's graphic and leaves the trap's. Red with the trap replacing the poison: its flash beside
+    /// the Leech's; red with one graphic to a creature: only the latest is there.</summary>
     [Fact]
     public void TheTrapsFlashPlaysBesideTheOthers()
     {
@@ -135,12 +134,9 @@ public sealed class PoisonLengthTests
         {
             Assert.True(_fx.World.PoisonMob(mob, 1_000, 300_000, 300_000, ownerId: 0, fxAnim: LeechAnim, spellKey: "spirits_leech_mage"));
             long leech = mob.PoisonUntil;
-            Spring(mob);
-            Assert.Equal(new[] { (LeechAnim, "spirits_leech_mage", leech), (TrapAnim, TrapKey, mob.PoisonUntil) }, Running(mob));
-            mob.PoisonUntil = 1;   // the trap's poison is over
-            Assert.True(_fx.World.PoisonMob(mob, 1_000, 30_000, 30_000, ownerId: 0, fxAnim: TrapAnim, spellKey: "venom_mage"));
-            Assert.Null(mob.FxRepeatOf("spirits_leech_mage"));
-            Assert.Equal(mob.PoisonUntil, mob.FxRepeatOf("venom_mage")!.Until);
+            StepOntoATrap(mob);
+            Assert.Equal(new[] { (LeechAnim, "spirits_leech_mage", leech) }, Running(mob));
+            Assert.Equal((leech, 0u), (mob.PoisonUntil, mob.PoisonOwnerId));
         });
         WithMob(TrapMap, mob =>
         {
@@ -237,13 +233,19 @@ public sealed class PoisonLengthTests
         return (ctx.TrapDamage.Count, ctx.FxRepeats.Count);
     }
 
-    /// <summary>Put a poison dart trap on the tile east of the creature and step it on.</summary>
+    /// <summary>Step the creature onto a poison dart trap, which poisons it.</summary>
     private void Spring(Mob mob)
+    {
+        StepOntoATrap(mob);
+        Assert.Equal(77u, mob.PoisonOwnerId);
+    }
+
+    /// <summary>Put a poison dart trap on the tile east of the creature and step it on.</summary>
+    private void StepOntoATrap(Mob mob)
     {
         ushort x = (ushort)(mob.X + 1), y = mob.Y;
         _fx.World.PlaceTrap(TrapMap, x, y, "poison", 77, Environment.TickCount64 + 20_000);
         Assert.True(World.MobMovement.StepToForTest(_fx.World.MobTickContextForTest(TrapMap), mob, x, y, 1));
-        Assert.Equal(77u, mob.PoisonOwnerId);
     }
 
     private void Sleep(Mob mob) =>

@@ -727,3 +727,5 @@ sacred_soil_poet,poet,Heal,3000,40000,0,,,,,,,,5,4,,
 kwisin_master_poet,poet,Utility,10,,,,,,,,,,-1,22,6,480000
 mingken_master_poet,poet,Utility,10,,,,,,,,,,-1,22,6,480000
 ohaeng_master_poet,poet,Utility,10,,,,,,,,,,-1,22,6,480000
+venom,,Utility,,,,,,,,,,,1,24,,
+burn,,Utility,,,,,,,,,,,1,24,,

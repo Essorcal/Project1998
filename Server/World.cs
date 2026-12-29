@@ -1286,14 +1286,16 @@ public sealed partial class World
             case "sleep": mob.Hold(now + 38000, sleep: true); break;
             case "flash": mob.Hold(now + 10000); break;       // RTK: blind.cast, simplified to a hold
             case "poison":
-                // RTK's figure for a creature is 1 + random(1500, 30000) (poison_dart_trap.lua:40), counted by its creature
-                // timer, and its while_cast_1500 draws graphic 1 on every beat, with the damage or without (:52-64).
-                mob.PoisonUntil = now + CreatureTimerMs(1 + Random.Shared.Next(1500, 30001));
-                mob.PoisonNextTick = now + PoisonTickMs;
-                mob.PoisonTickDam = Math.Clamp((int)(mob.MaxHp * 0.01), 1, 1000);
-                mob.PoisonOwnerId = trap.OwnerId;
-                // Under its own key, so that ending another status never stops it (Mob.EndStatus, Mob.Wake).
-                mob.SetFxRepeat(PoisonDartBeatAnim, PoisonTickMs, mob.PoisonUntil, now, PoisonDartKey);
+                // A creature with any poison running, another dart's included, keeps it whole; the trap is used up all the
+                // same and nothing is drawn. RTK's click takes the trap away first and only then asks checkIfCast(venoms)
+                // (NPCs/trap/rogue_traps/poison_dart_trap.lua:17-25; the trap's own key is in that table,
+                // Spells/spellTables.lua:129-142). It also asks checkIfCast(protections); nothing here gives a creature a
+                // protection (a ward cast on one is its stat alone, Session.LuaApplyWard), so there is none to ask about.
+                // The length is RTK's 1 + random(1500, 30000) (:40), and its while_cast_1500 draws graphic 1 on every beat,
+                // with the damage or without (:52-64).
+                if (!PoisonMob(mob, PoisonDartTickCap, PoisonDartLowFigure, PoisonDartHighFigure, trap.OwnerId,
+                               fxAnim: PoisonDartBeatAnim, spellKey: PoisonDartKey)) break;
+                _deferredFx.Add((mapId, mob.Id, mob.X, mob.Y, PoisonDartAnim, 0, false));
                 break;
             case "bladestorm":
             {
@@ -1320,7 +1322,10 @@ public sealed partial class World
         }
     }
 
+    internal const int PoisonDartAnim = 11;                     // poison_dart_trap.lua:49, block:sendAnimation(11, 5)
     private const int PoisonDartBeatAnim = 1;                   // poison_dart_trap.lua:60, block:sendAnimation(1, 5)
+    private const int PoisonDartTickCap = 1000;                 // poison_dart_trap.lua:54-56
+    private const int PoisonDartLowFigure = 1 + 1500, PoisonDartHighFigure = 1 + 30000;   // poison_dart_trap.lua:40
     private const string PoisonDartKey = "poison_dart_trap";    // the duration's name in RTK
 
     // ---- Geomancer's Good earth traps (RTK GoodEarthAsvTrapNpc, Spells/Subpaths/Geomancer/good_earth.lua:79-91) ----------
@@ -2288,8 +2293,10 @@ public sealed partial class World
         lock (_lock) return mob.StatusKey(category, Environment.TickCount64);
     }
 
-    /// <summary>Apply a venom/poison damage-over-time to a mob (RTK mage venom.lua family — the SAME engine the
-    /// Rogue poison-dart trap drives, see <see cref="TriggerTrapLocked"/>'s "poison" case): ticks MaxHp*1% every
+    /// <summary>Apply a venom/poison damage-over-time to a mob: the one way a creature is poisoned, by a venom spell or
+    /// weapon (RTK mage venom.lua family), the Rogue poison-dart trap (<see cref="TriggerTrapLocked"/>'s "poison" case) and
+    /// Toxic spray (<see cref="SpringSpyTrapLocked"/>). So a poison and its "venoms" slot always start and end together,
+    /// and a running one is never replaced. It ticks MaxHp*1% every
     /// 1500ms, the per-tick damage clamped to [1, <paramref name="tickCap"/>] so it can never itself land the
     /// killing blow (World.Tick only ticks while Hp > the tick amount). Returns false if the mob is already venomed (checkIfCast(venoms)).
     /// <para>How long: a figure drawn from <paramref name="lowFigure"/> to <paramref name="highFigure"/>, both included,
@@ -2302,9 +2309,8 @@ public sealed partial class World
     /// weaken it against anything under 100k HP.</para></summary>
     /// <param name="fxAnim">Effect id to re-draw over the victim on every 1500ms tick, mirroring RTK's
     /// <c>while_cast_1500</c>, which calls <c>target:sendAnimation(1)</c> each time it deals damage — the
-    /// poison is meant to keep flashing for its whole window, not once at cast. 0 = no repeat (Burn and the
-    /// weapon Venom, which have no graphic here; RTK's scripts draw 1 on each of theirs). The poison dart trap
-    /// starts its own.</param>
+    /// poison is meant to keep flashing for its whole window, not once at cast. 0 = no repeat; every poison here
+    /// has one.</param>
     public bool PoisonMob(Mob mob, int tickCap, int lowFigure, int highFigure, uint ownerId, int flatTick = 0,
                           int fxAnim = 0, string spellKey = "")
     {
@@ -2316,11 +2322,7 @@ public sealed partial class World
             mob.PoisonNextTick  = now + PoisonTickMs;
             mob.PoisonTickDam   = flatTick > 0 ? flatTick : Math.Clamp((int)(mob.MaxHp * 0.01), 1, tickCap);
             mob.PoisonOwnerId   = ownerId;
-            string replaced = mob.StatusKey("venoms", now);
             mob.SetStatus("venoms", mob.PoisonUntil, spellKey);
-            // A poison dart trap's poison replaces a spell's (TriggerTrapLocked), whose slot and flash run on; once the
-            // trap's is over, a new venom takes that slot, and what it replaces is over, flash and all.
-            if (replaced.Length > 0 && replaced != spellKey) mob.EndFxRepeat(replaced);
             // Same 1500ms cadence as the damage tick, so the flash and the hit land together.
             if (fxAnim > 0) mob.SetFxRepeat(fxAnim, PoisonTickMs, mob.PoisonUntil, now, spellKey);
             return true;

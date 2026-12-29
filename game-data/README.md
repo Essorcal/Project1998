@@ -65,7 +65,7 @@ and `Sources.csv` are extractor output only and are not loaded by the server.
 | `LevelExp.csv` | 491 | 491 | from file |
 | `SpellLevels.csv` | 143 | 143 | from file |
 | `Spells.csv` | 957 | 892 | from file |
-| `spell_effects.csv` | 728 | 728 | from file |
+| `spell_effects.csv` | 730 | 730 | from file |
 | `SpellText.csv` | 9 | 9 | from file |
 | `SpellLearnCosts.csv` | 732 | 732 | from file |
 | `Mob5xPalettes.csv` | 16 | 16 | from file |
