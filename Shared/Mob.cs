@@ -79,27 +79,31 @@ public sealed class Mob
         if (!sleep && until > WakeKeepsUntil) WakeKeepsUntil = until;
     }
 
-    /// <summary>A hit wakes the creature: its sleep ends and nothing else does. The sleep's slot is freed, the hold
+    /// <summary>A hit wakes the creature: its sleep ends, with the harder next hit it armed (<see cref="DamageAmp"/>), and
+    /// nothing else does. A hit that took that bonus has spent it already; a poison tick, which does not take it, ends it here
+    /// (the project owner, 2026-12-29, "It ends, as RTK"). The sleep's slot is freed, the hold
     /// falls back to the latest end of the creature's other holds (<see cref="WakeKeepsUntil"/>; 0 when none still
     /// runs), and of its repeating graphics only the sleep's own stops (the slot's spell key). RTK's waking hit
     /// is the sleep's <c>on_takedamage_while_cast</c>, <c>block:setDuration("sleep_mage", 0)</c>, which ends that one
-    /// duration (<c>rtklua/Accepted/Spells/mage/sleep.lua:50-52</c>); a paralysis is its own flag, which it leaves.
+    /// duration (<c>rtklua/Accepted/Spells/mage/sleep.lua:50-52</c>) and whose <c>uncast</c> sets
+    /// <c>block.sleep = 1</c> (<c>:54-58</c>); a paralysis is its own flag, which it leaves.
     /// Caller holds <c>World._lock</c>.</summary>
     public void Wake(long now)
     {
         string key = Statuses is not null && Statuses.TryGetValue(SleepSlot, out var s) ? s.Key : "";
         ClearStatus(SleepSlot);
+        DamageAmp = 0; DamageAmpUntil = 0;
         FrozenUntil = WakeKeepsUntil > now ? WakeKeepsUntil : 0;
         EndFxRepeat(key);
     }
 
-    // Set by a Rogue poison trap (RTK NPCs/trap/rogue_traps/poison_dart_trap.lua): a damage-over-time tick
-    // that fires every 1500ms until PoisonUntil, dealing PoisonTickDam each time — capped so it can never
-    // actually finish a kill (RTK: only ticks while current HP > the tick amount). World.Tick drives this.
+    // Set by every poison on a creature (World.PoisonMob): a damage-over-time tick
+    // that fires every 1500ms until PoisonUntil, dealing PoisonTickDam each time. A tick that would take the last vita
+    // is cut to leave 1, so a tick never kills (World.ApplyPoisonTick). World.Tick drives this.
     public long PoisonUntil;
     public long PoisonNextTick;
     public int  PoisonTickDam;
-    public uint PoisonOwnerId;   // caster's player id — credited with a poison-DOT kill (mirrors Trap.OwnerId)
+    public uint PoisonOwnerId;   // caster's player id: each tick's attacker, for the creature's threat and target
 
     // Who this creature belongs to — a Poet's "Call of the Wild" summon (RTK Spells/poet/cotw_*.lua) or a
     // creature taken by Endear & kin. 0 = nobody's. Besides the spawn cap (World.PetCountFor) and the expiry
@@ -155,12 +159,13 @@ public sealed class Mob
     /// bookkeeping, and they can differ (a boss's doze is shortened to 2s but still occupies the slot).</para>
     /// Null until something is applied — most mobs never carry a status, and this is per-mob on maps that
     /// hold thousands of them.
-    /// <para>The slot remembers WHICH SPELL filled it, not just when it lapses, so a refused hold or dishearten can
+    /// <para>The slot remembers WHICH SPELL filled it, not just when it lapses, so a refused hold can
     /// tell you whether that very spell is running ("You already cast that spell.") or a different one got there
     /// first ("Another spell of this type is in effect."). RTK draws the same distinction — paralyze.lua answers the
     /// former on its own <c>target.paralyzed</c>, static.lua the latter — it just couldn't express it in general,
-    /// having only one boolean flag per mechanic. A refused curse or poison says one line for both cases, as RTK's
-    /// curse and poison scripts do (<c>Session.BlockedStatusMsg</c>, <c>Session.PoisonRefusedMsg</c>).</para></summary>
+    /// having only one boolean flag per mechanic. A refused curse, dishearten or poison says one line for both cases, as
+    /// RTK's scripts do (<c>Session.BlockedStatusMsg</c>, <c>Session.DisheartenRefusedMsg</c>,
+    /// <c>Session.PoisonRefusedMsg</c>).</para></summary>
     public Dictionary<string, MobStatus>? Statuses;
 
     /// <summary>One occupied status slot: when it lapses, and the spell key that put it there.</summary>
@@ -207,7 +212,9 @@ public sealed class Mob
     }
 
     /// <summary>Damage amplifier left by a sleep-family hold: the next attack on this creature is multiplied
-    /// by it, and lands the creature awake. NexusAtlas gives Doze 1.3x and Sleep 1.5x ("The next attack upon
+    /// by it, and lands the creature awake. A poison tick is not such an attack: it is not multiplied
+    /// (<c>World.TryDamage</c>), and when it wakes the creature the amplifier ends with the sleep (<see cref="Wake"/>).
+    /// NexusAtlas gives Doze 1.3x and Sleep 1.5x ("The next attack upon
     /// the target will do 1.3x the normal damage"). This IS RTK's <c>target.sleep = 1.3</c> and the
     /// <c>sd->sleep != 1.0f</c> guards throughout its C — a float whose default 1.0 doubles as the "not held"
     /// flag, which is exactly why reading it as a boolean makes the whole mechanic disappear.

@@ -42,6 +42,9 @@ public sealed partial class World
         /// Session-facing broadcasts (damage number, death despawn, owner exp) that must run outside the
         /// lock, same as <see cref="Hits"/>.</summary>
         public readonly List<(ushort map, Mob mob, int dmg, uint ownerId)> TrapDamage = new();
+        /// <summary>Which entries of <see cref="TrapDamage"/> are poison ticks: their indexes, in order. A tick keeps its place
+        /// among the beat's other damage and lands by a rule of its own (<see cref="ApplyPoisonTick"/>).</summary>
+        public readonly List<int> PoisonTicks = new();
         /// <summary>Repeating status effects (RTK <c>while_cast</c>): venom re-draws its animation every
         /// poison tick, doze and sleep re-draw theirs for as long as the hold runs. Broadcasting is socket
         /// I/O, so — like every other visual here — the tick only QUEUES them under the lock and sends them
@@ -101,12 +104,13 @@ public sealed partial class World
         public readonly List<(ushort map, Mob mob, byte channel, string line)> Chatter;
         public readonly List<(ushort map, Mob attacker, Mob victim)> MobHits;
         public readonly List<(ushort map, Mob mob, int dmg, uint ownerId)> TrapDamage;
+        public readonly List<int> PoisonTicks;
         public readonly List<(ushort map, uint id, ushort x, ushort y, int anim, int sound)> FxRepeats;
         public readonly List<(ushort map, Mob mob)> HealthShows;
         public readonly List<(ushort map, Mob mob)> ExpiredPets;
 
         /// <summary>Caller holds <c>_lock</c>: the two tile sets are read off live player and mob lists.
-        /// <paramref name="map"/> is read here and not kept — see the class doc. The ten queue fields are
+        /// <paramref name="map"/> is read here and not kept — see the class doc. The eleven queue fields are
         /// aliases of <paramref name="q"/>'s lists, not copies, so <c>Step</c>'s body reaches the tick's own
         /// queues exactly as it did when they were thirteen separate constructor arguments.</summary>
         public MobTickContext(World world, ushort mapId, MapState map, TickQueues q)
@@ -114,7 +118,8 @@ public sealed partial class World
             Debug.Assert(world.HoldsWorldLock, "MobTickContext reads the live player and mob lists; build it under World._lock");
             World = world; MapId = mapId;
             Moves = q.Moves; Turns = q.Turns; Hits = q.Hits; MobCasts = q.MobCasts; Chatter = q.Chatter; MobHits = q.MobHits;
-            TrapDamage = q.TrapDamage; FxRepeats = q.FxRepeats; HealthShows = q.HealthShows; ExpiredPets = q.ExpiredPets;
+            TrapDamage = q.TrapDamage; PoisonTicks = q.PoisonTicks;
+            FxRepeats = q.FxRepeats; HealthShows = q.HealthShows; ExpiredPets = q.ExpiredPets;
 
             Dims = Content.Maps.TryGetValue(mapId, out var mi) ? (mi.Xs, mi.Ys) : ((ushort)0, (ushort)0);
             Terrain = Dims.Item1 > 0 ? MapData.For(mapId, Dims.Item1, Dims.Item2) : null;
@@ -160,7 +165,8 @@ public sealed partial class World
         internal static void StepStatusBeats(MobTickContext ctx, Mob mob, long now)
         {
             // Poison DOT, every poison on a creature: ticks every 1500ms, and a tick that would finish the kill is
-            // cut to what leaves 1 vita.
+            // cut to what leaves 1 vita. It is cut again where it lands (World.ApplyPoisonTick),
+            // as other blows can land first.
             if (mob.PoisonUntil > now && now >= mob.PoisonNextTick)
             {
                 mob.PoisonNextTick = Cadence.NextDue(mob.PoisonNextTick, PoisonTickMs, now);
@@ -172,7 +178,11 @@ public sealed partial class World
                 // so a venomed creature stopped short of the state the spell is supposed to leave it in.
                 int lethal = Math.Max(0, mob.Hp - 1);
                 int dam = Math.Min(mob.PoisonTickDam, lethal);
-                if (dam > 0) ctx.TrapDamage.Add((ctx.MapId, mob, dam, mob.PoisonOwnerId));
+                if (dam > 0)
+                {
+                    ctx.PoisonTicks.Add(ctx.TrapDamage.Count);
+                    ctx.TrapDamage.Add((ctx.MapId, mob, dam, mob.PoisonOwnerId));
+                }
             }
 
             // Repeating status animations (RTK `while_cast`): venom's per-tick zap, doze/sleep's drowse, a curse's

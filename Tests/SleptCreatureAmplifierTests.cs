@@ -270,7 +270,7 @@ public sealed class SleptCreatureAmplifierTests
         }
     }
 
-    /// <summary>A whole-number blow (a trap's, a poison tick's, a pet's swing, a harvest swing: the figures that reach
+    /// <summary>A whole-number blow (a trap's, a pet's swing, a harvest swing: the figures that reach
     /// <c>World.TryDamage</c> with no armour term of their own) takes the amplifier inside the same floor: 333 on a
     /// slept creature is 499.5 and lands 499, on a dozed one 432.9 and lands 432, and with none armed it lands 333.
     /// <para>Red on 2874006: 500 and 433 (499.5 to the even 500, and 432.9 to the nearest, 433).</para></summary>

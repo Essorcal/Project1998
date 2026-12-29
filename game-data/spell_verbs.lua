@@ -43,8 +43,9 @@ end
 -- already cast that spell." off its own `target.paralyzed`, static.lua answers "A more powerful spell is in
 -- effect." off the very same flag -- and the only reason it had to hand-write the choice per script is that a
 -- mob stored one boolean per mechanic, never the identity of whatever set it. Our slots carry the spell key,
--- so the choice is made once for the five, here. The curses slot does not make it: every curse reads "Another spell of this
--- type is in effect.", its own spell or not (verbs.curse, RTK's line). A protection keeps its own more specific
+-- so the choice is made once, here, for the four that make it. verbs.curse does not (it passes no `already`): every curse
+-- reads "Another spell of this type is in effect.", its own spell or not, and the Dishearten family has a line of its own
+-- (curseBlockMsg). A protection keeps its own more specific
 -- line: that isn't a same-type collision, it's the target being immune, and it can never be the spell you just cast.
 -- (Declared up here, not next to its first curse/ward caller, because a `local` further down the file would be
 -- invisible to arch_buff/arch_debuff above it.)
@@ -728,6 +729,13 @@ end
 -- (Content.Is*Spell), so they run against an EMPTY row — RTK constants are the `row.x or <default>` fallbacks
 -- (add a SpellParams row later to tune). The target.* primitives all act on the PC resolved by ctx:pcTarget(),
 -- which takes an aimed id only to a player on the caster's own map (Session.ResolvePcCastTarget).
+-- The sixteen poet spells here (mana_steal, mana_gift, cleanse, revive) end in ctx:fxPcTarget(): the graphic of the spell's
+-- own spell_effects.csv row over the target, and the row's sound from the caster. They used to send graphic 6 over the
+-- caster, which is the 6 of RTK's player:sendAction(6, 20): the cast pose, which HandleCast sends. The graphics are the ones
+-- matched to the 2002-03 captures of the original client (docs/4.x/Protocol.md, "Animations identified against
+-- nexusatlas"; the project owner, 2026-12-29, "Original client's"), and in seven rows not the number RTK's script has: Remove
+-- Magic 71 (RTK 77), Restore Balance 58 (108), Share Energy 12 (33), and the Inspiration group's four, where RTK draws none.
+-- The sounds are RTK's (Spells/poet/dispell.lua, inspire.lua, inspiration.lua; resurrect.lua plays none).
 -- =========================================================================================================
 
 -- Mana Steal (RTK poet inspiration): drain a GROUP member's entire mana into your own pool (capped at your max).
@@ -747,7 +755,7 @@ function verbs.mana_steal(ctx, row)
   local taken = ctx:takeTargetMana()
   ctx:setMana(ctx.mp + taken)              -- setMana clamps to the caster's max
   ctx:tellTarget()
-  ctx:fx(6, 22)
+  ctx:fxPcTarget()
   return true
 end
 
@@ -765,7 +773,7 @@ function verbs.mana_gift(ctx, row)
   -- lands after the read above is kept rather than overwritten (PR #341's review, probe P4).
   ctx:addTargetMana(give)
   ctx:tellTarget()
-  ctx:fx(6, 22)
+  ctx:fxPcTarget()
   return true
 end
 
@@ -807,7 +815,7 @@ function verbs.cleanse(ctx, row)
   ctx:setMana(ctx.mp - cost)
   ctx:flushTarget(true)
   if other then ctx:tellTarget() end
-  ctx:fx(6, 34)
+  ctx:fxPcTarget()
   return true
 end
 
@@ -821,7 +829,7 @@ function verbs.revive(ctx, row)
   ctx:setMana(ctx.mp - cost)
   ctx:setCooldown(ctx.spellKey, 8000)
   ctx:reviveTarget()
-  ctx:fx(6, 20)
+  ctx:fxPcTarget()                         -- no sound: RTK's resurrect.lua plays none
   return true
 end
 
@@ -905,10 +913,10 @@ end
 -- A curse in the way answers "Another spell of this type is in effect.", whichever curse it is and whoever cast it (the
 -- project owner, 2026-12-29, "RTK's lines"; mage/vex.lua:25-26, mage/pestilence.lua:25-26, poet/scourge.lua:25-26,
 -- NPCs/curse.lua:25-26 and kin). mage/hindrance.lua:21 and mage/ju_jak_curse.lua:21 word it "Another spell of that type
--- is already in effect."; here they say what the other curses say. The disheartens slot was not in that decision and
--- still tells the same spell from another.
+-- is already in effect."; here they say what the other curses say. The Dishearten family says that second wording
+-- (curseBlockMsg below).
 -- Row: mana, category (curses/disheartens/...), stat, amount, duration. Removed later by a Cure of that category.
--- canCurse, hasStatus, alreadyCast and applyCurse all read the cast's one target, resolved at canCurse (#343's
+-- canCurse, hasStatus and applyCurse all read the cast's one target, resolved at canCurse (#343's
 -- review, F1), so the slot checked is the slot written; a target that has left since is nobody.
 -- Take-hold chance per curse category. Like HOLD_CHANCE above these are OURS: RTK's curse scripts have no
 -- failure roll at all, so a curse always stuck. A per-spell `chance` column in SpellParams.csv overrides.
@@ -936,12 +944,21 @@ local CURSE_BEAT_ANIM = {
 }
 local CURSE_BEAT_MS = 1500   -- RTK's creature-timer beat, as CURSE_AROUND_BEAT_MS and CREATURE_BEAT_MS
 
+-- What a refused curse says: `category` is the curse's own, `by` what is in its way. The Dishearten family has one line for a
+-- Bolster and for a Dishearten in the way, whichever it is and whoever cast it (the project owner, 2026-12-29, "As RTK";
+-- poet/dishearten.lua:24-31, :90-97, :156-163, :222-229; deteriorate_poet has no script and takes the family's line).
+-- Session.DisheartenRefusedMsg is the same line for the engine's own refusal.
+local function curseBlockMsg(category, by)
+  if category == "disheartens" and by ~= "protections" then return "Another spell of that type is already in effect." end
+  return blockMsg(by)
+end
+
 function verbs.curse(ctx, row)
   local mana = row.mana or 0
   if not ctx:enoughMana(mana) then return false end
   if not ctx:canCurse() then return false end                  -- PvP-legal PC (incl self) or a creature; not an NPC
   local by = blockedBy(function(c) return ctx:hasStatus(c) end, row.category)
-  if by then ctx:say(blockMsg(by, by ~= "curses" and ctx:alreadyCast(by))); return false end
+  if by then ctx:say(curseBlockMsg(row.category, by)); return false end
   local ch = row.chance or CURSE_CHANCE[row.category] or 100
   if ch < 100 and not ctx:roll(ch) then ctx:debitMana(mana); ctx:say("Something went wrong."); return true end
   ctx:debitMana(mana)

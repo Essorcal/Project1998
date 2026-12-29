@@ -229,7 +229,8 @@ public class MobAiTickTests
             outbound.Clear(); noMagicOut.Clear();
             _fx.World.FlushTickForTest(q);
             // The melt's graphic and then the killing blow's empty bar; with the option off, the bar alone.
-            Assert.Equal(new[] { "29:05", "13:00" }, OverTheBeast(outbound));   // IceBeastMeltAnim (EfxWireOffset 0), 0%
+            // RTK: mob:sendAnimation(4, 5), graphic 4 (rtklua/Accepted/Mobs/ice_beast.lua:29).
+            Assert.Equal(new[] { "29:04", "13:00" }, OverTheBeast(outbound));   // IceBeastMeltAnim (EfxWireOffset 0), 0%
             Assert.Equal(new[] { "13:00" }, OverTheBeast(noMagicOut));
             Assert.False(beast.Alive);
 
@@ -705,13 +706,13 @@ public class MobAiTickTests
         finally { _fx.World.LeaveMap(watcher, OrderMap); }
     }
 
-    /// <summary>The context's ten queue fields are the TICK's queues, not copies and not each other (#107).
+    /// <summary>The context's eleven queue fields are the TICK's queues, not copies and not each other (#107).
     ///
     /// <para>This PR rewrote a thirteen-argument constructor into a four-argument one, which is exactly the
-    /// edit that ships a crossed pair. Nine of the ten wirings are protected by the compiler — the tuple
+    /// edit that ships a crossed pair. Ten of the eleven wirings are protected by the compiler — the tuple
     /// types differ — but <c>HealthShows</c> and <c>ExpiredPets</c> are both
     /// <c>List&lt;(ushort map, Mob mob)&gt;</c>, so swapping those two compiles and, before this test,
-    /// left the whole suite green. Reference identity covers all ten in one pass and costs nothing.</para>
+    /// left the whole suite green. Reference identity covers all eleven in one pass and costs nothing.</para>
     ///
     /// <para>Falsified by swapping <c>HealthShows</c> and <c>ExpiredPets</c> in the <c>MobTickContext</c>
     /// constructor: red with "Assert.Same() Failure: Values are not the same instance".</para></summary>
@@ -729,6 +730,7 @@ public class MobAiTickTests
         Assert.Same(q.Chatter, ctx.Chatter);
         Assert.Same(q.MobHits, ctx.MobHits);
         Assert.Same(q.TrapDamage, ctx.TrapDamage);
+        Assert.Same(q.PoisonTicks, ctx.PoisonTicks);
         Assert.Same(q.FxRepeats, ctx.FxRepeats);
         Assert.Same(q.HealthShows, ctx.HealthShows);
         Assert.Same(q.ExpiredPets, ctx.ExpiredPets);

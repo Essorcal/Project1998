@@ -1433,6 +1433,18 @@ public sealed partial class Session
         if (fx is not null) BroadcastFx(id.Value, Content.EffectAnim(fx, sp.PathId), Content.EffectSound(fx, sp.PathId));
     }
 
+    /// <summary>This spell's own graphic over the player it was aimed at (<see cref="LuaPcTarget"/>, yourself included), and
+    /// its sound from the caster, for the poet's Dispell, Resurrect, Inspire and Inspiration families, both from the spell's
+    /// own row. Two sends, because RTK binds them to two people: <c>target:sendAnimation</c> and <c>player:playSound</c>
+    /// (<c>rtklua/Accepted/Spells/poet/dispell.lua:48-50</c>, <c>inspire.lua:37-41</c>), each heard or seen from where that
+    /// one stands (<see cref="BroadcastFx"/>).</summary>
+    internal void LuaFxPcTarget(SpellDef sp)
+    {
+        if (LuaPcTarget is not { } pc || Content.FxFor(sp) is not { } fx) return;
+        BroadcastFx(pc._char.Id, Content.EffectAnim(fx, sp.PathId), -1);
+        BroadcastFx(_char.Id, -1, Content.EffectSound(fx, sp.PathId));
+    }
+
     internal void LuaRestoreMana(int amt)
     {
         if (amt <= 0) return;
@@ -2148,13 +2160,13 @@ public sealed partial class Session
     // (Mob.MobStatus.Key / ActiveBuff.Key), the distinction is general: re-casting the spell that is running reads
     // as "you already cast that", whoever cast it, and anything else in the slot reads as "another spell".
     //
-    // Curses and poisons do not draw it (the project owner, 2026-12-29, "RTK's lines"). A curse in the curses slot
-    // always answers "Another spell of this type is in effect." (mage/vex.lua:25-26 and kin; spell_verbs.lua's
-    // verbs.curse, and LuaApplyCurse below), a poison PoisonRefusedMsg. The Dishearten family runs the curse verb too,
-    // but in its own slot, which was not in that decision and still draws it.
+    // Curses and poisons do not draw it (the project owner, 2026-12-29, "RTK's lines", and for the Dishearten family
+    // "As RTK"). A curse in the curses slot always answers "Another spell of this type is in effect." (mage/vex.lua:25-26
+    // and kin; spell_verbs.lua's verbs.curse, and LuaApplyCurse below), a poison PoisonRefusedMsg, and the Dishearten
+    // family, which runs the curse verb in a slot of its own, DisheartenRefusedMsg.
 
     /// <summary>The refusal line for a blocked categorised status. <paramref name="sameSpell"/> = the slot is
-    /// held by the very spell being cast again, and the slot is one that says so (not the curses slot).</summary>
+    /// held by the very spell being cast again, and the slot is one that says so (a hold's; not a curse's).</summary>
     internal static string BlockedStatusMsg(bool sameSpell) =>
         sameSpell ? "You already cast that spell." : "Another spell of this type is in effect.";
 
@@ -2162,6 +2174,11 @@ public sealed partial class Session
     /// <c>checkIfCast(venoms)</c> line (<c>rtklua/Accepted/Spells/mage/venom.lua:21-22</c> and its three clones,
     /// <c>NPCs/venom.lua:17-18</c>, <c>:25-26</c>, <c>NPCs/burn.lua:13-14</c>, <c>:21-22</c>).</summary>
     private const string PoisonRefusedMsg = "Another spell of this type is already cast.";
+
+    /// <summary>The Dishearten family's refusal line, whichever Dishearten holds the slot and whoever cast it (RTK
+    /// <c>rtklua/Accepted/Spells/poet/dishearten.lua:28-31</c>, <c>:94-97</c>, <c>:160-163</c>, <c>:226-229</c>). The verb's
+    /// own check says the same (spell_verbs.lua's <c>curseBlockMsg</c>).</summary>
+    private const string DisheartenRefusedMsg = "Another spell of that type is already in effect.";
 
     /// <summary>Is a still-running categorised status on THIS player the work of <paramref name="key"/>? Only
     /// categorised entries count: an ordinary buff (Might &amp;c) refreshes rather than blocks, so it never
@@ -2179,9 +2196,8 @@ public sealed partial class Session
     }
 
     /// <summary>Was the slot that just blocked this cast filled by this same spell? <paramref name="category"/>
-    /// is the category that actually did the blocking (which for a curse may be a broader one than the spell's
-    /// own — a protection bouncing a curse, say — in which case this is simply false). The curse verb does not ask it
-    /// of the curses slot, whose line is the same either way.</summary>
+    /// is the category that did the blocking. Asked for a hold; the curse verb does not ask, as its lines are the same
+    /// either way.</summary>
     internal bool LuaAlreadyCastOnTarget(string category, SpellDef sp, StatusTarget target)
     {
         var (pc, mob, _) = target;
@@ -2266,7 +2282,7 @@ public sealed partial class Session
             string slot = CatFamily(category);
             if (!_world.ApplyMobCurse(mob, slot, stat, amount, durMs, sp.Key, beatAnim, beatMs))
             {
-                SendMiniText(BlockedStatusMsg(slot != "curses" && _world.MobStatusKey(mob, slot) == sp.Key));
+                SendMiniText(slot == "disheartens" ? DisheartenRefusedMsg : BlockedStatusMsg(sameSpell: false));
                 LuaMarkNarrated();
                 Log.Info($"      -x {sp.Name}: mob {mob.Id} already carries a [{slot}]");
                 return;

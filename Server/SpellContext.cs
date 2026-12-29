@@ -443,10 +443,9 @@ public sealed class SpellContext
     /// checkIfCast guard — a same-category curse is then blocked, which is what makes self-pestilence a defense.)</summary>
     public bool hasStatus(string category) => _s.LuaCurseHasCategory(category, StatusTarget);
     /// <summary>Is the status occupying <paramref name="category"/> on the resolved target THIS spell's own? Pass
-    /// the category that actually blocked the cast (see blockedBy) — for a hold or a dishearten the answer picks the
+    /// the category that blocked the cast — for a hold the answer picks the
     /// refusal wording: "You already cast that spell." when this spell is the one running, whoever cast it, "Another
-    /// spell of this type…" for any other. The curses slot is not asked: a curse always reads the second. False when
-    /// the blocker is a category this spell does not fill (a protection, say).</summary>
+    /// spell of this type…" for any other. The curse verb does not ask: its lines are the same either way.</summary>
     public bool alreadyCast(string category) => _s.LuaAlreadyCastOnTarget(category, _sp, StatusTarget);
     /// <summary>Apply a categorized status to the resolved curse target: <paramref name="category"/> occupies the
     /// exclusivity slot; <paramref name="stat"/>/<paramref name="amount"/> is the effect (e.g. armor -5 → take more
@@ -529,6 +528,9 @@ public sealed class SpellContext
     /// monitor from the mana they hold then (<c>Session.ReceiveAddMana</c>), so what lands there after the verb's
     /// read of <see cref="targetMana"/> is kept.</summary>
     public void   addTargetMana(double n) => _s.LuaAddTargetMana((int)System.Math.Round(n));
+    /// <summary>This spell's own graphic over the resolved target and its sound from the caster, both from its
+    /// spell_effects.csv row (<c>Session.LuaFxPcTarget</c>). A row with no graphic (-1) or no sound sends none.</summary>
+    public void   fxPcTarget()    => _s.LuaFxPcTarget(_sp);
     /// <summary>Send the resolved target this spell's "&lt;caster&gt; casts &lt;name&gt; on you." (or flavor) line.</summary>
     public void   tellTarget()    => _s.LuaTellTarget(_sp);
     /// <summary>End what RTK's flushDuration ends on the resolved target: buffs, curses, wards, the Sanctuary line's

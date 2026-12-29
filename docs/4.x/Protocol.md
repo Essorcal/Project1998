@@ -3401,8 +3401,9 @@ have a row (100 % of the four caster classes' teachable sets); the rest fall bac
   `spellTables.lua`: `mights`, `blessings`, `potency`, `shadowFigures`), and while that slot is running the
   cast is **refused** — *"You already cast that spell."* when the slot holds that same spell, *"Another spell of
   this type is in effect."* when it holds a different one — rather than refreshed. Same slot machinery as curses,
-  wards and holds (though a curse refused over a curse says the second line, and a poison over a poison *"Another
-  spell of this type is already cast."*, the same spell or not and whoever cast it), which is the point: Might used
+  wards and holds (though a curse refused over a curse says the second line, a poison over a poison *"Another
+  spell of this type is already cast."*, and a Dishearten over a Dishearten or a Bolster *"Another spell of that type is
+  already in effect."*, the same spell or not and whoever cast it), which is the point: Might used
   to be the one status family with no guard at all, so it was spammable *and* Might + Spirit Strength (one slot in
   RTK, two keys here) stacked into +6 might. The slot comes from
   `spell_verbs.lua`'s `BUFF_CATEGORY`, falling back to `spell_effects.csv`'s `cureCat` (which the extractor
@@ -4132,6 +4133,11 @@ lives in `Server/Combat.cs` so both attack directions use one verified implement
     Fixed 3000 mana, 8s cooldown. `Content.IsReviveSpell`/`Session.CastRevive`. RTK also blocks reviving a
     currently-hostile PvP target (`player:canPK`) — not modeled since this server has no PvP/hostility-flag
     system yet, so that guard is simply absent, not faked.
+  - **What those sixteen draw and play**: each its own graphic over the target and its own sound from the caster
+    (`ctx:fxPcTarget()`, `Session.LuaFxPcTarget`), both from its `spell_effects.csv` row. The graphics are the ones
+    identified against the original client's captures (above), not RTK's where the two differ: Remove Magic 71 (RTK 77),
+    Restore Balance 58 (108), Share Energy 12 (33) and the Inspiration group, where RTK draws none. The sounds are
+    RTK's; its `resurrect.lua` plays none.
   - **Rogue short-leap family** (Race/Spiritual Jump/Leap of Faith/Transport, 4 independently-authored
     copies of the identical mechanic in RTK's own Lua — not alias-delegated like the others): jump up to 3
     tiles in the faced direction, stopping at the last passable tile (reuses `MapData.BlockedMove`, the same
@@ -4201,7 +4207,9 @@ lives in `Server/Combat.cs` so both attack directions use one verified implement
     would take the last vita is cut to what leaves 1, for every poison on a creature
     (`World.MobAiTick.StepStatusBeats`), as RTK's mage, weapon, Toxic spray and Burn poisons do; RTK's poison
     dart trap skips that tick (`poison_dart_trap.lua`, `while_cast_1500`), so the trap differs from RTK there.
-    After the cut, an armed Sleep or Doze bonus multiplies the tick and is used up, so that tick can kill.
+    The tick is cut again where it lands, so it never kills, and an armed Sleep or Doze bonus does not multiply it; a
+    tick that wakes the creature ends that bonus with the sleep, as in RTK (`World.ApplyPoisonTick`, `Mob.Wake`).
+    Where RTK's last tick sets the vita to 1 with no hit, and so leaves a sleep and its bonus, this one wakes too.
     **`spot_traps` (the trap-reveal spell) turned out to be a DOG/companion-pet spell**
     (`Spells.csv` `SplPthId=99`, `rtklua/Accepted/Spells/dog/spot_traps.lua`) that a player character never
     learns directly — out of scope here, not silently dropped; revisit only if pets ever cast their own

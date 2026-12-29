@@ -473,10 +473,11 @@ public sealed partial class World
     // you defeat the beast by luring it onto the lava, not by out-trading its 300k one-shot. It is UNLEASHED for
     // that (see the chase-leash test in Tick), because its spawn (29,3) is farther than ChaseLeash from the
     // lava and an ordinary mob would give up the pursuit long before reaching it. IceBeastMeltAnim is the
-    // burst it flashes as it melts (RTK's sendAnimation on the same tiles).
+    // burst it flashes as it melts: RTK's sendAnimation(4, 5) on the same tiles (Mobs/ice_beast.lua:29), whose first number is
+    // the graphic and second how many times (rtk/src/map/sl.c:399-407).
     private const ushort IceBeastMap      = 3040;
     private const string IceBeastKey      = "ice_beast";
-    private const int    IceBeastMeltAnim = 5;
+    private const int    IceBeastMeltAnim = 4;
     private static bool IsIceBeastLava(int x, int y) => (x == 29 || x == 30) && y >= 14 && y <= 16;
     // How far (Chebyshev, from the mob's CURRENT tile) an aggressive mob (MobDef.Aggressive, RTK MobBehavior==1)
     // scans for an unprovoked target each move tick — RTK's mob_find_target runs over a full-screen-ish area;
@@ -1532,18 +1533,38 @@ public sealed partial class World
         }
     }
 
-    /// <summary>Apply a trap hit / poison tick's damage (deferred out of the movement lock — see
-    /// <see cref="TriggerTrapLocked"/>): mutate HP via the normal <see cref="TryDamage"/> path, broadcast the
-    /// over-head damage number (and death despawn), and credit the trap owner with exp on a kill.</summary>
+    /// <summary>Apply a trap hit's damage (deferred out of the movement lock — see
+    /// <see cref="TriggerTrapLocked"/>; a poison tick queued beside it is <see cref="ApplyPoisonTick"/>'s): mutate HP via
+    /// the normal <see cref="TryDamage"/> path, broadcast the over-head damage number (and death despawn), and credit the
+    /// trap owner with exp on a kill.</summary>
     private void ApplyTrapDamage(ushort mapId, Mob mob, int dmg, uint ownerId)
     {
         if (!TryDamage(mapId, mob, dmg, out bool died, ownerId)) return;
         ShowTrapHit(mapId, mob, died, ownerId);
     }
 
+    /// <summary>A creature's poison tick lands (the tick's trap-damage pass, at the tick's own place in it), of every poison.
+    /// It never kills: <see cref="MobAiTick.StepStatusBeats"/> cut <paramref name="dmg"/> to leave 1 vita when it queued it,
+    /// and it is cut again here, in the same hold of <c>_lock</c> that subtracts it, because a player's blow, a pet's swing
+    /// or a trap can land in between (<see cref="ApplyPitStrike"/> caps its strike the same way). At 1 vita nothing lands.
+    /// RTK's ticks read the vita as they take it (<c>rtklua/Accepted/Spells/mage/venom.lua:64-68</c>). An armed Sleep or Doze
+    /// bonus never multiplies it (<see cref="TryDamage"/>, poisonTick); the tick wakes the creature as any hit does, and the
+    /// bonus ends with the sleep (<see cref="Mob.Wake"/>). A blow that cannot kill sends nothing from inside the lock.</summary>
+    private void ApplyPoisonTick(ushort mapId, Mob mob, int dmg, uint ownerId)
+    {
+        lock (_lock)
+        {
+            dmg = Math.Min(dmg, mob.Hp - 1);
+            if (dmg <= 0 || !TryDamage(mapId, mob, dmg, out bool died, ownerId, poisonTick: true)) return;
+            Debug.Assert(!died, "a poison tick killed");
+        }
+        ShowTrapHit(mapId, mob, died: false, ownerId);
+    }
+
     /// <summary>What a trap hit that landed shows, outside <c>_lock</c>: the over-head bar, and on a kill the delayed corpse
     /// despawn and the trap owner's exp. <see cref="ApplyTrapDamage"/>'s own steps, shared with
-    /// <see cref="ApplyPitStrike"/>, which no longer drops its hit's <paramref name="died"/>.</summary>
+    /// <see cref="ApplyPoisonTick"/> and with <see cref="ApplyPitStrike"/>, which no longer drops its hit's
+    /// <paramref name="died"/>.</summary>
     private void ShowTrapHit(ushort mapId, Mob mob, bool died, uint ownerId)
     {
         byte pct = died ? (byte)0 : (byte)Math.Clamp(mob.Hp * 100 / Math.Max(1, mob.MaxHp), 1, 100);
@@ -2298,8 +2319,8 @@ public sealed partial class World
     /// and a running one is never replaced. It ticks MaxHp*1% every
     /// 1500ms, the per-tick damage clamped to [1, <paramref name="tickCap"/>]. A tick that would take the last vita is
     /// cut to what leaves 1 (<see cref="MobAiTick.StepStatusBeats"/>), as in RTK but for its poison dart trap, which
-    /// skips that tick. After the cut, an armed Sleep or Doze bonus multiplies the tick and is used up
-    /// (<see cref="TryDamage"/>), so that tick can kill. Returns false if the mob is already venomed (checkIfCast(venoms)).
+    /// skips that tick. An armed Sleep or Doze bonus does not multiply it, and it never kills
+    /// (<see cref="ApplyPoisonTick"/>). Returns false if the mob is already venomed (checkIfCast(venoms)).
     /// <para>How long: a figure drawn from <paramref name="lowFigure"/> to <paramref name="highFigure"/>, both included,
     /// which are RTK's <c>setDuration</c> figures and not clock time. Its creature timer counts them
     /// (<see cref="CreatureTimerMs"/>), so a figure of K seconds lasts 1.5 K seconds here and lands K - 1 ticks, the first
@@ -2835,13 +2856,18 @@ public sealed partial class World
     /// <para><paramref name="raw"/> is the hit's figure UNFLOORED: the product of every term the caller owns (the
     /// creature's armor, a Backstab/Flank reach), not yet rounded. This method multiplies in the creature's own
     /// sleep-family amplifier, floors the product once (at least 1) and then doubles it when
-    /// <paramref name="fromBehind"/> (#363). A whole-number figure (a trap, a poison tick, a pet's swing, a harvest
+    /// <paramref name="fromBehind"/> (#363). A whole-number figure (a trap, a pet's swing, a harvest
     /// swing) passes as it is.</para>
     /// <para><paramref name="minDamage"/> raises the floored figure to at least that much, after the amplifier and
     /// before the rear x2: Shaman's torment's beat, whose script floors its netted blow at 1,000 (RTK
-    /// shamans_torment.lua:71-74, after calculateDamage). 0, the default, changes nothing.</para></summary>
+    /// shamans_torment.lua:71-74, after calculateDamage). 0, the default, changes nothing.</para>
+    /// <para><paramref name="poisonTick"/>: a poison's tick (<see cref="ApplyPoisonTick"/>, the one caller that sets it) is not
+    /// multiplied by the amplifier (the project owner, 2026-12-29, as RTK). RTK's ticks pass sleep 0 to removeHealthExtend
+    /// (rtklua/Accepted/Spells/mage/venom.lua:65, Spells/NPCs/venom.lua:74, Spells/NPCs/burn.lua:59 and
+    /// NPCs/trap/rogue_traps/Spy/toxic_spray.lua:77), whose calculateNetDamage (Mobs/mob.lua:149) then does not multiply; its
+    /// poison dart trap sends the figure as it is (poison_dart_trap.lua, while_cast_1500).</para></summary>
     public bool TryDamage(ushort mapId, Mob mob, double raw, out bool died, uint attackerId = 0, bool fromBehind = false,
-                          int minDamage = 0)
+                          int minDamage = 0, bool poisonTick = false)
     {
         died = false;
         List<GroundItem>? drops = null;
@@ -2861,7 +2887,9 @@ public sealed partial class World
             // own floor and double, so every other hit lands exactly what it did. A Backstab/Flank reach (0.5) stays inside the
             // floor, before the x2, as today: it is in the caller's figure (Session.PlayerSwingRaw), and #363's
             // ruling kept it there. Arithmetic only under the lock: no allocation, no I/O, no other lock.
-            double amp = mob.TakeDamageAmp(Environment.TickCount64);
+            // A poison tick does not take it: one that wakes the creature ends it below (Mob.Wake), one at a creature that is
+            // awake leaves it to the next hit.
+            double amp = poisonTick ? 1.0 : mob.TakeDamageAmp(Environment.TickCount64);
             if (amp > 1.0) raw *= amp;
             int dmg = Combat.FloorOnce(raw);
             if (dmg < minDamage) dmg = minDamage;
@@ -3798,11 +3826,18 @@ public sealed partial class World
 
         // Trap hits + poison ticks queued above (same reasoning as the mob-swing pass: Session-facing
         // broadcasts/exp can't run under the lock).
-        // A Pit trap's strike lands at its own place in the list, capped against the vita its creature has then.
+        // A Pit trap's strike and a poison tick each land at their own place in the list, capped against the vita their
+        // creature has then.
+        int nextTick = 0;
         for (int i = 0; i < q.TrapDamage.Count; i++)
         {
             var td = q.TrapDamage[i];
-            if (pitFigures is not null && pitFigures.TryGetValue(i, out double figure))
+            if (nextTick < q.PoisonTicks.Count && q.PoisonTicks[nextTick] == i)
+            {
+                nextTick++;
+                Try(() => ApplyPoisonTick(td.map, td.mob, td.dmg, td.ownerId), "ApplyPoisonTick (tick)");
+            }
+            else if (pitFigures is not null && pitFigures.TryGetValue(i, out double figure))
                 Try(() => ApplyPitStrike(td.map, td.mob, figure, td.ownerId), "ApplyPitStrike (tick)");
             else
                 Try(() => ApplyTrapDamage(td.map, td.mob, td.dmg, td.ownerId), "ApplyTrapDamage (tick)");
