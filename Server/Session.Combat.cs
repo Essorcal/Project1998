@@ -219,7 +219,7 @@ public sealed partial class Session
             // amplifier (#363, RTK's order). The same shape as the PvP branch below hands the defender's intake.
             var (hit, raw, crit, rear) = PlayerSwingRaw(SwingTarget.Of(wmob), reach);
             if (!hit) return;   // whiff (Combat.RollPlayerSwingRtk) — swing anim already played; no damage/dura/reward, and no text
-            if (_world.TryDamage(_char.Map, wmob, raw, out bool died, _char.Id, fromBehind: rear))
+            if (_world.TryDamage(_char.Map, wmob, raw, out bool died, _char.Id, fromBehind: rear, swing: true))
             {
                 var weapon = _char.Equipment.FirstOrDefault(e => e.Slot == 1);   // EQ_WEAP: deductWeapon(rage) on a landed swing
                 if (weapon is not null) DeductDura(weapon);

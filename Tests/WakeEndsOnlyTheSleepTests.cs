@@ -220,10 +220,10 @@ public sealed class WakeEndsOnlyTheSleepTests
         finally { Remove(GraphicMap, venomLast); Remove(GraphicMap, sleepLast); }
     }
 
-    /// <summary>A sleep trap's hold is a sleep too: on a creature that is also under a cast sleep, the waking hit ends
-    /// both, as before (RTK's sleep trap ends on a hit by its own <c>on_takedamage_while_cast</c>,
-    /// <c>rtklua/Accepted/NPCs/trap/rogue_traps/sleep_trap.lua:48-50</c>). Green on the base; red when the trap's hold
-    /// is filed as one the waking hit keeps.</summary>
+    /// <summary>A sleep trap's hold is a sleep too, and the hit ends it (RTK's sleep trap ends on a hit by its own
+    /// <c>on_takedamage_while_cast</c>, <c>rtklua/Accepted/NPCs/trap/rogue_traps/sleep_trap.lua:48-50</c>); the rest of the
+    /// trap is <see cref="SleepTrapTests"/>. Red when the trap's hold is filed as one the waking hit keeps, or fills no
+    /// slot.</summary>
     [Fact]
     public void ASleepTrapsHoldEndsWithTheWakingHit()
     {
@@ -231,13 +231,11 @@ public sealed class WakeEndsOnlyTheSleepTests
         try
         {
             SpringTrap(PlainMap, mob, "sleep");
-            long trapEnd = mob.FrozenUntil;
-            Sleep(mob, 10_000);
             var before = Read(mob);
             Assert.True(_fx.World.TryDamage(PlainMap, mob, 10, out _, attackerId: 4_000_003));
             var after = Read(mob);
-            Assert.True(trapEnd > before.Now && before.Asleep && !after.Asleep && after.Frozen == 0,
-                        $"trap hold {trapEnd - before.Now} ms, asleep {before.Asleep}; after the hit asleep {after.Asleep}, " +
+            Assert.True(before.Frozen > before.Now && before.Asleep && !after.Asleep && after.Frozen == 0,
+                        $"trap hold {before.Frozen - before.Now} ms, asleep {before.Asleep}; after the hit asleep {after.Asleep}, " +
                         $"held to {(after.Frozen == 0 ? "0" : $"{after.Frozen - after.Now} ms")}");
         }
         finally { Remove(PlainMap, mob); ClearTraps(PlainMap); }

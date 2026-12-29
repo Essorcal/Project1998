@@ -6125,7 +6125,7 @@ public sealed partial class Session
         // sleep-family amplifier, floors once and then doubles a hit from behind (#363).
         var (hit, raw, crit, rear) = PlayerSwingRaw(SwingTarget.Of(mob));
         if (!hit) return;   // whiff (Combat.RollPlayerSwingRtk) — silent, no text
-        if (_world.TryDamage(_char.Map, mob, raw, out bool died, _char.Id, fromBehind: rear))
+        if (_world.TryDamage(_char.Map, mob, raw, out bool died, _char.Id, fromBehind: rear, swing: true))
         {
             var weapon = _char.Equipment.FirstOrDefault(e => e.Slot == 1);
             if (weapon is not null) DeductDura(weapon);

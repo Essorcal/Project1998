@@ -63,10 +63,46 @@ public sealed class Mob
     /// <summary>The slot a sleep fills: the one hold a hit ends (<see cref="Wake"/>).</summary>
     public const string SleepSlot = "sleeps";
 
+    /// <summary>The key a Rogue's Sleep trap fills <see cref="SleepSlot"/> under, and its graphic's: RTK's name for the
+    /// duration (<c>rtklua/Accepted/NPCs/trap/rogue_traps/sleep_trap.lua:32</c>).</summary>
+    public const string SleepTrapKey = "sleep_trap";
+
+    /// <summary>What a Sleep trap's sleep multiplies the waking hit by: RTK's <c>block.sleep = 1.3</c>
+    /// (<c>sleep_trap.lua:38</c>). A swing takes it a second time, after its floor (<c>World.TryDamage</c>).</summary>
+    public const double SleepTrapAmp = 1.3;
+
+    /// <summary>How long a Sleep trap's sleep still makes the next hit harder; 0 = not. Apart from <see cref="DamageAmp"/>,
+    /// which is a cast sleep's, so that neither changes the other's figure or end.</summary>
+    public long SleepTrapAmpUntil { get; internal set; }
+
+    /// <summary>Has a Sleep trap put this creature to sleep? RTK's <c>hasDuration("sleep_trap")</c>.</summary>
+    public bool InSleepTrap(long now) => StatusKey(SleepSlot, now) == SleepTrapKey;
+
+    /// <summary>A Sleep trap puts this creature to sleep until <paramref name="until"/>: the slot, the hold a hit ends, the
+    /// graphic <paramref name="anim"/> every <paramref name="everyMs"/>, and the harder next hit.
+    /// <para>A second trap starts it over, as RTK's <c>cast</c> does (<c>sleep_trap.lua:31-36</c>). Under a running cast
+    /// sleep the trap takes the slot to the later of the two ends, and the cast's own bonus stays armed to its own end
+    /// (<see cref="TakeDamageAmp"/> reads it first); the one graphic goes on under the trap's key, where RTK draws the same
+    /// graphic for each. A creature under a cast sleep takes no step, so only a test reaches that order. Caller holds
+    /// <c>World._lock</c>.</para></summary>
+    public void SleepInTrap(long until, long now, int anim, int everyMs)
+    {
+        long end = until;
+        if (HasStatus(SleepSlot, now))
+        {
+            end = Math.Max(until, Statuses![SleepSlot].Until);
+            EndFxRepeat(Statuses[SleepSlot].Key);
+        }
+        SetStatus(SleepSlot, end, SleepTrapKey);
+        SleepTrapAmpUntil = until;
+        Hold(end, sleep: true);
+        SetFxRepeat(anim, everyMs, end, now, SleepTrapKey);
+    }
+
     /// <summary>The latest end of every hold on this creature that a waking hit does NOT end: a paralysis, a slow, a
-    /// barrier, a trap's hold, the viper stick's proc, Last Stand. <see cref="FrozenUntil"/> is the later of this and
-    /// a running sleep's end. Kept because some of those holds leave no other record (a trap's and the proc's fill no
-    /// slot, Last Stand's is <see cref="LastStandUntil"/>), and a sleep's end can hide all of them in the one field.
+    /// barrier, a Snare or Flash trap's hold, the viper stick's proc, Last Stand. <see cref="FrozenUntil"/> is the later of
+    /// this and a running sleep's end. Kept because some of those holds leave no other record (those traps' and the proc's
+    /// fill no slot, Last Stand's is <see cref="LastStandUntil"/>), and a sleep's end can hide all of them in the one field.
     /// Written only through <see cref="Hold"/>; 0 = never held by anything but a sleep.</summary>
     public long WakeKeepsUntil { get; private set; }
 
@@ -86,13 +122,14 @@ public sealed class Mob
     /// runs), and of its repeating graphics only the sleep's own stops (the slot's spell key). RTK's waking hit
     /// is the sleep's <c>on_takedamage_while_cast</c>, <c>block:setDuration("sleep_mage", 0)</c>, which ends that one
     /// duration (<c>rtklua/Accepted/Spells/mage/sleep.lua:50-52</c>) and whose <c>uncast</c> sets
-    /// <c>block.sleep = 1</c> (<c>:54-58</c>); a paralysis is its own flag, which it leaves.
+    /// <c>block.sleep = 1</c> (<c>:54-58</c>); a paralysis is its own flag, which it leaves. A Sleep trap's sleep ends the
+    /// same way (<c>NPCs/trap/rogue_traps/sleep_trap.lua:48-54</c>).
     /// Caller holds <c>World._lock</c>.</summary>
     public void Wake(long now)
     {
         string key = Statuses is not null && Statuses.TryGetValue(SleepSlot, out var s) ? s.Key : "";
         ClearStatus(SleepSlot);
-        DamageAmp = 0; DamageAmpUntil = 0;
+        DamageAmp = 0; DamageAmpUntil = 0; SleepTrapAmpUntil = 0;
         FrozenUntil = WakeKeepsUntil > now ? WakeKeepsUntil : 0;
         EndFxRepeat(key);
     }
@@ -156,8 +193,8 @@ public sealed class Mob
     /// data uses — "blinds" · "paras" · "sleeps" · "venoms" · "curses" · "minorcurses" · "disheartens" …
     /// <para>Deliberately separate from <see cref="FrozenUntil"/> / <see cref="BlindUntil"/> / <see
     /// cref="PoisonUntil"/>, which are what the AI reads: those are the MECHANIC, this is the EXCLUSIVITY
-    /// bookkeeping, and they can differ (a trap's hold freezes and fills no slot; a paralysis can freeze past the end
-    /// of a sleep's slot). A boss's sleep is cut to 2 s in both.</para>
+    /// bookkeeping, and they can differ (a Snare trap's hold freezes and fills no slot; a paralysis can freeze past the end
+    /// of a sleep's slot). A boss's cast sleep is cut to 2 s in both; a Sleep trap's is not cut.</para>
     /// Null until something is applied — most mobs never carry a status, and this is per-mob on maps that
     /// hold thousands of them.
     /// <para>The slot remembers WHICH SPELL filled it, not just when it lapses, so a refused hold can
@@ -225,12 +262,12 @@ public sealed class Mob
     public long   DamageAmpUntil { get; internal set; }
 
     /// <summary>Consume the amplifier if one is armed: returns the multiplier and clears it, so it applies to
-    /// exactly ONE hit — "the NEXT attack", not every attack for the duration.</summary>
+    /// exactly ONE hit — "the NEXT attack", not every attack for the duration. A cast sleep's own figure while it runs,
+    /// else a Sleep trap's (<see cref="SleepTrapAmp"/>); never both, as RTK's <c>sleep</c> is one number.</summary>
     public double TakeDamageAmp(long now)
     {
-        if (DamageAmp <= 1.0 || DamageAmpUntil <= now) return 1.0;
-        double a = DamageAmp;
-        DamageAmp = 0; DamageAmpUntil = 0;
+        double a = DamageAmp > 1.0 && DamageAmpUntil > now ? DamageAmp : SleepTrapAmpUntil > now ? SleepTrapAmp : 1.0;
+        if (a > 1.0) { DamageAmp = 0; DamageAmpUntil = 0; SleepTrapAmpUntil = 0; }
         return a;
     }
 
@@ -245,8 +282,8 @@ public sealed class Mob
     /// <summary>One running effect's repeating over-head graphic (<see cref="FxRepeats"/>).</summary>
     public sealed class FxRepeat
     {
-        /// <summary>The spell key of the effect it belongs to, so ending that effect early stops this graphic and never
-        /// another's.</summary>
+        /// <summary>The key of the effect it belongs to (its spell's, or a trap's own), so ending that effect early stops
+        /// this graphic and never another's.</summary>
         public string Key = "";
         public int Anim;
         /// <summary>The cadence in ms, kept on average whatever the heartbeat: each replay is timed from when the last
