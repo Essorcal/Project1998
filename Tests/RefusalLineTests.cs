@@ -17,9 +17,11 @@ namespace Tests;
 /// curse, so they say what the others do. The Dishearten family runs the same verb in a slot of its own, which the decision
 /// did not name: its two lines are pinned here as they were.</para>
 ///
-/// <para>Every refused cast is the real 0x0F frame through <c>Session.Receive</c>, at a creature or at a player on the Savage
-/// Arena (3018, a PvP map with no spawns). A refusal comes before the take-hold roll, so none is a matter of luck, and
-/// nothing waits.</para>
+/// <para>A refused cast here is the real 0x0F frame through <c>Session.Receive</c>, at a creature or at a player on the Savage
+/// Arena (3018, a PvP map with no spawns), and the verb refuses before its take-hold roll, so none is a matter of luck. The
+/// one exception is <see cref="ASlotFilledMeanwhileIsRefusedInTheSameLine"/>, which calls the curse's write itself, the step
+/// after the roll; <c>CurseSlotAndArmourTests</c> reaches that refusal through a real cast. Nothing waits, and whatever holds a
+/// slot runs for ten minutes or more, so a stalled machine cannot outlast it.</para>
 /// </summary>
 [Collection("world")]
 public sealed class RefusalLineTests
@@ -38,6 +40,10 @@ public sealed class RefusalLineTests
         typeof(Session).GetField("_actionCount", BindingFlags.Instance | BindingFlags.NonPublic)!;
     private static readonly FieldInfo Buffs =
         typeof(Session).GetField("_buffs", BindingFlags.Instance | BindingFlags.NonPublic)!;
+    private static readonly FieldInfo PoisonUntil =
+        typeof(Session).GetField("_poisonUntil", BindingFlags.Instance | BindingFlags.NonPublic)!;
+    private static readonly MethodInfo PublishBuffs =
+        typeof(Session).GetMethod("PublishBuffTotals", BindingFlags.Instance | BindingFlags.NonPublic)!;
 
     private readonly SessionFixture _fx;
     private static int _serial;
@@ -111,6 +117,7 @@ public sealed class RefusalLineTests
                 Assert.True(i < 40, $"{key} lost its roll 40 times");
                 if (!Cast(caster, target.Id).Lines.Contains("Something went wrong.")) break;
             }
+            target.Lengthen();   // a Venom can roll 6 s on a creature
             string held = target.State();
             Assert.Contains(key, held);
 
@@ -164,11 +171,7 @@ public sealed class RefusalLineTests
             {
                 _fx.World.PlaceTrap(Arena, (ushort)(mob.X + 1), mob.Y, source, 77, Environment.TickCount64 + TenMinutes);
                 _fx.World.UnderWorldLockForTest(() =>
-                {
-                    Assert.True(World.MobMovement.StepToForTest(_fx.World.MobTickContextForTest(Arena), mob, mob.X + 1, mob.Y, 1));
-                    mob.PoisonUntil += TenMinutes;   // a dart's can be as short as 3 s, which a slow machine could outlast
-                    mob.SetStatus("venoms", mob.PoisonUntil, mob.Statuses!["venoms"].Key);
-                });
+                    Assert.True(World.MobMovement.StepToForTest(_fx.World.MobTickContextForTest(Arena), mob, mob.X + 1, mob.Y, 1)));
             }
             else if (source == World.ToxicSprayTrap) target.Pc!.SpringSpyTrap(World.ToxicSprayTrap, 77);
             else
@@ -176,6 +179,7 @@ public sealed class RefusalLineTests
                     MobKey: "refusal_viper", Name: "venom", Effect: "poison", Chance: 1, EveryMs: 0, Range: 1, Amount: 1,
                     Stat: "", Category: "venoms", DurationMs: TenMinutes, Anim: 0, Sound: 0, Say: "", PerTick: 1,
                     TickMinMs: 1000, TickMaxMs: 1000));
+            target.Lengthen();   // a dart's can be 3 s, a Toxic spray's on a player is 40 s
             string held = target.State();
             Assert.Contains("venoms", held);
 
@@ -226,6 +230,29 @@ public sealed class RefusalLineTests
             if (cat == "venoms") Pc!.ReceivePoison(1, TenMinutes, 77, 0, key, key);
             else Pc!.ReceiveCurse(cat == "protections" ? "" : "armor", cat == "protections" ? 0 : 5, TenMinutes, key, key, cat);
             return true;
+        }
+
+        /// <summary>Ten minutes more for everything it carries, for what a real cast or trap laid at its own length.</summary>
+        public void Lengthen()
+        {
+            if (Mob is not null)
+                World.UnderWorldLockForTest(() =>
+                {
+                    if (Mob.PoisonUntil != 0) Mob.PoisonUntil += TenMinutes;
+                    foreach (var (slot, s) in Mob.Statuses!.ToList())
+                        if (s.Until != 0) Mob.SetStatus(slot, s.Until + TenMinutes, s.Key);
+                });
+            else
+                Pc!.WithState(() =>
+                {
+                    if (PoisonUntil.GetValue(Pc) is long until and not 0) PoisonUntil.SetValue(Pc, until + TenMinutes);
+                    foreach (var b in (System.Collections.IEnumerable)Buffs.GetValue(Pc)!)
+                    {
+                        var expires = b.GetType().GetField("Expires")!;
+                        expires.SetValue(b, (long)expires.GetValue(b)! + TenMinutes);
+                    }
+                    PublishBuffs.Invoke(Pc, null);   // the copy another player's cast reads
+                });
         }
 
         public string State()

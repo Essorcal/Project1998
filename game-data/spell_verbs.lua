@@ -34,14 +34,16 @@ function verbs.arch_heal(ctx, row)
   return true
 end
 
--- The refusal line for a blocked exclusivity slot, shared by EVERY verb that has one (arch_buff,
--- arch_targetbuff, arch_debuff, curse, ward) but venom, whose line the engine says (Session.PoisonRefusedMsg).
+-- The refusal line for a blocked exclusivity slot, shared by five verbs: arch_buff, arch_targetbuff, arch_debuff,
+-- curse and ward. Not by every verb a slot can refuse: venom's and blind's lines are the engine's
+-- (Session.PoisonRefusedMsg; Session.BlockedStatusMsg, which makes the choice below for the engine's own checks),
+-- and soften says its two itself.
 -- `already` = the slot is held by THIS VERY SPELL, still running, whoever cast it.
 -- RTK words that case differently from somebody else's spell being in the way -- paralyze.lua answers "You
 -- already cast that spell." off its own `target.paralyzed`, static.lua answers "A more powerful spell is in
 -- effect." off the very same flag -- and the only reason it had to hand-write the choice per script is that a
 -- mob stored one boolean per mechanic, never the identity of whatever set it. Our slots carry the spell key,
--- so the choice is made once, here. The curses slot does not make it: every curse reads "Another spell of this
+-- so the choice is made once for the five, here. The curses slot does not make it: every curse reads "Another spell of this
 -- type is in effect.", its own spell or not (verbs.curse, RTK's line). A protection keeps its own more specific
 -- line: that isn't a same-type collision, it's the target being immune, and it can never be the spell you just cast.
 -- (Declared up here, not next to its first curse/ward caller, because a `local` further down the file would be
