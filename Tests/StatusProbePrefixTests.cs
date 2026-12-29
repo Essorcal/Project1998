@@ -23,6 +23,17 @@ public sealed class StatusProbePrefixTests(SessionFixture fixture) : IClassFixtu
 {
     private static readonly byte[] Request = Encoding.ASCII.GetBytes("GET / HTTP/1.0\r\n\r\n");
 
+    /// <summary>How long one wait may take before the run counts as wedged. A bound on a hang, never a measurement:
+    /// every continuation here, the server's included, needs a thread-pool thread, and on a busy machine whose other
+    /// tests hold them all the runtime can wait a second per pool thread before it adds one. At 5 s a CI runner
+    /// reached it once: that server closed the session, on the peer's close, 5.4 s after it had answered.</summary>
+    private static readonly TimeSpan WedgeBound = TimeSpan.FromSeconds(120);
+
+    /// <summary>What tells a session the handshake watchdog ended from one that ended by itself, on the clock
+    /// <see cref="ProbeConnection"/> starts before the watchdog is armed. The half second is for the timer's own
+    /// granularity.</summary>
+    private static readonly long WatchdogFloorMs = FrameReader.DefaultHandshakeMs - 500;
+
     /// <summary>A proper prefix waits for the rest of GET, then receives one status response and EOF.
     /// Falsified by restoring the old one-read LooksLikeHttp gate in Session's buffered hook.</summary>
     [Fact]
@@ -37,7 +48,7 @@ public sealed class StatusProbePrefixTests(SessionFixture fixture) : IClassFixtu
         await connection.Stream.WriteAsync(Request.AsMemory(3));
         string response = await ReadToEofAsync(connection.Stream);
         connection.ShutdownSend();   // the hook drains to EOF now, so the peer's own close is what ends the session
-        await connection.Run.WaitAsync(TimeSpan.FromSeconds(5));
+        await connection.EndsBeforeTheWatchdogAsync();
 
         AssertStatusResponse(response);
         Assert.Equal(1, Count(response, "HTTP/1.1 200 OK"));
@@ -60,7 +71,7 @@ public sealed class StatusProbePrefixTests(SessionFixture fixture) : IClassFixtu
 
         string response = await ReadToEofAsync(connection.Stream);
         connection.ShutdownSend();
-        await connection.Run.WaitAsync(TimeSpan.FromSeconds(5));
+        await connection.EndsBeforeTheWatchdogAsync();
 
         AssertStatusResponse(response);
         Assert.Equal(1, Count(response, "HTTP/1.1 200 OK"));
@@ -78,7 +89,7 @@ public sealed class StatusProbePrefixTests(SessionFixture fixture) : IClassFixtu
         Assert.False(connection.Run.IsCompleted);
 
         await connection.Stream.WriteAsync(new byte[] { 0xAA });
-        await connection.Run.WaitAsync(TimeSpan.FromSeconds(2));
+        await connection.EndsBeforeTheWatchdogAsync();
         Assert.Equal(string.Empty, await ReadToEofAsync(connection.Stream));
     }
 
@@ -92,7 +103,7 @@ public sealed class StatusProbePrefixTests(SessionFixture fixture) : IClassFixtu
         await connection.Stream.WriteAsync(Request);
         string response = await ReadToEofAsync(connection.Stream);
         connection.ShutdownSend();
-        await connection.Run.WaitAsync(TimeSpan.FromSeconds(5));
+        await connection.EndsBeforeTheWatchdogAsync();
 
         AssertStatusResponse(response);
         Assert.Equal(1, Count(response, "HTTP/1.1 200 OK"));
@@ -106,18 +117,14 @@ public sealed class StatusProbePrefixTests(SessionFixture fixture) : IClassFixtu
     public async Task AnsweredPeerThatNeverClosesIsEndedByTheHandshakeWatchdog()
     {
         using var connection = await OpenSessionAsync();
-        var elapsed = Stopwatch.StartNew();
 
         await connection.Stream.WriteAsync(Encoding.ASCII.GetBytes("GET "));
         string response = await ReadToEofAsync(connection.Stream);   // response, then our FIN — the peer stays open
         AssertStatusResponse(response);
         Assert.False(connection.Run.IsCompleted);
 
-        await connection.Run.WaitAsync(TimeSpan.FromMilliseconds(FrameReader.DefaultHandshakeMs + 5_000));
-        elapsed.Stop();
-
-        Assert.True(elapsed.ElapsedMilliseconds >= FrameReader.DefaultHandshakeMs - 500,
-            $"connection closed after {elapsed.ElapsedMilliseconds}ms, before the handshake watchdog");
+        long ended = await connection.EndedAfterMsAsync();
+        Assert.True(ended >= WatchdogFloorMs, $"connection closed after {ended}ms, before the handshake watchdog");
     }
 
     /// <summary>An incomplete HTTP prefix is held only for the existing handshake budget. Falsified by
@@ -126,17 +133,13 @@ public sealed class StatusProbePrefixTests(SessionFixture fixture) : IClassFixtu
     public async Task IncompleteGetPrefixEndsAtHandshakeWatchdog()
     {
         using var connection = await OpenSessionAsync();
-        var elapsed = Stopwatch.StartNew();
 
         await connection.Stream.WriteAsync(Request.AsMemory(0, 3));
         await Task.Delay(100);
         Assert.False(connection.Run.IsCompleted);
 
-        await connection.Run.WaitAsync(TimeSpan.FromMilliseconds(FrameReader.DefaultHandshakeMs + 5_000));
-        elapsed.Stop();
-
-        Assert.True(elapsed.ElapsedMilliseconds >= FrameReader.DefaultHandshakeMs - 500,
-            $"connection closed after {elapsed.ElapsedMilliseconds}ms, before the handshake watchdog");
+        long ended = await connection.EndedAfterMsAsync();
+        Assert.True(ended >= WatchdogFloorMs, $"connection closed after {ended}ms, before the handshake watchdog");
         Assert.Equal(string.Empty, await ReadToEofAsync(connection.Stream));
     }
 
@@ -154,7 +157,7 @@ public sealed class StatusProbePrefixTests(SessionFixture fixture) : IClassFixtu
             await connect;
 
             var session = new Session(accepted, 2005, fixture.Store, fixture.World);
-            return new ProbeConnection(client, session.RunAsync());
+            return new ProbeConnection(client, session);
         }
         finally
         {
@@ -168,7 +171,7 @@ public sealed class StatusProbePrefixTests(SessionFixture fixture) : IClassFixtu
         var chunk = new byte[1024];
         while (true)
         {
-            int n = await stream.ReadAsync(chunk).AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+            int n = await stream.ReadAsync(chunk).AsTask().WaitAsync(WedgeBound);
             if (n == 0) break;
             response.Write(chunk, 0, n);
         }
@@ -186,19 +189,51 @@ public sealed class StatusProbePrefixTests(SessionFixture fixture) : IClassFixtu
     private static int Count(string haystack, string needle) =>
         (haystack.Length - haystack.Replace(needle, string.Empty).Length) / needle.Length;
 
-    private sealed class ProbeConnection(TcpClient client, Task run) : IDisposable
+    private sealed class ProbeConnection : IDisposable
     {
-        public NetworkStream Stream { get; } = client.GetStream();
-        public Task Run { get; } = run;
+        private readonly TcpClient _client;
+        private readonly Task<long> _endedAfterMs;
+
+        public ProbeConnection(TcpClient client, Session session)
+        {
+            _client = client;
+            Stream = client.GetStream();
+            // Started before the session arms its watchdog and read as the session ends, on the thread that ends it,
+            // so a test thread that gets its turn late cannot move the figure either way.
+            var open = Stopwatch.StartNew();
+            Run = session.RunAsync();
+            _endedAfterMs = Run.ContinueWith(_ => open.ElapsedMilliseconds, CancellationToken.None,
+                                             TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        }
+
+        public NetworkStream Stream { get; }
+        public Task Run { get; }
+
+        /// <summary>Waits for the session to end, and says how long after its opening it did.</summary>
+        public async Task<long> EndedAfterMsAsync()
+        {
+            await Run.WaitAsync(WedgeBound);
+            return await _endedAfterMs;
+        }
+
+        /// <summary>The session ends by itself. The handshake watchdog closes any probe's session in the end, so a hook
+        /// that never noticed the peer's close, or never dropped a broken prefix, would end too, only at the budget:
+        /// ending before it is the fact, and the budget is the server's, which no wait here can lengthen.</summary>
+        public async Task EndsBeforeTheWatchdogAsync()
+        {
+            long ended = await EndedAfterMsAsync();
+            Assert.True(ended < WatchdogFloorMs,
+                $"the session ended after {ended}ms, when the handshake watchdog closes it, not by itself");
+        }
 
         /// <summary>Close the peer's send side, the way a probe that has read its response does. The hook drains
         /// to EOF before the socket closes, so this is what lets an answered session finish promptly.</summary>
         public void ShutdownSend()
         {
-            try { client.Client.Shutdown(SocketShutdown.Send); }
+            try { _client.Client.Shutdown(SocketShutdown.Send); }
             catch (SocketException) { /* already gone */ }
         }
 
-        public void Dispose() => client.Dispose();
+        public void Dispose() => _client.Dispose();
     }
 }
