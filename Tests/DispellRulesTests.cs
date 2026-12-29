@@ -422,19 +422,17 @@ public sealed class DispellRulesTests
         }
     }
 
-    /// <summary>Each of the four, cast on yourself through the real frame with your own id and won, ends your venom
-    /// and the harder next hit a Doze left armed, as well as your buff and fury, the same as at another player.
+    /// <summary>Each of the four, cast on yourself through the real frame with your own id and won, ends your venom,
+    /// your buff and your fury, the same as at another player.
     /// The project owner, 2026-10-11: "Same rules on self". You read "The poison passes." and "You cast X.", nothing that ends
     /// "on you.", and pay 200.
-    /// <para>The Doze is the realistic one a caster can still cast under: a venom tick has woken them ("The pain
-    /// wakes you.", <c>TickPoison</c>), which ends the sleep and leaves the multiplier the Doze armed for its
-    /// length. A caster still asleep cannot cast through the frame at all; the next fact covers that. Against
+    /// <para>A venom tick has woken the caster from a Doze ("The pain wakes you.", <c>TickPoison</c>), which ends the
+    /// harder next hit with the sleep. A caster still asleep cannot cast through the frame at all; the next fact covers that. Against
     /// yourself the rate is at most 95%, so each attempt is a fresh caster and a lost one is put aside.</para>
-    /// <para>Red on db2a48d: the buff and fury go, but you are still poisoned and your next hit is still
-    /// 1.3x.</para></summary>
+    /// <para>Red on db2a48d: the buff and fury go, but you are still poisoned.</para></summary>
     [Theory]
     [MemberData(nameof(DispellFamily))]
-    public void AWonDispellFamilyCastOnYourselfEndsYourVenomAndYourDozesHarderHit(string key)
+    public void AWonDispellFamilyCastOnYourselfEndsYourVenom(string key)
     {
         var sp = Content.SpellByKey(key)!;
         var casters = new List<Session>();
@@ -457,7 +455,6 @@ public sealed class DispellRulesTests
                 var lines = SpellCastSupport.MiniTexts(pOut);
                 Assert.False(p.Poisoned, "a won Dispell on yourself left your venom");
                 Assert.Null(SpellCastSupport.BuffEntry(p, VenomKey));
-                Assert.Equal(1.0, DamageAmp(p));
                 Assert.Equal((1, 0L), SpellCastSupport.Rage(p));
                 Assert.Equal(Mana - Cost, pc.Mp);
                 Assert.Equal(new[] { "The poison passes.", $"You cast {sp.Name}." }, lines);
@@ -542,15 +539,15 @@ public sealed class DispellRulesTests
     }
 
     /// <summary>Bring the venom's next tick forward and run it: <c>TickPoison</c>, the world heartbeat's call, takes
-    /// health and wakes a sleeper as damage does ("The pain wakes you."). The Doze's harder next hit stays armed,
-    /// and the venom keeps running.</summary>
+    /// health and wakes a sleeper as damage does ("The pain wakes you."). The Doze's harder next hit ends with the
+    /// sleep, and the venom keeps running.</summary>
     private static void WakeByVenomTick(Session p)
     {
         p.WithState(() => PoisonNextTickField.SetValue(p, 0L));
         p.TickPoison();
         Assert.False(p.Asleep, "the venom tick did not wake the caster");
         Assert.True(p.Poisoned, "the venom ended on its tick");
-        Assert.Equal(DozeAmp, DamageAmp(p));
+        Assert.Equal(1.0, DamageAmp(p));
     }
 
     /// <summary>The target's effects before a Dispell, as in <c>DispellTargetLockTests</c>: a stat buff, the hold

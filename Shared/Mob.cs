@@ -156,7 +156,8 @@ public sealed class Mob
     /// data uses — "blinds" · "paras" · "sleeps" · "venoms" · "curses" · "minorcurses" · "disheartens" …
     /// <para>Deliberately separate from <see cref="FrozenUntil"/> / <see cref="BlindUntil"/> / <see
     /// cref="PoisonUntil"/>, which are what the AI reads: those are the MECHANIC, this is the EXCLUSIVITY
-    /// bookkeeping, and they can differ (a boss's doze is shortened to 2s but still occupies the slot).</para>
+    /// bookkeeping, and they can differ (a trap's hold freezes and fills no slot; a paralysis can freeze past the end
+    /// of a sleep's slot). A boss's sleep is cut to 2 s in both.</para>
     /// Null until something is applied — most mobs never carry a status, and this is per-mob on maps that
     /// hold thousands of them.
     /// <para>The slot remembers WHICH SPELL filled it, not just when it lapses, so a refused hold can
@@ -214,6 +215,7 @@ public sealed class Mob
     /// <summary>Damage amplifier left by a sleep-family hold: the next attack on this creature is multiplied
     /// by it, and lands the creature awake. A poison tick is not such an attack: it is not multiplied
     /// (<c>World.TryDamage</c>), and when it wakes the creature the amplifier ends with the sleep (<see cref="Wake"/>).
+    /// A sleep that runs out ends it too: it is armed to the sleep's own end at the latest (<c>World.ArmSleepAmp</c>).
     /// NexusAtlas gives Doze 1.3x and Sleep 1.5x ("The next attack upon
     /// the target will do 1.3x the normal damage"). This IS RTK's <c>target.sleep = 1.3</c> and the
     /// <c>sd->sleep != 1.0f</c> guards throughout its C — a float whose default 1.0 doubles as the "not held"

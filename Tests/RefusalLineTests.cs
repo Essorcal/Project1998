@@ -12,7 +12,8 @@ namespace Tests;
 /// cast.", whichever spell holds the slot and whoever cast it. Both used to say "You already cast that spell." when the slot
 /// held the same spell, so a second player's Vex told them they had cast it, and nothing complained. The Dishearten family
 /// did the same until the project owner's later answer that day ("As RTK"): "Another spell of that type is already in
-/// effect.", over a Dishearten or a Bolster, the same spell or not and whoever cast it.
+/// effect.", over a Dishearten or a Bolster, the same spell or not and whoever cast it. A refused Bolster says that line too
+/// (his answer after it, "Build all three", as RTK); it is a ward, so it is in a table of its own.
 ///
 /// <para>RTK's lines were read spell by spell (<see cref="Refusals"/>; paths under <c>rtklua/Accepted/Spells/</c>). Hindrance
 /// and Ju Jak Curse word theirs "Another spell of that type is already in effect."; the project owner's words cover every
@@ -208,6 +209,93 @@ public sealed class RefusalLineTests
             caster.S.WithState(() => ctx.applyCurse(Content.SpellParams[key]["category"], "armor", 6, 18_000));
             Assert.Equal(line, string.Join(" | ", SpellCastSupport.MiniTexts(caster.Out)));
             Assert.Equal(held, target.State());
+        });
+
+    /// <summary>The eight Bolsters, and where each RTK script refuses, over a Dishearten and over a Bolster.</summary>
+    private static readonly Dictionary<string, string> Bolsters = new()
+    {
+        ["bolster_poet"]           = "poet/bolster.lua:20-27",
+        ["dark_armor_poet"]        = "poet/bolster.lua:77-84",
+        ["life_armor_poet"]        = "poet/bolster.lua:134-141",
+        ["armor_of_elements_poet"] = "poet/bolster.lua:191-198",
+        ["ensure_poet"]            = "no RTK script",
+        ["spirit_shield_poet"]     = "no RTK script",
+        ["soul_guard_poet"]        = "no RTK script",
+        ["rock_blessing_poet"]     = "no RTK script",
+    };
+
+    public static TheoryData<string, bool> BolsterCasts
+    {
+        get
+        {
+            var data = new TheoryData<string, bool>();
+            foreach (string key in Bolsters.Keys) { data.Add(key, false); data.Add(key, true); }
+            return data;
+        }
+    }
+
+    /// <summary>A Bolster over every Bolster, itself included, and over every Dishearten, on another player and on yourself: RTK's
+    /// one line, for free, and the target as it was. Red with the wards' own lines ("You already cast that spell.", "Another
+    /// spell of this type is in effect.").</summary>
+    [Theory]
+    [MemberData(nameof(BolsterCasts))]
+    public void EveryBolsterIsRefusedInOneLine(string key, bool onYourself)
+    {
+        string[] InSlot(string slot) => Content.SpellParams.Where(kv => kv.Value.GetValueOrDefault("category", "") == slot)
+                                                           .Select(kv => kv.Key).Order().ToArray();
+        Assert.Equal(Bolsters.Keys.Order(), InSlot("bolsters"));
+        foreach (string holder in InSlot("bolsters").Concat(InSlot("disheartens")))
+            Scene(key, true, (caster, other) =>
+            {
+                var target = onYourself ? new Target(_fx.World, null, caster.S) : other;
+                Assert.True(target.Put(holder));
+                string held = target.State();
+                var cast = Cast(caster, target.Id);
+                Assert.True(string.Join(" | ", cast.Lines) == DisheartenLine && cast.Spent == 0 && target.State() == held,
+                            $"{key} ({Bolsters[key]}) under {holder}: [{string.Join(" | ", cast.Lines)}], spent {cast.Spent}, " +
+                            $"[{held}] then [{target.State()}]");
+            });
+    }
+
+    /// <summary>Player A's Bolster lands. A casts it again, and player B casts the same one: each reads the one line and pays
+    /// nothing. Red with the wards' own lines: "You already cast that spell." to both.</summary>
+    [Theory]
+    [InlineData("bolster_poet", false)]
+    [InlineData("bolster_poet", true)]
+    [InlineData("ensure_poet", false)]
+    [InlineData("ensure_poet", true)]
+    public void ABolsterIsRefusedAlikeForItsCasterAndForAnother(string key, bool onYourself) =>
+        Scene(key, true, (caster, other) =>
+        {
+            var target = onYourself ? new Target(_fx.World, null, caster.S) : other;
+            Cast(caster, target.Id);
+            target.Lengthen();   // 37 s
+            string held = target.State();
+            Assert.Contains(key, held);
+            var second = Player("Second", X, Y + 1, key);
+            try
+            {
+                foreach (var who in new[] { caster, second })
+                {
+                    var cast = Cast(who, target.Id);
+                    Assert.Equal((DisheartenLine, 0), (string.Join(" | ", cast.Lines), cast.Spent));
+                }
+                Assert.Equal(held, target.State());
+            }
+            finally { _fx.World.LeaveMap(second.Item1, Arena); }
+        });
+
+    /// <summary>The decision names the Bolsters alone: a Harden Armor still tells its own spell from another of its slot. Red with
+    /// the Bolsters' line given to every ward.</summary>
+    [Theory]
+    [InlineData("harden_armor_mage", "You already cast that spell.")]
+    [InlineData("thicken_skin_mage", CurseLine)]
+    public void AHardenArmorKeepsItsTwoLines(string holder, string line) =>
+        Scene("harden_armor_mage", true, (caster, target) =>
+        {
+            Assert.True(target.Put(holder));
+            var cast = Cast(caster, target.Id);
+            Assert.Equal((line, 0), (string.Join(" | ", cast.Lines), cast.Spent));
         });
 
     // ===== helpers =======================================================================================

@@ -80,8 +80,8 @@ public sealed class SleptCreaturePoisonTickTests
         Assert.Equal((true, 1, true, amp), (mob.Alive, mob.Hp, Asleep(mob), mob.DamageAmp));
     });
 
-    /// <summary>A bonus on a creature that is not asleep is not the tick's to end: it stays for the next real hit. (A boss's
-    /// sleep is cut to 2 s and its bonus is not, <c>Session.LuaHoldTarget</c>.) Red with the tick landed by
+    /// <summary>A bonus on a creature that is not asleep is not the tick's to end: it stays for the next real hit. (No cast
+    /// leaves one now: a bonus ends with its sleep, <c>World.ArmSleepAmp</c>.) Red with the tick landed by
     /// <c>ApplyTrapDamage</c>, which takes it.</summary>
     [Fact]
     public void ABonusOnAWakingCreatureStaysForTheNextRealHit() => With(Vita, (owner, mob) =>

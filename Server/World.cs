@@ -2095,6 +2095,22 @@ public sealed partial class World
         }
     }
 
+    /// <summary>Arm the harder next hit of the sleep that now holds this creature, to end with that sleep at the latest: a
+    /// boss's is cut to 2 s (<c>Session.LuaHoldTarget</c>), and the bonus used to outlast it by the rest of the spell's 8 or
+    /// 10 s (the project owner, 2026-12-29, as RTK). RTK cuts the one duration that is both, whose <c>uncast</c> sets
+    /// <c>sleep = 1</c> (<c>rtklua/Accepted/Spells/mage/sleep.lua:23-24</c>, <c>:54-58</c>; <c>doze.lua:30-31</c>,
+    /// <c>:65-67</c>). The sleep and this are two sections of <c>_lock</c>, so the end is read off the sleep's own slot; a
+    /// creature already woken in between gets no bonus.</summary>
+    public void ArmSleepAmp(Mob mob, double mult, int durMs)
+    {
+        lock (_lock)
+        {
+            if (!mob.HasStatus(Mob.SleepSlot, Environment.TickCount64)) return;
+            ArmDamageAmp(mob, mult, durMs);
+            mob.DamageAmpUntil = Math.Min(mob.DamageAmpUntil, mob.Statuses![Mob.SleepSlot].Until);
+        }
+    }
+
     /// <summary>Heal a living mob, capped at its maximum HP.</summary>
     public bool HealMob(Mob mob, int amount)
     {

@@ -44,8 +44,8 @@ end
 -- effect." off the very same flag -- and the only reason it had to hand-write the choice per script is that a
 -- mob stored one boolean per mechanic, never the identity of whatever set it. Our slots carry the spell key,
 -- so the choice is made once, here, for the four that make it. verbs.curse does not (it passes no `already`): every curse
--- reads "Another spell of this type is in effect.", its own spell or not, and the Dishearten family has a line of its own
--- (curseBlockMsg). A protection keeps its own more specific
+-- reads "Another spell of this type is in effect.", its own spell or not. The Dishearten family and the Bolsters have a
+-- line of their own (OF_THAT_TYPE). A protection keeps its own more specific
 -- line: that isn't a same-type collision, it's the target being immune, and it can never be the spell you just cast.
 -- (Declared up here, not next to its first curse/ward caller, because a `local` further down the file would be
 -- invisible to arch_buff/arch_debuff above it.)
@@ -258,7 +258,7 @@ function verbs.arch_debuff(ctx, row)
   local every = ctx.targetKind == "mob" and d.mobRepeatMs or d.repeatMs
   if not ctx:holdTarget(d.cat, dur, d.hold, d.blind, every) then return false end
   local amp = AMP_BY_SPELL[ctx.spellKey] or d.amp
-  if amp > 1.0 then ctx:amplify(amp, dur) end   -- the next hit on them lands harder, then the hold breaks
+  if amp > 1.0 then ctx:amplify(amp, dur) end   -- the next hit on them lands harder, then the hold breaks; it ends with the hold
   ctx:debitMana(ctx.mana)
   return true
 end
@@ -944,12 +944,15 @@ local CURSE_BEAT_ANIM = {
 }
 local CURSE_BEAT_MS = 1500   -- RTK's creature-timer beat, as CURSE_AROUND_BEAT_MS and CREATURE_BEAT_MS
 
+-- The refusal line RTK gives the Dishearten family and the Bolsters, whichever of the two is in the way and whoever cast it.
+local OF_THAT_TYPE = "Another spell of that type is already in effect."
+
 -- What a refused curse says: `category` is the curse's own, `by` what is in its way. The Dishearten family has one line for a
 -- Bolster and for a Dishearten in the way, whichever it is and whoever cast it (the project owner, 2026-12-29, "As RTK";
 -- poet/dishearten.lua:24-31, :90-97, :156-163, :222-229; deteriorate_poet has no script and takes the family's line).
 -- Session.DisheartenRefusedMsg is the same line for the engine's own refusal.
 local function curseBlockMsg(category, by)
-  if category == "disheartens" and by ~= "protections" then return "Another spell of that type is already in effect." end
+  if category == "disheartens" and by ~= "protections" then return OF_THAT_TYPE end
   return blockMsg(by)
 end
 
@@ -972,6 +975,9 @@ end
 -- convention). Protections (hoche family) carry NO stat (amount 0) — they exist only to occupy the 'protections'
 -- slot so curses bounce off. Same _buffs storage + category exclusivity as curse, so a warded ally shows up when
 -- an enemy's curse checks hasStatus. category -> self vs ally target and any cooldown are RTK constants (below).
+-- A refused Bolster says OF_THAT_TYPE over a Dishearten or a Bolster, the same spell or not (the project owner, 2026-12-29, as
+-- RTK; poet/bolster.lua:20-27, :77-84, :134-141, :191-198). Ensure and its three versions have no RTK script; they share
+-- the slot and take its line.
 local WARD_SELF     = { protections = true }        -- hoche/immunity/... are self-cast (no target arg)
 local WARD_COOLDOWN = { protections = 180000 }      -- RTK setAether("hoche_warrior", 180000)
 function verbs.ward(ctx, row)
@@ -981,7 +987,10 @@ function verbs.ward(ctx, row)
   if not ctx:enoughMana(mana) then return false end
   if not ctx:wardTarget(WARD_SELF[row.category] and "self" or "ally") then return false end
   local by = blockedBy(function(c) return ctx:wardHasStatus(c) end, row.category)
-  if by then ctx:say(blockMsg(by, ctx:wardAlreadyCast())); return false end
+  if by then
+    ctx:say(row.category == "bolsters" and OF_THAT_TYPE or blockMsg(by, ctx:wardAlreadyCast()))
+    return false
+  end
   ctx:debitMana(mana)
   ctx:applyWard(row.category, row.stat or "", math.floor(tonumber(row.amount) or 0), row.duration or 60000)
   if cd then ctx:setCooldown(ctx.spellKey, cd) end
