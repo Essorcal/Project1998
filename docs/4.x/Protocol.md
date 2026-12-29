@@ -4194,9 +4194,12 @@ lives in `Server/Combat.cs` so both attack directions use one verified implement
     damage-over-time (`Mob.PoisonUntil`/`PoisonNextTick`/`PoisonTickDam`/`PoisonOwnerId`, new fields on
     `Shared.Mob`), ticking every 1500ms inside `World.Tick` for 1% of max HP (capped [1,1000]), with graphic 1
     over the creature on each tick, for RTK's 1 + random(1500, 30000) as its creature timer counts it
-    (`World.CreatureTimerMs`, 1.5 s for each 1,000: 3 to 46.5 s, #446) — and, matching
-    RTK exactly, a tick is skipped rather than allowed to land the kill (poison alone can never finish a
-    mob off). **`spot_traps` (the trap-reveal spell) turned out to be a DOG/companion-pet spell**
+    (`World.CreatureTimerMs`, 1.5 s for each 1,000: 3 to 46.5 s, #446). A tick that
+    would take the last vita is cut to what leaves 1, for every poison on a creature
+    (`World.MobAiTick.StepStatusBeats`), as RTK's mage, weapon, Toxic spray and Burn poisons do; RTK's poison
+    dart trap skips that tick (`poison_dart_trap.lua`, `while_cast_1500`), so the trap differs from RTK there.
+    After the cut, an armed Sleep or Doze bonus multiplies the tick and is used up, so that tick can kill.
+    **`spot_traps` (the trap-reveal spell) turned out to be a DOG/companion-pet spell**
     (`Spells.csv` `SplPthId=99`, `rtklua/Accepted/Spells/dog/spot_traps.lua`) that a player character never
     learns directly — out of scope here, not silently dropped; revisit only if pets ever cast their own
     spells.
@@ -5016,10 +5019,14 @@ Ported rules (`Session.TryStartTrade` / `Session.Exchange.cs`):
 - **Two completely full bags cannot swap,** as in RTK, where the first item offered to a full bag is refused
   (`pc_isinvenspace`, `pc.c:1199`). When neither bag has a free slot, the exchange completes only if RTK would have
   let every item into the window in some order: the first must top up a part-full stack, and a stack that leaves whole
-  frees the slot that lets the other side offer. Three differences remain. RTK refuses at the offer, so what goes in
+  frees the slot that lets the other side offer. Differences remain. RTK refuses at the offer, so what goes in
   depends on the order the players use; here the order never matters. RTK looks for a place for one of the item, and
   what does not fit at the end falls on the floor; here all of it must fit. And with a free slot in either bag, two
-  players who each hold all they may carry of one item can swap some of it; RTK refuses the first offer of it.
+  players who each hold all they may carry of one item can swap some of it; RTK refuses the first offer of it. RTK
+  counts a worn item towards the carry cap; here only the bag counts. RTK keeps stacks of different owners apart
+  (`pc_isinvenspace`, and `pc_isinvenitemspace`, `pc.c:1262`); here goods top up any part-full stack of the same
+  item and custom name, whoever owns it. And RTK tells a player who confirms short of the gold *"You do not have
+  that amount."*, and only the other *"Exchange cancelled."* (`clif.c:14738-14740`); here both read the latter.
 - Finalizing (both sides confirm) moves gold and items in one `FinalizeTrade` call and closes both windows
   with the sub-5 `extra=0` half of the latch, carrying RTK's literal closing line, *"You exchanged, and gave
   away ownership of the items."*

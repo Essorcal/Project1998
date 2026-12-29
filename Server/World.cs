@@ -2287,7 +2287,7 @@ public sealed partial class World
     }
 
     /// <summary>The spell key holding <paramref name="category"/>'s slot on this mob right now, or "" if it is
-    /// free. Lets a blocked cast say whether it bounced off ITS OWN running spell or somebody else's.</summary>
+    /// free. Lets a blocked cast say whether it bounced off the SAME spell, whoever cast it, or another.</summary>
     public string MobStatusKey(Mob mob, string category)
     {
         lock (_lock) return mob.StatusKey(category, Environment.TickCount64);
@@ -2297,8 +2297,10 @@ public sealed partial class World
     /// weapon (RTK mage venom.lua family), the Rogue poison-dart trap (<see cref="TriggerTrapLocked"/>'s "poison" case) and
     /// Toxic spray (<see cref="SpringSpyTrapLocked"/>). So a poison and its "venoms" slot always start and end together,
     /// and a running one is never replaced. It ticks MaxHp*1% every
-    /// 1500ms, the per-tick damage clamped to [1, <paramref name="tickCap"/>] so it can never itself land the
-    /// killing blow (World.Tick only ticks while Hp > the tick amount). Returns false if the mob is already venomed (checkIfCast(venoms)).
+    /// 1500ms, the per-tick damage clamped to [1, <paramref name="tickCap"/>]. A tick that would take the last vita is
+    /// cut to what leaves 1 (<see cref="MobAiTick.StepStatusBeats"/>), as in RTK but for its poison dart trap, which
+    /// skips that tick. After the cut, an armed Sleep or Doze bonus multiplies the tick and is used up
+    /// (<see cref="TryDamage"/>), so that tick can kill. Returns false if the mob is already venomed (checkIfCast(venoms)).
     /// <para>How long: a figure drawn from <paramref name="lowFigure"/> to <paramref name="highFigure"/>, both included,
     /// which are RTK's <c>setDuration</c> figures and not clock time. Its creature timer counts them
     /// (<see cref="CreatureTimerMs"/>), so a figure of K seconds lasts 1.5 K seconds here and lands K - 1 ticks, the first

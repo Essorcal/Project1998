@@ -693,8 +693,8 @@ public sealed partial class Session
     /// monitor go before its box. An item handed to an NPC pays none. Of the floor triggers only the newbie coordinate
     /// lesson pays, and it opens no box. A map change sends no box. A spell or item verb holds the gate from its first
     /// line to its last, and the only one that pays and then speaks (Reveal fate) runs in a reply. What that leaves
-    /// open is a level-up from elsewhere (a pet's kill) just as one of them waits at a busy gate: the briefing can go
-    /// out first and be covered, and the tutor then gives it.</para></summary>
+    /// open is a briefing that comes due (a level-up from a pet's kill), or is already waiting, just as one of them
+    /// waits at a busy gate: it can go out first and be covered, and the tutor then gives it.</para></summary>
     private int _conversationStep;
 
     /// <summary>How long after a box was sent a step stops being one the player may have made before it reached

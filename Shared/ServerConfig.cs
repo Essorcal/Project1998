@@ -309,7 +309,10 @@ public sealed class ServerConfig
         public static readonly IntKnob AutoSaveMs = new(
             "P1998_AUTOSAVE_MS", ConfigArea.Session, 15_000,
             "Ceiling on how often a dirty character is flushed to the store, and so on worst-case data loss in " +
-            "a hard crash. The session's own read loop and World's idle sweep both use this one cadence.",
+            "a hard crash. The session's own read loop and World's idle sweep both use this one cadence. The " +
+            "exception is a running spell wait with nothing else to save: what is left of it is saved about once " +
+            "a minute, or once an interval where this is above 60000, and a hard crash sets the wait back by up " +
+            "to that much.",
             min: 1);
         public static readonly BoolKnob CastQueue = new(
             "P1998_CAST_QUEUE", ConfigArea.Session, true,
