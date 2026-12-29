@@ -544,8 +544,7 @@ public sealed partial class World
 
     // Effects raised from inside the lock (a boss shrugging off a killing blow, say) and flushed by the next
     // Tick — TryDamage can't broadcast where it stands, and its callers only know how to draw the damage.
-    // `plain` marks a graphic that is no spell's, which a viewer with Magic Effect off is still sent.
-    private readonly List<(ushort map, uint id, ushort x, ushort y, int anim, int sound, bool plain)> _deferredFx = new();
+    private readonly List<(ushort map, uint id, ushort x, ushort y, int anim, int sound)> _deferredFx = new();
     // Sprung traps whose spot-traps MARKER still has to be rubbed out on every client that revealed it (RTK
     // removeTrapItem, called by every trap NPC right before it deletes itself). Filled from inside the tick's
     // _lock by TriggerTrapLocked, flushed with _deferredFx once the lock is released — the clear is socket I/O.
@@ -1295,7 +1294,7 @@ public sealed partial class World
                 // with the damage or without (:52-64).
                 if (!PoisonMob(mob, PoisonDartTickCap, PoisonDartLowFigure, PoisonDartHighFigure, trap.OwnerId,
                                fxAnim: PoisonDartBeatAnim, spellKey: PoisonDartKey)) break;
-                _deferredFx.Add((mapId, mob.Id, mob.X, mob.Y, PoisonDartAnim, 0, false));
+                _deferredFx.Add((mapId, mob.Id, mob.X, mob.Y, PoisonDartAnim, 0));
                 break;
             case "bladestorm":
             {
@@ -1359,7 +1358,7 @@ public sealed partial class World
     private void SpringGoodEarthLocked(ushort mapId, Mob mob)
     {
         Debug.Assert(Monitor.IsEntered(_lock));
-        _deferredFx.Add((mapId, mob.Id, mob.X, mob.Y, GoodEarthTrapAnim, 0, false));
+        _deferredFx.Add((mapId, mob.Id, mob.X, mob.Y, GoodEarthTrapAnim, 0));
     }
 
     // ---- Ranger's Pit trap (RTK NPCs/trap/rogue_traps/Ranger/pit_trap.lua, set by Spells/Subpaths/Ranger/pit_trap.lua) ----
@@ -1429,7 +1428,7 @@ public sealed partial class World
                 damageQueue.Add((mapId, mob, dmg, trap.OwnerId));
             }
         }
-        _deferredFx.Add((mapId, mob.Id, mob.X, mob.Y, PitTrapAnim, 0, false));
+        _deferredFx.Add((mapId, mob.Id, mob.X, mob.Y, PitTrapAnim, 0));
     }
 
     /// <summary>A creature's Pit trap strike lands (the tick's trap-damage pass, at the strike's own place in it; #423's
@@ -1515,7 +1514,7 @@ public sealed partial class World
             {
                 if (!PoisonMob(mob, ToxicSprayTickCap, ToxicSprayMobFigure, ToxicSprayMobFigure, trap.OwnerId,
                                flatTick: ToxicSprayTick(mob.MaxHp), fxAnim: SpyTrapCastAnim, spellKey: ToxicSprayTrap)) return;
-                _deferredFx.Add((mapId, mob.Id, mob.X, mob.Y, SpyTrapCastAnim, 0, false));
+                _deferredFx.Add((mapId, mob.Id, mob.X, mob.Y, SpyTrapCastAnim, 0));
                 return;
             }
             case TripwireTrap:
@@ -1523,7 +1522,7 @@ public sealed partial class World
                 if (MobHasStatus(mob, "curses") || MobHasStatus(mob, "minorcurses") || MobHasStatus(mob, "protections")) return;
                 int ms = CreatureTimerMs(TripwireFigure);
                 if (!ApplyMobCurse(mob, "curses", "armor", TripwireArmor, ms, TripwireTrap, TripwireBeatAnim, CreatureBeatMs)) return;
-                _deferredFx.Add((mapId, mob.Id, mob.X, mob.Y, SpyTrapCastAnim, 0, false));
+                _deferredFx.Add((mapId, mob.Id, mob.X, mob.Y, SpyTrapCastAnim, 0));
                 return;
             }
             case SmokeScreenTrap:
@@ -2894,13 +2893,13 @@ public sealed partial class World
                     mob.LastStandUntil = Environment.TickCount64 + boss.LastStandMs;
                     mob.Hold(mob.LastStandUntil);
                     EndCursesLocked(mob);   // RTK mob:removeDuras(curses): each ends fully, armour and graphic
-                    _deferredFx.Add((mapId, mob.Id, mob.X, mob.Y, LastStandAnim, boss.Sound, false));
+                    _deferredFx.Add((mapId, mob.Id, mob.X, mob.Y, LastStandAnim, boss.Sound));
                 }
 
                 if (saved)
                 {
                     mob.Hp = Math.Min(mob.MaxHp, mob.Hp + boss.HealAmount);
-                    if (!lastStand) _deferredFx.Add((mapId, mob.Id, mob.X, mob.Y, boss.Anim, boss.Sound, false));
+                    if (!lastStand) _deferredFx.Add((mapId, mob.Id, mob.X, mob.Y, boss.Anim, boss.Sound));
                 }
             }
 
@@ -3705,13 +3704,13 @@ public sealed partial class World
         }
 
         // …and anything raised from inside TryDamage, which has no way to send where it stands.
-        List<(ushort map, uint id, ushort x, ushort y, int anim, int sound, bool plain)> deferred;
+        List<(ushort map, uint id, ushort x, ushort y, int anim, int sound)> deferred;
         List<(string key, string hook, ushort map, Mob mob, Session? actor)> hooks;
         List<(ushort map, uint trapId)> trapClears;
         Dictionary<int, double>? pitFigures = null;
         lock (_lock)
         {
-            deferred = new List<(ushort, uint, ushort, ushort, int, int, bool)>(_deferredFx); _deferredFx.Clear();
+            deferred = new List<(ushort, uint, ushort, ushort, int, int)>(_deferredFx); _deferredFx.Clear();
             hooks = new List<(string, string, ushort, Mob, Session?)>(_hooks); _hooks.Clear();
             trapClears = new List<(ushort, uint)>(_deferredTrapClears); _deferredTrapClears.Clear();
             if (_pitStrikeFigures.TryGetValue(q.TrapDamage, out var figures))
@@ -3727,8 +3726,7 @@ public sealed partial class World
             // The tile was captured when the effect was queued, not looked up now — the mob that raised it may
             // already be dead and off the map by the time this flushes, and a death effect still has to be seen
             // and heard from where the body fell.
-            if (fx.anim  > 0) BroadcastWideArea(fx.map, fx.x, fx.y,
-                                                p => { if (fx.plain) p.PlainEffectOver(fx.id, fx.anim); else p.EffectOver(fx.id, fx.anim); });
+            if (fx.anim  > 0) BroadcastWideArea(fx.map, fx.x, fx.y, p => p.EffectOver(fx.id, fx.anim));
             if (fx.sound > 0) BroadcastSameArea(fx.map, fx.x, fx.y, p => p.SoundAt(fx.sound, fx.id));
         }
         MarkPhase(PhFx);

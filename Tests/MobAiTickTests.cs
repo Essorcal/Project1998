@@ -189,7 +189,9 @@ public class MobAiTickTests
         // Inside the FX box the melt broadcasts over the lava tile (World.FxHalfW/FxHalfH, 19x17 either side
         // of (29,14)) and nowhere near the four tiles the wander step chooses between.
         var (watcher, outbound) = _fx.Player("MeltWatcher", KoguryoMap, x: 25, y: 12);
-        // The melt is no spell's graphic, so Magic Effect off does not hide it (MagicEffectOptionTests has those it does).
+        // A viewer with Magic Effect off is sent all of it but the graphic (the project owner, 2026-12-29, "As RTK"): the
+        // script's sendAnimation (ice_beast.lua:29) asks each viewer's option in clif_sendanimation (rtk/src/map/clif.c:8717).
+        // MagicEffectOptionTests has the other graphics.
         var (noMagic, noMagicOut, _) = _fx.PlayerWith("MeltNoMagic", c => c.SettingFlags &= ~Character.SettingBit(5),
                                                       KoguryoMap, x: 25, y: 13);
         var beast = new Mob(_fx.World.AllocateMobId(), 1, 29, 13, "Ice Beast", 100)
@@ -226,13 +228,15 @@ public class MobAiTickTests
 
             outbound.Clear(); noMagicOut.Clear();
             _fx.World.FlushTickForTest(q);
-            foreach (var seen in new[] { outbound, noMagicOut })
-            {
-                var overTheBeast = seen.BodiesOf(0x29)
-                                       .Where(b => BinaryPrimitives.ReadUInt32BigEndian(b) == beast.Id)
-                                       .ToList();
-                Assert.Equal(5, Assert.Single(overTheBeast)[4]);   // IceBeastMeltAnim, EfxWireOffset 0
-            }
+            // The melt's graphic and then the killing blow's empty bar; with the option off, the bar alone.
+            Assert.Equal(new[] { "29:05", "13:00" }, OverTheBeast(outbound));   // IceBeastMeltAnim (EfxWireOffset 0), 0%
+            Assert.Equal(new[] { "13:00" }, OverTheBeast(noMagicOut));
+            Assert.False(beast.Alive);
+
+            string[] OverTheBeast(RecordingOutbound seen) => seen.Frames
+                .Select(f => { TkPacket.TryParse(f, out var p, out _); return (p.Opcode, Body: TkCrypt.Crypt(p.Body, p.Increment, TkCrypt.LoginKey)); })
+                .Where(f => f.Opcode is ServerOp.Effect or ServerOp.Damage && BinaryPrimitives.ReadUInt32BigEndian(f.Body) == beast.Id)
+                .Select(f => $"{f.Opcode:x2}:{(f.Opcode == ServerOp.Effect ? f.Body[4] : f.Body[5]):x2}").ToArray();
         }
         finally
         {

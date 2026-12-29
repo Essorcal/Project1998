@@ -68,7 +68,7 @@ public sealed class DartTrapPoisonTests
 
     /// <summary>A dart trap that poisons a creature draws graphic 11 over it once, with no sound, to whoever is near with Magic
     /// Effect on, a player well past the sound's reach included (the route of the other traps' graphics). Red without the
-    /// graphic: nothing; red with it sent as no spell's: the viewer with the option off sees it.</summary>
+    /// graphic: nothing; red with <c>Session.EffectOver</c> not asking the option: the viewer with it off sees it.</summary>
     [Fact]
     public void ItsGraphicIsDrawnOnceWhereItPoisons() => Scene((mob, _, seen, unseen) =>
     {

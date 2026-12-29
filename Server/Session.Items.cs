@@ -1854,8 +1854,8 @@ public sealed partial class Session
         if (it is null || it.ItemId != def.Id) return false;
         if (!TakeItem(BlessedByTheStars.Offering, 1)) return false;
 
-        SendEffect(_char.Id, BlessedByTheStars.CloudEffect);
-        SendEffect(_char.Id, BlessedByTheStars.SwirlEffect);
+        EffectOver(_char.Id, BlessedByTheStars.CloudEffect);
+        EffectOver(_char.Id, BlessedByTheStars.SwirlEffect);
         SendMiniText("Energy from the stars fills your body.");
         SendMiniText("The white amber is absorbed in a flash of light.");
         AddLegend($"Was blessed by the stars ({Character.GameDate})", ArmorQuest.BlessedLegend,

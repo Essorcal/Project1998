@@ -775,7 +775,7 @@ public sealed partial class Session
 
         _char.Karma = value;
         if (_enteredWorld) StoreSave();
-        SendEffect(_char.Id, Karma.Effect);        // the same sparkle a real karma change plays
+        EffectOver(_char.Id, Karma.Effect);        // the same sparkle a real karma change plays
         Reply($"karma set to {_char.Karma:0.###} ({Karma.LevelName(_char.Karma)}).");
         Log.Info($"   -> KARMA set to {_char.Karma:0.###} ({Karma.LevelName(_char.Karma)}) by '{_char.Name}'");
     }
