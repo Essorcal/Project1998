@@ -13,8 +13,8 @@ namespace Tests;
 /// spells.").
 ///
 /// <para>RTK's <c>flushDuration()</c> with no argument ends every duration whose spell has dispel level 0 or less and runs
-/// its uncast (<c>rtk/src/map/sl.c:6441-6496</c>, the test at <c>:6457</c>, the uncast at <c>:6489-6494</c>); a form's uncast
-/// gives the real look back (<c>rtklua/Accepted/Spells/mage/beast.lua:39-44</c>). Every form spell is level 0
+/// its uncast (<c>rtk/src/map/sl.c:6441-6496</c>, the test at <c>:6457</c>, the uncast at <c>:6491-6496</c>); a form's uncast
+/// gives the real look back (<c>rtklua/Accepted/Spells/mage/beast.lua:37-42</c>). Every form spell is level 0
 /// (<c>Spells.csv</c>, SplDispel). Before, only a disguise spell's form (Costume, Mimic, Forest cover) ended: a Dispell took
 /// Beast's line out of the buff box and left the player a tiger to everyone, silently.</para>
 ///
@@ -88,7 +88,7 @@ public sealed class DispellFormTests
     /// plays when its time runs out and nothing more: the "time" rows run the world's heartbeat over a lapsed form and expect
     /// the same frames. The buff box has no line for it, and the row saved afterwards holds nothing of it, where the row saved
     /// before did. The wearer reads only the caster's line, and Costume's own wait runs on (RTK's flush leaves the aether,
-    /// <c>sl.c:6485-6487</c>). Red on 800835e for every form but Costume, by all three casts; the "time" rows and Costume are
+    /// <c>sl.c:6487-6489</c>). Red on 800835e for every form but Costume, by all three casts; the "time" rows and Costume are
     /// green before and after.</summary>
     [Theory]
     [MemberData(nameof(FormsByRoute))]

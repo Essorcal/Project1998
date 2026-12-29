@@ -6692,7 +6692,7 @@ public sealed partial class Session
 
     /// <summary>End the form a won Dispell ends, by the level rule every other duration takes
     /// (<see cref="OutlastsDispell"/>): a creature's form, whichever spell put it on, and a player-look or NPC run. RTK's
-    /// flushDuration runs the form's uncast, which gives the look back (<c>Spells/mage/beast.lua:39-44</c>); the level of
+    /// flushDuration runs the form's uncast, which gives the look back (<c>Spells/mage/beast.lua:37-42</c>); the level of
     /// every form spell is 0 there and here, so all of them end. Each ends as it does at its time: the same sound or
     /// graphic, the same redraw (<see cref="RevertMorph"/>, <see cref="EndDisguiseRun"/>). The spell's own wait runs on, as
     /// RTK's flush leaves the aether.</summary>
