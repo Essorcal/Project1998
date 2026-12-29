@@ -784,9 +784,10 @@ end
 --     X." and pose back. No era source says a Dispell could fail at all; RTK is the only one for the line and cost.
 -- Only the target's own line, "<caster> casts X on you.", is for another player.
 -- What a won roll ends is RTK's flushDuration() at level 0 (#443): the wards, potions, single-tier furies, stances, buffs and
--- curses on the target. What it leaves: a spell with a dispel level above 0 in Spells.csv (SplDispel: Chung Ryong's rage and
--- Baekho's cunning), the spell waits and the weapon enchant; and, where RTK does not, Propose's wait and every other fury
--- bound to chungryong_rage below (the project owner). The rule is Session.FlushDurations.
+-- curses on the target, and the form they wear (a morph, a guise, a uniform, a disguise). What it leaves: a spell with a
+-- dispel level above 0 in Spells.csv (SplDispel: Chung Ryong's rage and Baekho's cunning), the spell waits and the weapon
+-- enchant; and, where RTK does not, Propose's wait and every other fury bound to chungryong_rage below (the project owner).
+-- The rule is Session.FlushDurations.
 function verbs.cleanse(ctx, row)
   local cost = row.mana or 200
   if ctx.mp < cost then ctx:say("You do not have enough mana."); return false end

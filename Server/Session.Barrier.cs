@@ -44,8 +44,8 @@ public sealed partial class Session
     /// F3). Four things end it: the 22 s; death; <c>@dispel</c>; and another player's Dispell-family cast (Dispell,
     /// Remove Magic, Return Natural, Restore Balance) on a won roll (PR #338 re-check, F7), except on a GM, at whom
     /// it fizzles (owner, 2026-10-10). Its <c>cleanse</c> verb runs <c>FlushDurations</c>, which ends the player's
-    /// buff list, this hold included, the ward flags (Harden Body), the Sanctuary reduction, a single-tier fury, stealth
-    /// and the ordinary stances (#443). It leaves the climbing furies, Baekho's Cunning with its reduction and stances,
+    /// buff list, this hold included, the ward flags (Harden Body), the Sanctuary reduction, a single-tier fury, stealth,
+    /// the ordinary stances (#443) and a form. It leaves the climbing furies, Baekho's Cunning with its reduction and stances,
     /// Propose's wait and the enchant; <c>@dispel</c> and death end those too.</summary>
     internal const string ParalysisSlot = "paras";
 

@@ -4117,8 +4117,9 @@ lives in `Server/Combat.cs` so both attack directions use one verified implement
     RTK's literal formula — target's effective armor (clamped [-60,70]) minus a will-scaled protection term,
     folded into `(120+armor)/2`, floored at 10%. Fixed 200 mana, no cooldown. `Content.IsCleanseSpell`/
     `Session.CastCleanse`/`FlushDurations` ends what RTK gives dispel level 0 (`SplDispel` in `Spells.csv`):
-    `_buffs`, the wards and other status flags, the Sanctuary line's reduction, single-tier furies, stealth, and
-    the Backstab/Flank stances. It leaves Chung Ryong's rage and Baekho's cunning (level 1) whole, the weapon
+    `_buffs`, the wards and other status flags, the Sanctuary line's reduction, single-tier furies, stealth,
+    the Backstab/Flank stances, and the form the player wears (a morph, guise, uniform or disguise). It leaves
+    Chung Ryong's rage and Baekho's cunning (level 1) whole, the weapon
     enchant and the spell waits. Two departures from RTK, both the project owner's (#443): Propose's wait stays, and
     so does every other climbing fury (Crossing swords, Sonhi rage, Spirit of war, Skill up), which RTK ends, charging
     the vita price of the first three at once (Skill up has none). Player `Protection` isn't modeled (only mobs carry
