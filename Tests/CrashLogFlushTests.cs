@@ -46,7 +46,6 @@ public class CrashLogFlushTests
         start.Environment["P1998_LOGS"] = Path.Combine(temp, "logs");
         start.Environment["P1998_RUN"] = Path.Combine(temp, "run");
         start.Environment["DOTNET_STARTUP_HOOKS"] = typeof(StartupHook).Assembly.Location;
-        start.Environment[StartupHook.Variable] = "1";
 
         using Process process = Process.Start(start) ?? throw new InvalidOperationException("Could not start Server.");
         try

@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Text;
 using Shared;
 
@@ -14,22 +15,26 @@ using Shared;
 /// waits for the writer, and no race decides it: with no flush the console stays blocked until the process is
 /// gone.</para>
 ///
-/// <para>It changes the log and the console of the CHILD. In a test run the variable is not set and nothing calls
-/// it, which is why <c>TestSeamCollectionTests</c> exempts it.</para></summary>
+/// <para>It changes the log and the console of the CHILD. In a test run's own process it does nothing
+/// (<see cref="InGameServer"/>), which is why <c>TestSeamCollectionTests</c> exempts it.</para></summary>
 internal static class StartupHook
 {
-    /// <summary>Set, to anything, in the child only.</summary>
-    public const string Variable = "CRASH_LOG_FLUSH_CHILD";
-
     /// <summary>The message of the exception the child dies of.</summary>
     public const string Payload = "thrown by the crash log flush fact";
 
-    /// <summary>This process is a game server the fact started, not a test run.</summary>
-    public static bool InChild => Environment.GetEnvironmentVariable(Variable) is not null;
+    /// <summary>The program this process runs is the game server, so it is the one the fact started: nothing else puts
+    /// this assembly into a server. Read from the program and never from the environment, because
+    /// <see cref="Tests.TestProcessState"/> gives a process no scratch state directory when this is true: a variable
+    /// left set in a shell would send a whole test run to the clone's real <c>state</c> folder.</summary>
+    public static bool InGameServer => IsGameServer(Assembly.GetEntryAssembly());
+
+    /// <summary>Whether <paramref name="program"/> is the game server. Anything else is not, an unknown one (null, from
+    /// a host that is not a .NET program) included, so a doubt isolates.</summary>
+    internal static bool IsGameServer(Assembly? program) => program == typeof(Server.Session).Assembly;
 
     public static void Initialize()
     {
-        if (!InChild) return;
+        if (!InGameServer) return;
 
         Console.SetOut(new BlockedConsole());
         int reached = 0;
