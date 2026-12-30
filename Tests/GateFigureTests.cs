@@ -21,7 +21,7 @@ namespace Tests;
 /// <para>The map change is run inside the beat, on its thread, after the roster is read and before the first viewer is
 /// swept (<c>Session.PeerSweepProbeForTest</c>), so nothing here depends on timing. "Gate" is a real step through a
 /// door. That row and the death's trip home need maps the content knows; the others use content-free ones. No other class
-/// uses any of them.</para>
+/// uses any of them in the shared world (<see cref="GoneFromTheMapTests"/> has its own).</para>
 /// </summary>
 [Collection("world")]
 public sealed class GateFigureTests
@@ -281,6 +281,45 @@ public sealed class GateFigureTests
             Assert.True(Listed(v, id));
         }
         finally { goOn.Set(); LeaveAll(); clear(); }
+    }
+
+    /// <summary>Taken off the map, and the traveller back on its roster, between a sweep's draw and the end of its question:
+    /// the draw is taken back. The question asks where the viewer is first and where the thing is second; red the other way
+    /// round, creature and item: it was there, then the traveller was too, and it stays on their screen.</summary>
+    [Theory]
+    [InlineData("creature")]
+    [InlineData("item")]
+    public void WhereTheViewerIsIsAskedBeforeWhereTheThingIs(string what)
+    {
+        var (v, _, _) = Player(From, X, Y);
+        var (id, sweep, take, clear) = Subject(v, what);
+        Thread? sweeper = null;
+        bool arrived = false;
+        using var asked = new ManualResetEventSlim();
+        using var done = new ManualResetEventSlim();
+        try
+        {
+            var sees = Tap(v, f =>
+            {
+                if (f[3] != ServerOp.Position || sweeper is not null) return;   // after the wipe, on no roster
+                sweeper = new Thread(() => sweep()) { IsBackground = true };
+                sweeper.Start();
+                Assert.True(asked.Wait(Limit), "the sweep never asked");
+            });
+            Session.RosterReadProbeForTest = () =>
+            {
+                if (Thread.CurrentThread != sweeper || asked.IsSet) return;
+                take();
+                asked.Set();
+                arrived = done.Wait(Limit);
+            };
+            Move(v, From, X, Y);
+            done.Set();
+            Assert.True(sweeper!.Join(Limit) && arrived, "the sweep never finished");
+            Assert.DoesNotContain(id, OnScreen(sees));
+            Assert.False(Listed(v, id));
+        }
+        finally { Session.RosterReadProbeForTest = null; done.Set(); LeaveAll(); clear(); }
     }
 
     /// <summary>A jump within one map, swept at any point of it from a roster read before it, with everyone and everything on

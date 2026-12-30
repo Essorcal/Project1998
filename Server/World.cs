@@ -236,8 +236,9 @@ public sealed partial class World
         public readonly List<Session> Players = new();
         public readonly List<Mob> Mobs = new();
         public readonly List<GroundItem> Items = new();
-        /// <summary>The one way a creature or an item joins or leaves this map's roster. Each writes <see cref="Mob.OnMap"/>
-        /// with it, before the removal is broadcast, so a draw that the removal overtook takes itself back
+        /// <summary>How a creature or an item joins or leaves this map's roster, but for <see cref="RebuildPopulation"/> and
+        /// <see cref="ClearMap"/>, which take many at once. Whoever edits the list writes <see cref="Mob.OnMap"/> with it,
+        /// before the removal is broadcast, so a draw that the removal overtook takes itself back
         /// (<c>Session.TakeBackIfGone</c>).</summary>
         public void Put(Mob mob) { mob.OnMap = _id; Mobs.Add(mob); }
         public void Put(GroundItem gi) { gi.OnMap = _id; Items.Add(gi); }

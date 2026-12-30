@@ -1485,8 +1485,9 @@ public sealed partial class Session
 
         SendMapInfo(mapId, xs, ys, mapName, 232, _gameInc++);   // 0x15 (light arg ignored; uses LightValue)
         // The client has just wiped every foreign entity, so forget them: re-stream from scratch. After the 0x15, never
-        // before it: a heartbeat sweep still on the old map's roster can draw someone who is here already, and one drawn
-        // and listed ahead of the wipe is taken for drawn below and stays unseen.
+        // before it. On a jump within one map, or a quick return, a heartbeat sweep that read the roster before we left can
+        // draw a creature that is still here: listed and drawn ahead of the wipe, it would be taken for drawn below and stay
+        // unseen.
         ForgetShownMobs();
         SendXy();                                                // 0x04 coords + camera anchor
         SendSelfLook();                                          // 0x33 draw self on the new map

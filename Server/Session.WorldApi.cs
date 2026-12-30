@@ -147,7 +147,7 @@ public sealed partial class Session
     private void ShowMob(Mob m)
     {
         SendCreatureList(new[] { (m.Id, (ushort)(0x8000 | m.Sprite), m.X, m.Y, m.Color, m.Dir) });
-        TakeBackIfGone(m.Id, OnMap, m.OnMap);
+        TakeBackIfGone(m.Id, OursAfterADraw(), m.OnMap);
     }
 
     /// <summary>The map whose roster we are on, <see cref="Mob.OffMap"/> between two: written by the world with the roster,
@@ -164,6 +164,12 @@ public sealed partial class Session
     {
         if (its != Mob.AnyMap && (its != ours || its == Mob.OffMap)) DespawnEntity(id);   // both off is not one map
     }
+
+    private int OursAfterADraw() { RosterReadProbeForTest?.Invoke(); return OnMap; }
+
+    /// <summary>Null but under test: runs just ahead of the viewer's half of that question, so a fact can hold that it is
+    /// asked first (<c>Tests/GateFigureTests.cs</c>).</summary>
+    internal static Action? RosterReadProbeForTest;
 
     // The map rect currently on screen: viewport is 17 wide x 15 tall, self drawn at the camera anchor, so
     // the top-left visible tile is (X - vx, Y - vy). ViewAnchor() is the SAME anchor the 0x04 camera uses
