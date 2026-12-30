@@ -3881,6 +3881,13 @@ public sealed partial class Session
 
     // Set Trap core (see CastTrap + ApplyCast's dispatcher block): resolve the specific trap (typed answer for the
     // set_trap dispatcher, else the spell itself), enforce its level gate, debit its per-kind mana, place it + fx.
+    // Flash, Poison, Death and Sleep set on a PvP map start a 20 s wait before that kind can be set again, kept under the
+    // kind's own spell so that the typed answer and the single spell share it; it is started nowhere else, and refuses
+    // wherever the caster is by then, before the mana is asked, as RTK's setAether and canCast do (Spells/rogue/
+    // flash_trap.lua:4-16, poison_dart_trap.lua, death_trap.lua, sleep_trap.lua). A Repeating dart is one at a time: its
+    // trap goes after 10 s, and setting another is refused in silence, after the mana is asked, while those 10 s run, even
+    // once it has sprung (repeating_dart_trap.lua:3-32). Both the project owner's, 2026-12-29.
+    private const int TrapWaitMs = 20_000, RepeatingDartMs = 10_000;
     internal bool LuaPlaceTrap(SpellDef sp, string? answer)
     {
         SpellDef trapSpell; Content.TrapKind kind; int level, mana;
@@ -3898,9 +3905,16 @@ public sealed partial class Session
         { trapSpell = sp; kind = k; mana = mn; }
         else return false;
 
+        bool waits = kind is Content.TrapKind.Flash or Content.TrapKind.Poison or Content.TrapKind.Death or Content.TrapKind.Sleep;
+        if (waits && OnCooldown(trapSpell.Key, out _)) { SendMiniText($"{trapSpell.Name} isn't ready yet."); return false; }
         if (_char.Mp < (uint)mana) { SendMiniText("You do not have enough mana."); return false; }
+        bool repeating = kind == Content.TrapKind.RepeatingDart;
+        if (repeating && HasStatusFlag(trapSpell.Key)) return false;
         _char.Mp -= (uint)mana;
-        _world.PlaceTrap(_char.Map, _char.X, _char.Y, Content.TrapWireKind(kind), _char.Id);
+        if (waits && Content.IsPvpMap(_char.Map)) SetCooldown(trapSpell.Key, TrapWaitMs);
+        if (repeating) SetStatusFlag(trapSpell.Key, RepeatingDartMs);
+        _world.PlaceTrap(_char.Map, _char.X, _char.Y, Content.TrapWireKind(kind), _char.Id,
+                         repeating ? Environment.TickCount64 + RepeatingDartMs : 0);
         SendStats();
         var fx = Content.FxFor(trapSpell);
         if (fx is not null) BroadcastFx(_char.Id, Content.EffectAnim(fx, trapSpell.PathId), Content.EffectSound(fx, trapSpell.PathId));

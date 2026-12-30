@@ -61,7 +61,7 @@ public sealed class Trap
                                // (World.GoodEarthTrap, unowned, and it stays when sprung)
     public uint   OwnerId;     // caster's player id — credited with any exp from a trap kill (a bladestorm's or a Pit trap's: Set
                                // Trap's damage kinds never kill)
-    public long   ExpiresAt;   // 0 = never (the 8-kind hazard family); "bladestorm" auto-clears if untriggered
+    public long   ExpiresAt;   // 0 = never (Set Trap's kinds but "repeating", 10 s); a "bladestorm" and a subpath's trap lapse too
     public long   NextDrain;   // a bladestorm's next 5,000 mana off its owner (World.BladestormDrainMana); 0 = none
 }
 
@@ -3707,15 +3707,21 @@ public sealed partial class World
             catch (Exception e) { (phaseFaults ??= new()).Add(new PhaseFault(PhMorphs, e)); }
             MarkPhase(PhMorphs);
 
-            // (1.3) a standing bladestorm's drain on its owner, then trap expiry: an untriggered bladestorm (21 s) or
-            // subpath trap (20 s) despawns silently — traps have no ground graphic (same precedent as the hazard family), so this is a plain in-lock
-            // removal, no broadcast/deferral needed.
+            // (1.3) a standing bladestorm's drain on its owner, then trap expiry: an untriggered bladestorm (21 s),
+            // subpath trap (20 s) or Repeating dart (10 s) despawns silently. Traps have no ground graphic, so this is a
+            // plain in-lock removal; only the marker of a spotted one is sent, with the beat's sprung ones.
             try
             {
                 PreSweepProbeForTest?.Invoke(PhDecoys);
                 QueueBladestormDrainsLocked(q.BladestormDrains);
-                foreach (var (_, pm) in _maps)
-                    pm.Traps.RemoveAll(t => t.ExpiresAt != 0 && Environment.TickCount64 >= t.ExpiresAt);
+                foreach (var (pmId, pm) in _maps)
+                    pm.Traps.RemoveAll(t =>
+                    {
+                        if (t.ExpiresAt == 0 || Environment.TickCount64 < t.ExpiresAt) return false;
+                        // Of the kinds that lapse only Set Trap's Repeating dart is ever spotted: its marker goes with it.
+                        if (IsSetTrap(t.Kind)) _deferredTrapClears.Add((pmId, t.Id));
+                        return true;
+                    });
             }
             catch (Exception e) { (phaseFaults ??= new()).Add(new PhaseFault(PhDecoys, e)); }
             MarkPhase(PhDecoys);
