@@ -28,7 +28,7 @@ public sealed class LogoutFigureTests
 
     private const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
     private static FieldInfo Field(string name) => typeof(Session).GetField(name, Private)!;
-    private static readonly FieldInfo CharField = Field("_char"), Leaving = Field("_leaving"),
+    private static readonly FieldInfo Leaving = Field("_leaving"),
         StealthUntil = Field("_stealthUntil");
 
     private readonly SessionFixture _fx;
