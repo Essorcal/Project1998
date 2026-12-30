@@ -496,44 +496,40 @@ public sealed class RangerSpellTests
     /// creature the strike left at 1, and its owner is paid (#423's re-check, R1, the re-checker's two probes; RTK fires each
     /// trap as its creature steps). A creature at 5,000 vita steps onto the Pit trap (the strike leaves it 1); then, in the
     /// same beat, another creature steps onto another player's bladestorm trap with the first in its cone (5% of 20,000 on
-    /// this content-free map: 1,000), or the first darts on across that player's spear trap (3,500). Red with
+    /// this content-free map: 1,000). Red with
     /// <c>Server/World.cs</c> at 562cc69, which landed every Pit strike after the beat's whole trap-damage list: the later
     /// hit landed first, the strike then left 1, and nobody was paid.</summary>
-    [Theory]
-    [InlineData("bladestorm")]
-    [InlineData("spear")]
-    public void ATrapHitQueuedAfterThePitStrikeStillFinishesTheCreature(string later)
+    [Fact]
+    public void ATrapHitQueuedAfterThePitStrikeStillFinishesTheCreature()
     {
-        int y = later == "bladestorm" ? CY : CY + 8;
+        int y = CY;
         var (owner, _, _) = Caster("set_pit_trap", PitOrderMap, CX + 10, y);
         var (rogue, _, rc) = Caster("set_pit_trap", PitOrderMap, CX + 10, y + 4);   // the other trap's owner
         var a = AddCreature(PitOrderMap, CX, y, hp: 5_000, maxHp: 1_000_000);
-        var b = later == "bladestorm" ? AddCreature(PitOrderMap, CX - 2, y, hp: 20_000, maxHp: 20_000) : null;
+        var b = AddCreature(PitOrderMap, CX - 2, y, hp: 20_000, maxHp: 20_000);
         a.Exp = 777;
-        if (b is not null) b.Dir = East;
+        b.Dir = East;
         try
         {
             long now = Environment.TickCount64;
             uint before = rc.Exp;
             _fx.World.PlaceTrap(PitOrderMap, CX + 1, (ushort)y, "pit_trap", owner.PlayerId, now + 20_000);
-            if (b is not null) _fx.World.PlaceTrap(PitOrderMap, CX - 1, (ushort)y, "bladestorm", rogue.PlayerId, now + 20_000);
-            else _fx.World.PlaceTrap(PitOrderMap, CX + 2, (ushort)y, "spear", rogue.PlayerId, now + 20_000);
+            _fx.World.PlaceTrap(PitOrderMap, CX - 1, (ushort)y, "bladestorm", rogue.PlayerId, now + 20_000);
             var q = new World.TickQueues();
             _fx.World.UnderWorldLockForTest(() =>
             {
                 var ctx = _fx.World.MobTickContextForTest(PitOrderMap, q);
                 Assert.True(World.MobMovement.StepToForTest(ctx, a, CX + 1, y, East));
-                if (b is not null) Assert.True(World.MobMovement.StepToForTest(ctx, b, CX - 1, y, East));   // A in its cone
-                else Assert.True(World.MobMovement.StepToForTest(ctx, a, CX + 2, y, East));                // the next hop
+                Assert.True(World.MobMovement.StepToForTest(ctx, b, CX - 1, y, East));   // A in its cone
             });
             _fx.World.FlushTickForTest(q);
-            Assert.True(!a.Alive && rc.Exp > before, $"{later} after the strike: vita {a.Hp}, alive {a.Alive}, rogue exp {before} -> {rc.Exp}");
+            Assert.True(!a.Alive && rc.Exp > before, $"bladestorm after the strike: vita {a.Hp}, alive {a.Alive}, rogue exp {before} -> {rc.Exp}");
         }
         finally
         {
             ClearTraps(PitOrderMap);
             _fx.World.DespawnMob(PitOrderMap, a);
-            if (b is not null) _fx.World.DespawnMob(PitOrderMap, b);
+            _fx.World.DespawnMob(PitOrderMap, b);
             Leave(PitOrderMap, owner, rogue);
         }
     }

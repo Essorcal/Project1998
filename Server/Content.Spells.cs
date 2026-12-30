@@ -1937,8 +1937,9 @@ public static partial class Content
     // RTK rogue/set_trap.lua (dispatcher, "What trap? >" SplQuestion — Spells.csv row 2701) + the 8
     // individual set_X_trap spells (dart_trap.lua/snare_trap.lua/repeating_dart_trap.lua/flash_trap.lua/
     // spear_trap.lua/poison_dart_trap.lua/death_trap.lua/sleep_trap.lua, Spells.csv rows 2702-2709): places
-    // a hidden hazard on the caster's own tile (World.PlaceTrap) that fires once a MOB steps onto it
-    // (World.Tick's movement pass — see Trap/TriggerTrapLocked), then despawns. The dispatcher itself
+    // a hidden hazard on the caster's own tile (World.PlaceTrap) that fires once a creature steps onto it
+    // (World.Tick's movement pass — see Trap/TriggerTrapLocked), or a player alive on a PvP map (World.CheckPlayerTrapTrigger,
+    // Session.SpringSetTrap; the project owner, 2026-12-29), then despawns. The dispatcher itself
     // spends no mana (set_trap.lua never touches player.magic) — it just re-runs the SAME level gate +
     // mana cost as casting the specific trap directly, keyed off the typed answer. Real per-kind level/mana
     // straight from each spell's own Lua, not trusted from the CSV (SplLevel is 0 for all 9 — the familiar
@@ -1947,7 +1948,8 @@ public static partial class Content
     // out of scope here, revisit alongside the Poet pet-summon system if pets ever cast their own spells.
     public enum TrapKind { Dart, Snare, RepeatingDart, Flash, Spear, Poison, Death, Sleep }
     // Loaded from game-data/Traps.csv (spell-side cast cost; kind = TrapKind enum name) in Load() — see
-    // LoadTrapSpells. The trigger-side effect (damage/durations) stays in World.TriggerTrapLocked.
+    // LoadTrapSpells. The trigger-side effect (damage/durations) stays in World.TriggerTrapLocked and
+    // Session.SpringSetTrap; the 20 s waits and the Repeating dart's 10 s in Session.LuaPlaceTrap.
     private static IReadOnlyDictionary<string, (TrapKind Kind, int Level, int Mana)> TrapSpells
     {
         get => _snapshotBuilder?.TrapSpells ?? Snapshot.TrapSpells;
@@ -2014,20 +2016,13 @@ public static partial class Content
 
     // RTK rogue/bladestorm_trap.lua (Spells.csv rows 2710-2713, all 4 SplAlignment reskins byte-for-byte
     // identical Lua) — despite the similar name, a COMPLETELY different mechanic from the set_X_trap hazard
-    // family above: not a hidden hit-and-forget hazard but a visible step-triggered decoy that detonates a
-    // facing-cone AoE off the TRIGGER's own facing (RTK block.side), dealing ONE shared HP-PERCENT damage
-    // value (not flat) to both the trigger and every mob the cone catches. The FIRST spell in this whole
-    // audit where a PLAYER stepping on it also triggers it, not just a mob — RTK guards the cone's PC targets
-    // with `if block.pvp > 0`, which this server has no toggle for, so that's simplified to "cone hits mobs
-    // only" (the established no-PvP-damage-path precedent everywhere else in this audit); the TRIGGER's own
-    // self-damage IS kept when the trigger is a player (tripping a trap isn't "PvP" the way hitting another
-    // player would be), but capped to leave at least 1 HP — same "self-cost, never actually lethal" precedent
-    // as the sacrifice strikes' own HP cost (verbs.sacrifice sets it through ctx:setHp, which never takes a
-    // living caster below 1), since a trap tripped mid-walk has no death-flow of its own to hook cleanly.
-    // Level 99, 1520 mana, 125s cooldown (RTK aether), the decoy auto-expires 21s after placement if never
-    // triggered. NOT ported: the Lua's NPC heartbeat implies a 5000-mana/tick owner-upkeep drain while the
-    // decoy is alive — the exact drain/early-deletion formula wasn't in the captured source, so this is a
-    // documented gap (flat 1520 upfront cost only), not a guess. See Session.LuaPlaceBladestorm/
+    // family above: a hidden trap that detonates a facing-cone AoE off the TRIGGER's own facing (RTK block.side), dealing
+    // ONE shared HP-PERCENT damage value (not flat) to both the trigger and every mob the cone catches. A creature always
+    // springs it; a player only alive and on a PvP map, and else it stays (the project owner, 2026-12-29, "As RTK it catches
+    // players on PvP maps only"). Two differences from RTK are left: RTK's cone also hits PLAYERS on a PvP map (`if
+    // block.pvp > 0`), here creatures only; and a player it springs on keeps at least 1 HP, where RTK's can kill.
+    // Level 99, 1520 mana, 125s cooldown (RTK aether); the trap goes 21s after placement if never triggered, and drains its
+    // owner 5,000 mana a second while it stands (World.QueueBladestormDrainsLocked). See Session.LuaPlaceBladestorm/
     // ApplyBladestormSelfDamage, World.CheckPlayerTrapTrigger, World.TriggerTrapLocked's "bladestorm" case.
     // (No key table: the four are bound to the `bladestorm` verb by their SpellParams rows. The trap they
     // place is still the "bladestorm" wire kind that World.TriggerTrapLocked / CheckPlayerTrapTrigger switch on.)

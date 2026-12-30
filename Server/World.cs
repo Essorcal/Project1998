@@ -59,8 +59,10 @@ public sealed class Trap
                                // kit's "toxic_spray"/"tripwire"/"smoke_screen" (World.IsSpyTrap), or Ranger's "pit_trap"
                                // (World.PitTrap; the four are World.IsSubpathTrap), or Geomancer's "good_earth"
                                // (World.GoodEarthTrap, unowned, and it stays when sprung)
-    public uint   OwnerId;     // caster's player id — credited with any exp from a trap kill
-    public long   ExpiresAt;   // 0 = never (the 8-kind hazard family); "bladestorm" auto-clears if untriggered
+    public uint   OwnerId;     // caster's player id — credited with any exp from a trap kill (a bladestorm's or a Pit trap's: Set
+                               // Trap's damage kinds never kill)
+    public long   ExpiresAt;   // 0 = never (Set Trap's kinds but "repeating", 10 s); a "bladestorm" and a subpath's trap lapse too
+    public long   NextDrain;   // a bladestorm's next 5,000 mana off its owner (World.BladestormDrainMana); 0 = none
 }
 
 /// <summary>Where a player was standing when an arrival began — the tile it still holds while the move is
@@ -550,14 +552,14 @@ public sealed partial class World
     // removeTrapItem, called by every trap NPC right before it deletes itself). Filled from inside the tick's
     // _lock by TriggerTrapLocked, flushed with _deferredFx once the lock is released — the clear is socket I/O.
     private readonly List<(ushort map, uint trapId)> _deferredTrapClears = new();
-    // Pit trap strikes sprung by a creature: for a beat's trap-damage list, the index of each strike in it and the strike's
-    // figure as it sprang (the owner's half max vita plus half max mana, the creature's armour and sleep amplifier), before
-    // the last-vita rule. Filled from inside the tick's _lock by SpringPitTrapLocked, which queues the strike at its own
-    // place in that list; read by FlushTick, which lands that entry through ApplyPitStrike, so the rule reads the vita the
-    // creature has when the strike lands (#423's review, F2; its re-check, R1 and R2). Weak on the list: a list nothing
-    // flushes (a test's) takes its entry with it.
+    // Strikes sprung by a creature, a Pit trap's and Set Trap's four damage kinds': for a beat's trap-damage list, the index
+    // of each strike in it, the strike's figure as it sprang (the creature's armour and sleep amplifier in it) before the
+    // last-vita rule, and which form of that rule it has. Filled from inside the tick's _lock by QueueTrapStrikeLocked,
+    // which queues the strike at its own place in that list; read by FlushTick, which lands that entry through
+    // ApplyTrapStrike, so the rule reads the vita the creature has when the strike lands (#423's review, F2; its re-check,
+    // R1 and R2). Weak on the list: a list nothing flushes (a test's) takes its entry with it.
     private readonly System.Runtime.CompilerServices.ConditionalWeakTable<List<(ushort map, Mob mob, int dmg, uint ownerId)>,
-                                                                          Dictionary<int, double>> _pitStrikeFigures = new();
+                                                                          Dictionary<int, (double Figure, bool LeavesOne)>> _trapStrikes = new();
 
     // Lua mob hooks raised from inside the lock, run by the next Tick OUTSIDE it. This queue is the whole
     // reason MobScript is safe: a hook is free to speak, heal, vanish or touch a player's quest registry,
@@ -979,9 +981,38 @@ public sealed partial class World
     /// graphic; only <see cref="TrapsNear"/> (spot_traps) ever reveals one, and only to its caster.</summary>
     public Trap PlaceTrap(ushort mapId, ushort x, ushort y, string kind, uint ownerId, long expiresAt = 0)
     {
-        var t = new Trap { Id = _nextTrapId++, X = x, Y = y, Kind = kind, OwnerId = ownerId, ExpiresAt = expiresAt };
-        lock (_lock) Map(mapId).Traps.Add(t);
+        var t = new Trap { X = x, Y = y, Kind = kind, OwnerId = ownerId, ExpiresAt = expiresAt };
+        if (kind == Bladestorm) t.NextDrain = Environment.TickCount64 + BladestormDrainEveryMs;
+        lock (_lock)
+        {
+            t.Id = _nextTrapId++;
+            Map(mapId).Traps.Add(t);
+        }
         return t;
+    }
+
+    // ---- the Rogue's Bladestorm trap (RTK NPCs/trap/rogue_traps/bladestorm_trap.lua, set by Spells/rogue/bladestorm_trap.lua) ----
+    // Its click's first tests are Set Trap's (:15-23): it springs on a player only alive and on a PvP map, and else stays (the
+    // project owner, 2026-12-29). While it stands its NPC's action (:2-12) runs once a second (addNPC's 1000, :15-24 of the
+    // spell) and takes 5,000 mana off its owner, all of it when they have less, on whatever map they are, dead or alive (the
+    // script tests neither); an owner who is not online is nil there, and nothing happens. Its 21 s hold 21 of them.
+    internal const string Bladestorm = "bladestorm";
+    internal const int BladestormDrainMana = 5000, BladestormDrainEveryMs = 1000;
+
+    /// <summary>Queue the drain of every standing bladestorm that is due, for <see cref="FlushTick"/> to take off its owner
+    /// once <c>_lock</c> is released (a player's own monitor comes before it). Before the expiry sweep, so that the last
+    /// second counts. Caller holds <c>_lock</c>.</summary>
+    private void QueueBladestormDrainsLocked(List<uint> owners)
+    {
+        Debug.Assert(Monitor.IsEntered(_lock));
+        long now = Environment.TickCount64;
+        foreach (var m in _maps.Values)
+            foreach (var t in m.Traps)
+            {
+                if (t.NextDrain == 0 || now < t.NextDrain) continue;
+                t.NextDrain = Cadence.NextDue(t.NextDrain, BladestormDrainEveryMs, now);
+                owners.Add(t.OwnerId);
+            }
     }
 
     // RTK bladestorm_trap.lua's block.side -> {x[],y[]} table: 4 tiles fanned out AHEAD of the TRIGGER's own
@@ -994,11 +1025,10 @@ public sealed partial class World
         new[] { (-1,0), (-2,1), (-2,0), (-2,-1) },   // dir 3 = west
     };
 
-    /// <summary>Bladestorm's PC-trigger path (see Content.IsBladestormTrap) — the only trap kind a PLAYER can
-    /// set off; the hazard family (dart/snare/…) stays mob-only. Called from Session.HandleWalk right after a
-    /// successful step commits the new tile — HandleWalk holds no lock of its own, so the resulting damage
-    /// can be applied directly here with no deferred queue (unlike the mob-trigger case in
-    /// TriggerTrapLocked, which fires from inside World.Tick's own lock).</summary>
+    /// <summary>A player's step springs the trap on the new tile, if there is one of a kind that springs on them here.
+    /// Called from Session.HandleWalk right after a successful step commits the new tile, on the stepper's own thread, inside
+    /// their own monitor and with no world lock held, so the trap's effect is applied directly here with no deferred queue
+    /// (unlike the creature's case in TriggerTrapLocked, which fires from inside World.Tick's own lock).</summary>
     public void CheckPlayerTrapTrigger(Session player, ushort mapId, ushort x, ushort y, byte facing)
     {
         Trap? trap;
@@ -1010,14 +1040,19 @@ public sealed partial class World
         // ghost: RTK's click returns first for `block.state == 1` and for `not block:canPK(block)` (this server's canPK, the
         // PvP map), leaving the trap where it is. Read on the stepper's own thread, before the lock.
         bool spySprings = !player.IsDead && Content.IsPvpMap(mapId);
+        // Set Trap's eight kinds and Bladestorm the same (the project owner, 2026-12-29, "All seven, as RTK", "Poison, as the
+        // script says" and "Bladestorm"; each click's own block.state and canPK tests, NPCs/trap/rogue_traps/*.lua), and nothing for a player who is
+        // leaving or whose session a second login has replaced: the trap stays for the next one along.
+        bool setTrapSprings = spySprings && !player.LeavingOrReplaced;
         lock (_lock)
         {
             var m = Map(mapId);
-            // The trap kinds a PLAYER sets off: bladestorm (an AoE decoy), shiver (a cosmetic fall echo — see
+            // The trap kinds a PLAYER sets off: shiver (a cosmetic fall echo — see
             // Session.TryMythicFallRoom), ambush (a cave mob-spawn tile — see Content.AmbushMapDef), and Spy kit's three
-            // and the Pit trap where they may touch the stepper. The hazard family (dart/snare/…) stays mob-only.
-            trap = m.Traps.FirstOrDefault(t => (t.Kind == "bladestorm" || t.Kind == "shiver" || t.Kind == "ambush"
+            // and the Pit trap, and Set Trap's eight and bladestorm, where they may touch the stepper.
+            trap = m.Traps.FirstOrDefault(t => (t.Kind == "shiver" || t.Kind == "ambush"
                                                 || t.Kind == SuteAi.FrigidTrapKind || (spySprings && IsSubpathTrap(t.Kind))
+                                                || (setTrapSprings && (IsSetTrap(t.Kind) || t.Kind == Bladestorm))
                                                 || t.Kind == GoodEarthTrap)
                                                && t.X == x && t.Y == y);
             if (trap is null) return;
@@ -1041,11 +1076,13 @@ public sealed partial class World
         // Good earth's trap: its click on the stepper, written on their own thread inside their own monitor. It stays.
         if (goodEarth) { player.SpringGoodEarth(); return; }
         // The trap is gone, so its revealed marker goes with it (RTK removeTrapItem before npc:delete) — on
-        // every client that spotted it, not just the stepper's. Runs for all three PC-triggerable kinds; only
-        // ambush is revealable today, so for the other two it's a no-op on every session.
+        // every client that spotted it, not just the stepper's. Runs for every kind a player springs; only ambush and Set
+        // Trap's eight are revealable, so for the others it's a no-op on every session.
         Broadcast(mapId, p => p.ClearTrapMarker(trap.Id));
         // Spy kit's trap: its spell on the stepper, written on their own thread inside their own monitor.
         if (IsSpyTrap(trap.Kind)) { player.SpringSpyTrap(trap.Kind, trap.OwnerId); return; }
+        // One of Set Trap's eight: its script on the stepper, the same way.
+        if (IsSetTrap(trap.Kind)) { player.SpringSetTrap(trap.Kind, trap.OwnerId); return; }
         // The Pit trap: its strike on the stepper, from its owner's max vita and mana as they stand now (a peer read of
         // the owner, no monitor of theirs taken), written on the stepper's own thread inside their own monitor.
         if (trap.Kind == PitTrap)
@@ -1243,6 +1280,36 @@ public sealed partial class World
     private static readonly Dictionary<string, int> TrapDamage = new()
         { ["dart"] = 500, ["repeating"] = 500, ["spear"] = 3500, ["death"] = 11650 };
 
+    /// <summary>Is <paramref name="kind"/> one of the eight Set Trap sets (<see cref="Content.TrapWireKind"/>)? A creature
+    /// springs one wherever it steps on it, a player only alive and on a PvP map (<see cref="CheckPlayerTrapTrigger"/>).</summary>
+    internal static bool IsSetTrap(string kind) =>
+        TrapDamage.ContainsKey(kind) || kind is "snare" or "flash" or "sleep" or "poison";
+
+    /// <summary>The strike of one of the four damage kinds before armour, or 0 for a kind that strikes nothing
+    /// (<see cref="TrapDamage"/>), and the graphic it plays over its victim: 44 for a Death trap, 12 for the rest
+    /// (death_trap.lua:26; dart_trap.lua:26, repeating_dart_trap.lua:25, spear_trap.lua:26).</summary>
+    internal static int SetTrapStrike(string kind) => TrapDamage.GetValueOrDefault(kind);
+    internal static int SetTrapStrikeAnim(string kind) => kind == "death" ? 44 : 12;
+
+    // Set Trap's other four, from their RTK scripts (NPCs/trap/rogue_traps/, Spells/NPCs/blind.lua:3).
+    internal const string SnareTrapKey = "snare_trap", SleepTrapKey = Mob.SleepTrapKey, FlashTrapKey = "blind";
+    /// <summary>The slot a Snare trap's armour takes. RTK's <c>snares</c> table (Spells/spellTables.lua:287) is one of its
+    /// own, not <c>curses</c>: a Vex or a Pestilence still lands over a Snare (their scripts ask <c>checkIfCast(curses)</c>
+    /// alone), a boss's curse shrug and Last Stand leave it, and Atone removes both (Spells/poet/atone.lua:14-15). It is not named
+    /// "snares" because a Barrier's hold already has that name here (<see cref="BarrierHoldSlot"/>), and the two are
+    /// different things.</summary>
+    internal const string SnareTrapSlot = "snare_trap";
+    internal const int SnareTrapMs = 75_000, SnareTrapArmor = 20, SnareTrapAnim = 1;    // snare_trap.lua:36, :56, :62
+    internal const int FlashTrapMs = 10_000;                                              // blind.lua:3
+    internal const int SleepTrapPcBeatMs = 1000;                // a player's while_cast, rtk/src/map/pc.c:192
+    internal const int PoisonDartPcMs = 224_000;                // poison_dart_trap.lua:35-38
+
+    /// <summary>A Poison dart trap's beat on a player: 1% of <paramref name="baseVita"/>, at least 1 and at most 1,000
+    /// (poison_dart_trap.lua:53-59), to the nearest whole vita as RTK's engine takes it (<c>(int)(dmg + 0.5f)</c>,
+    /// <c>rtk/src/map/sl.c</c>, pcl_sendhealth).</summary>
+    internal static int PoisonDartTick(long baseVita) =>
+        (int)Math.Clamp((long)Math.Floor(baseVita * 0.01 + 0.5), 1, PoisonDartTickCap);
+
     /// <summary>Trap kinds only a PLAYER springs — a wandering mob walks over one and leaves it alone. RTK
     /// gates both inside the trap NPC's own click hook: <c>MobSpawnNpc</c> (our "ambush") and the tiger
     /// caves' <c>WarpTrapShiverNpc</c> (our "shiver") each bail out unless <c>block.blType == BL_PC</c>. The
@@ -1256,9 +1323,8 @@ public sealed partial class World
 
     // Caller holds _lock (called mid-movement-loop, mob has just stepped onto the trap's tile). Damage
     // kinds are queued for World.Tick's deferred pass (needs Session-facing broadcasts, which mustn't run
-    // under the lock); status kinds (snare/flash — simplified to the same "can't act" mechanic as
-    // a cast Debuff, since this server has no separate armor-debuff/blind stat), sleep and poison (a real DOT,
-    // ticked every 1500ms by the poison check above) mutate the mob directly since that's lock-only state.
+    // under the lock); snare, flash, sleep and poison (a real DOT, ticked every 1500ms by the poison check above) write
+    // the creature's own statuses here, since that's lock-only state.
     private void TriggerTrapLocked(ushort mapId, Mob mob, Trap trap, List<(ushort map, Mob mob, int dmg, uint ownerId)> damageQueue)
     {
         Debug.Assert(Monitor.IsEntered(_lock));
@@ -1277,15 +1343,31 @@ public sealed partial class World
         switch (trap.Kind)
         {
             case "dart" or "repeating" or "spear" or "death":
-                damageQueue.Add((mapId, mob, TrapDamage[trap.Kind], trap.OwnerId));
+                // Its armour counts and the last vita stays (the project owner, 2026-12-29, "As RTK"; the block below), so
+                // these alone neither kill nor pay. RTK's script marks the owner as the attacker, as the strike does here.
+                QueueTrapStrikeLocked(mapId, mob, trap.OwnerId, SetTrapStrike(trap.Kind), SetTrapStrikeAnim(trap.Kind), leavesOne: true, damageQueue);
                 break;
-            case "snare": mob.Hold(now + 75000); break;      // RTK: armor+20 debuff, simplified to a hold
+            // Armour 20 worse and nothing else: a snared creature walks, chases and hits as before (the project owner,
+            // 2026-12-29, "Both as RTK"; snare_trap.lua:20-28, :35-62). Nothing on one already snared or cursed (:21, :38), a
+            // boss snared as any other, and the trap is used up either way. 75 s is the figure the decision was made on, not RTK's
+            // creature timer's 112.5. Its script's while_cast would draw graphic 34 on each beat; RTK's engine never runs
+            // it (it looks the duration's name up and the table is named SnareTrapNpc), and none is drawn.
+            case "snare":
+                if (MobHasStatus(mob, "curses") || MobHasStatus(mob, "minorcurses")
+                    || !ApplyMobCurse(mob, SnareTrapSlot, "armor", SnareTrapArmor, SnareTrapMs, SnareTrapKey)) break;
+                _deferredFx.Add((mapId, mob.Id, mob.X, mob.Y, SnareTrapAnim, 0));
+                break;
             // A sleep like a cast one (the project owner, 2026-12-29, "As RTK"): RTK NPCs/trap/rogue_traps/sleep_trap.lua
             // sets sleep = 1.3 (:38), draws graphic 2 on each beat (:45) and ends on the first damage (:48-50). The first
             // graphic comes a beat after the spring, as there: its cast draws none. Its sound 739 is past the 4.95
             // client's last (docs/4.x/Protocol.md), so none plays. No boss test, as there.
             case "sleep": mob.SleepInTrap(now + SleepTrapMs, now, SleepTrapBeatAnim, CreatureBeatMs); break;
-            case "flash": mob.Hold(now + 10000); break;       // RTK: blind.cast, simplified to a hold
+            // A creature's blind, as a Smoke screen's (the same day, "Both as RTK"; flash_trap.lua, Spells/NPCs/blind.lua): it
+            // forgets its target and stands still, and still hits whoever is beside it. Nothing on one already blind. 10 s,
+            // the figure the decision was made on, not RTK's creature timer's 15; no boss test, as there.
+            case "flash":
+                ApplyMobStatus(mob, "blinds", FlashTrapMs, hold: false, blind: true, spellKey: FlashTrapKey);
+                break;
             case "poison":
                 // A creature with any poison running, another dart's included, keeps it whole; the trap is used up all the
                 // same and nothing is drawn. RTK's click takes the trap away first and only then asks checkIfCast(venoms)
@@ -1302,7 +1384,7 @@ public sealed partial class World
             {
                 // ONE HP-percent damage number computed from the trigger (RTK block.health*0.75, or *0.05 on
                 // instance/high maps ids >= 60000), applied uniformly to the trigger itself AND every mob the
-                // facing cone catches — see Content.IsBladestormTrap. The PC-trigger case (World.
+                // facing cone catches. The PC-trigger case (World.
                 // CheckPlayerTrapTrigger) mirrors this but nets against the trigger's OWN armor instead.
                 var mm = Map(mapId);
                 int dmg = Math.Max(1, (int)(mob.Hp * (mapId < 60000 ? 0.75 : 0.05)));
@@ -1324,13 +1406,13 @@ public sealed partial class World
     }
 
     // Nexus Atlas's rogue page (2002-12-30): "Sleep trap casts a 38 second sleep on whoever walks on it."
-    private const int SleepTrapMs = 38_000;
-    private const int SleepTrapBeatAnim = 2;                    // sleep_trap.lua:45, block:sendAnimation(2)
+    internal const int SleepTrapMs = 38_000;
+    internal const int SleepTrapBeatAnim = 2;                   // sleep_trap.lua:45, block:sendAnimation(2)
     internal const int PoisonDartAnim = 11;                     // poison_dart_trap.lua:49, block:sendAnimation(11, 5)
-    private const int PoisonDartBeatAnim = 1;                   // poison_dart_trap.lua:60, block:sendAnimation(1, 5)
+    internal const int PoisonDartBeatAnim = 1;                  // poison_dart_trap.lua:60, block:sendAnimation(1, 5)
     private const int PoisonDartTickCap = 1000;                 // poison_dart_trap.lua:54-56
     private const int PoisonDartLowFigure = 1 + 1500, PoisonDartHighFigure = 1 + 30000;   // poison_dart_trap.lua:40
-    private const string PoisonDartKey = "poison_dart_trap";    // the duration's name in RTK
+    internal const string PoisonDartKey = "poison_dart_trap";    // the duration's name in RTK
 
     // ---- Geomancer's Good earth traps (RTK GoodEarthAsvTrapNpc, Spells/Subpaths/Geomancer/good_earth.lua:79-91) ----------
     // An unowned trap NPC on each open tile around the caster (Session.LuaSetTrapsAround), never drawn and never shown by
@@ -1406,49 +1488,62 @@ public sealed partial class World
     /// <paramref name="floor"/> (-95 a creature, -80 a player): RTK calculateDamage's clamp and <c>1 + armour / 100</c>.</summary>
     internal static double PitTrapArmorFactor(int armor, int floor) => Combat.ArmorFactor(Math.Min(armor, PitTrapArmorCap), floor);
 
-    /// <summary>A creature springs the Pit trap (caller holds <c>_lock</c>, mid-step; its owner is online, checked above):
-    /// the strike is queued with the tick's other trap damage, at its place in <paramref name="damageQueue"/>, credited to
-    /// the owner, and graphic 44 goes with the tick's deferred effects. The owner's max vita and mana are a peer read
-    /// (<see cref="Session.PeerMaxVitaMana"/>: one published snapshot, no monitor of theirs taken, which would be the wrong
-    /// order inside <c>_lock</c>). The figure, with the creature's armour and its sleep amplifier (spent here, so the hit
-    /// that lands it finds none), is kept for that entry (<see cref="_pitStrikeFigures"/>), and <see cref="FlushTick"/>
-    /// lands it through <see cref="ApplyPitStrike"/>, capped against the vita left then. The queued figure is the strike
-    /// capped against the vita now, which is what a list not flushed by FlushTick lands. At 1 vita the strike is 0 and
-    /// nothing is queued (RTK's removeHealth(0) takes nothing).</summary>
+    /// <summary>A creature springs the Pit trap (caller holds <c>_lock</c>, mid-step; its owner is online, checked above).
+    /// The owner's max vita and mana are a peer read (<see cref="Session.PeerMaxVitaMana"/>: one published snapshot, no
+    /// monitor of theirs taken, which would be the wrong order inside <c>_lock</c>).</summary>
     private void SpringPitTrapLocked(ushort mapId, Mob mob, Trap trap, List<(ushort map, Mob mob, int dmg, uint ownerId)> damageQueue)
     {
         Debug.Assert(Monitor.IsEntered(_lock));
         if (Online.ByIdLocked(trap.OwnerId) is not { } owner) return;
         var (vita, mana) = owner.PeerMaxVitaMana;
+        QueueTrapStrikeLocked(mapId, mob, trap.OwnerId, vita * 0.5 + mana * 0.5, PitTrapAnim, leavesOne: false, damageQueue);
+    }
+
+    /// <summary>A trap's strike of <paramref name="raw"/> on the creature that sprang it, the Pit trap's and Set Trap's four
+    /// damage kinds' (caller holds <c>_lock</c>, mid-step): it is queued with the tick's other trap damage, at its place in
+    /// <paramref name="damageQueue"/>, credited to the owner, and graphic <paramref name="anim"/> goes with the tick's
+    /// deferred effects. The figure, with the creature's armour and its sleep amplifier (spent here, so the hit
+    /// that lands it finds none), is kept for that entry (<see cref="_trapStrikes"/>), and <see cref="FlushTick"/>
+    /// lands it through <see cref="ApplyTrapStrike"/>, capped against the vita left then. The queued figure is the strike
+    /// capped against the vita now, which is what a list not flushed by FlushTick lands. At 1 vita the strike is 0 and
+    /// nothing is queued (RTK's removeHealth(0) takes nothing). <paramref name="leavesOne"/>: a strike exactly equal to the
+    /// vita left leaves 1 as well, which the Pit trap's does not (the project owner, 2026-12-29: Set Trap's kinds always
+    /// leave a creature at least 1 vita).</summary>
+    private void QueueTrapStrikeLocked(ushort mapId, Mob mob, uint ownerId, double raw, int anim, bool leavesOne,
+                                       List<(ushort map, Mob mob, int dmg, uint ownerId)> damageQueue)
+    {
+        Debug.Assert(Monitor.IsEntered(_lock));
         int hp = mob.Hp;
         if (hp != 1)
         {
-            double raw = vita * 0.5 + mana * 0.5, armor = PitTrapArmorFactor(mob.Ac, -95);
+            double armor = PitTrapArmorFactor(mob.Ac, -95);
             double amp = mob.TakeDamageAmp(Environment.TickCount64);
             int dmg = PitTrapDamage(raw, armor, amp, 1.0, hp);
+            if (leavesOne) dmg = Math.Min(dmg, hp - 1);
             if (dmg > 0)
             {
                 // PitTrapDamage's own product, so the cap at landing (every factor 1) compares the very same figure.
-                _pitStrikeFigures.GetOrCreateValue(damageQueue)[damageQueue.Count] = raw * armor * (amp > 1.0 ? amp : 1.0) * 1.0;
-                damageQueue.Add((mapId, mob, dmg, trap.OwnerId));
+                _trapStrikes.GetOrCreateValue(damageQueue)[damageQueue.Count] = (raw * armor * (amp > 1.0 ? amp : 1.0) * 1.0, leavesOne);
+                damageQueue.Add((mapId, mob, dmg, ownerId));
             }
         }
-        _deferredFx.Add((mapId, mob.Id, mob.X, mob.Y, PitTrapAnim, 0));
+        _deferredFx.Add((mapId, mob.Id, mob.X, mob.Y, anim, 0));
     }
 
-    /// <summary>A creature's Pit trap strike lands (the tick's trap-damage pass, at the strike's own place in it; #423's
+    /// <summary>A creature's trap strike lands (the tick's trap-damage pass, at the strike's own place in it; #423's
     /// review, F2, and its re-check, R1). <paramref name="figure"/> is the strike as it sprang, armour and sleep amplifier
-    /// in (<see cref="SpringPitTrapLocked"/>). Under <c>_lock</c>, against the vita the creature has now
+    /// in (<see cref="QueueTrapStrikeLocked"/>). Under <c>_lock</c>, against the vita the creature has now
     /// (<see cref="PitTrapDamage"/>), so the strike never takes the last vita whatever landed on it first in the beat. An
     /// amplifier armed on the creature since the spring (a Sleep or Doze cast between the tick's step and this pass) is the
     /// one <see cref="TryDamage"/> would multiply the hit by: it is spent here, into the figure the cap reads, so the cap
     /// holds against the blow that really lands and <see cref="TryDamage"/> finds none (#423's second re-check, S1). A
     /// strike that leaves the creature standing lands inside that same hold of the lock, so no other blow can come between
     /// the cap and the hit; with nothing left to multiply it, that hit cannot kill and sends nothing from inside the lock (no
-    /// drops). Then the over-head bar. Only a strike exactly equal to the vita left kills (RTK's strict test); it lands
+    /// drops). Then the over-head bar. Only a Pit strike exactly equal to the vita left kills (RTK's strict test), never
+    /// one that <paramref name="leavesOne"/>; it lands
     /// outside the lock through <see cref="ApplyTrapDamage"/>, as every killing trap hit does, since a kill sends its drops,
     /// and is credited to the owner.</summary>
-    private void ApplyPitStrike(ushort mapId, Mob mob, double figure, uint ownerId)
+    private void ApplyTrapStrike(ushort mapId, Mob mob, double figure, bool leavesOne, uint ownerId)
     {
         int dmg;
         bool landed = false, died = false;
@@ -1457,11 +1552,12 @@ public sealed partial class World
             if (!mob.Alive || mob.IsNpc) return;
             int hp = mob.Hp;
             dmg = hp == 1 ? 0 : PitTrapDamage(figure, 1.0, mob.TakeDamageAmp(Environment.TickCount64), 1.0, hp);
+            if (leavesOne) dmg = Math.Min(dmg, hp - 1);
             if (dmg <= 0) return;
             if (dmg < hp)
             {
                 if (!TryDamage(mapId, mob, dmg, out died, ownerId)) return;
-                Debug.Assert(!died, "a Pit strike capped below the vita left killed inside the world lock");
+                Debug.Assert(!died, "a trap strike capped below the vita left killed inside the world lock");
                 landed = true;
             }
         }
@@ -1550,7 +1646,7 @@ public sealed partial class World
     /// <summary>A creature's poison tick lands (the tick's trap-damage pass, at the tick's own place in it), of every poison.
     /// It never kills: <see cref="MobAiTick.StepStatusBeats"/> cut <paramref name="dmg"/> to leave 1 vita when it queued it,
     /// and it is cut again here, in the same hold of <c>_lock</c> that subtracts it, because a player's blow, a pet's swing
-    /// or a trap can land in between (<see cref="ApplyPitStrike"/> caps its strike the same way). At 1 vita nothing lands.
+    /// or a trap can land in between (<see cref="ApplyTrapStrike"/> caps its strike the same way). At 1 vita nothing lands.
     /// RTK's ticks read the vita as they take it (<c>rtklua/Accepted/Spells/mage/venom.lua:64-68</c>). An armed Sleep or Doze
     /// bonus never multiplies it (<see cref="TryDamage"/>, poisonTick); the tick wakes the creature as any hit does, and the
     /// bonus ends with the sleep (<see cref="Mob.Wake"/>). A blow that cannot kill sends nothing from inside the lock.</summary>
@@ -1567,7 +1663,7 @@ public sealed partial class World
 
     /// <summary>What a trap hit that landed shows, outside <c>_lock</c>: the over-head bar, and on a kill the delayed corpse
     /// despawn and the trap owner's exp. <see cref="ApplyTrapDamage"/>'s own steps, shared with
-    /// <see cref="ApplyPoisonTick"/> and with <see cref="ApplyPitStrike"/>, which no longer drops its hit's
+    /// <see cref="ApplyPoisonTick"/> and with <see cref="ApplyTrapStrike"/>, which no longer drops its hit's
     /// <paramref name="died"/>.</summary>
     private void ShowTrapHit(ushort mapId, Mob mob, bool died, uint ownerId)
     {
@@ -2889,7 +2985,8 @@ public sealed partial class World
     /// (rtklua/Accepted/Spells/mage/venom.lua:65, Spells/NPCs/venom.lua:74, Spells/NPCs/burn.lua:59 and
     /// NPCs/trap/rogue_traps/Spy/toxic_spray.lua:77), whose calculateNetDamage (Mobs/mob.lua:149) then does not multiply; its
     /// poison dart trap sends the figure as it is (poison_dart_trap.lua, while_cast_1500).</para>
-    /// <para><paramref name="swing"/>: the hit is a swing, a player's or a pet's, which RTK works out in swingDamage.lua. On a
+    /// <para><paramref name="swing"/>: the hit is a swing, a player's or any creature's blow at a creature (<see cref="ApplyMobOnMobHit"/>: a
+    /// pet's, or two creatures' at each other), which RTK works out in swingDamage.lua. On a
     /// creature asleep in a Sleep trap a swing takes the trap's 1.3 twice: inside the floor as every hit does (:92), and
     /// again after it, rounded up, before the rear x2 (:143-145, <c>math.ceil(finalDamage * 1.3)</c>). Any other hit takes it
     /// once: magicDamage.lua:95, calculateDamage and calculateNetDamage have no line for the trap.</para></summary>
@@ -3611,14 +3708,21 @@ public sealed partial class World
             catch (Exception e) { (phaseFaults ??= new()).Add(new PhaseFault(PhMorphs, e)); }
             MarkPhase(PhMorphs);
 
-            // (1.3) bladestorm auto-expiry: an untriggered decoy despawns silently after its 21s lifetime —
-            // traps have no ground graphic (same precedent as the hazard family), so this is a plain in-lock
-            // removal, no broadcast/deferral needed.
+            // (1.3) a standing bladestorm's drain on its owner, then trap expiry: an untriggered bladestorm (21 s),
+            // subpath trap (20 s) or Repeating dart (10 s) despawns silently. Traps have no ground graphic, so this is a
+            // plain in-lock removal; only the marker of a spotted one is sent, with the beat's sprung ones.
             try
             {
                 PreSweepProbeForTest?.Invoke(PhDecoys);
-                foreach (var (_, pm) in _maps)
-                    pm.Traps.RemoveAll(t => t.ExpiresAt != 0 && Environment.TickCount64 >= t.ExpiresAt);
+                QueueBladestormDrainsLocked(q.BladestormDrains);
+                foreach (var (pmId, pm) in _maps)
+                    pm.Traps.RemoveAll(t =>
+                    {
+                        if (t.ExpiresAt == 0 || Environment.TickCount64 < t.ExpiresAt) return false;
+                        // Of the kinds that lapse only Set Trap's Repeating dart is ever spotted: its marker goes with it.
+                        if (IsSetTrap(t.Kind)) _deferredTrapClears.Add((pmId, t.Id));
+                        return true;
+                    });
             }
             catch (Exception e) { (phaseFaults ??= new()).Add(new PhaseFault(PhDecoys, e)); }
             MarkPhase(PhDecoys);
@@ -3768,16 +3872,16 @@ public sealed partial class World
         List<(ushort map, uint id, ushort x, ushort y, int anim, int sound)> deferred;
         List<(string key, string hook, ushort map, Mob mob, Session? actor)> hooks;
         List<(ushort map, uint trapId)> trapClears;
-        Dictionary<int, double>? pitFigures = null;
+        Dictionary<int, (double Figure, bool LeavesOne)>? trapStrikes = null;
         lock (_lock)
         {
             deferred = new List<(ushort, uint, ushort, ushort, int, int)>(_deferredFx); _deferredFx.Clear();
             hooks = new List<(string, string, ushort, Mob, Session?)>(_hooks); _hooks.Clear();
             trapClears = new List<(ushort, uint)>(_deferredTrapClears); _deferredTrapClears.Clear();
-            if (_pitStrikeFigures.TryGetValue(q.TrapDamage, out var figures))
+            if (_trapStrikes.TryGetValue(q.TrapDamage, out var strikes))
             {
-                pitFigures = figures;
-                _pitStrikeFigures.Remove(q.TrapDamage);
+                trapStrikes = strikes;
+                _trapStrikes.Remove(q.TrapDamage);
             }
         }
         // Traps that went off this tick: rub out their revealed marker on everyone who had spotted them.
@@ -3857,7 +3961,7 @@ public sealed partial class World
 
         // Trap hits + poison ticks queued above (same reasoning as the mob-swing pass: Session-facing
         // broadcasts/exp can't run under the lock).
-        // A Pit trap's strike and a poison tick each land at their own place in the list, capped against the vita their
+        // A trap's strike and a poison tick each land at their own place in the list, capped against the vita their
         // creature has then.
         int nextTick = 0;
         for (int i = 0; i < q.TrapDamage.Count; i++)
@@ -3868,11 +3972,14 @@ public sealed partial class World
                 nextTick++;
                 Try(() => ApplyPoisonTick(td.map, td.mob, td.dmg, td.ownerId), "ApplyPoisonTick (tick)");
             }
-            else if (pitFigures is not null && pitFigures.TryGetValue(i, out double figure))
-                Try(() => ApplyPitStrike(td.map, td.mob, figure, td.ownerId), "ApplyPitStrike (tick)");
+            else if (trapStrikes is not null && trapStrikes.TryGetValue(i, out var strike))
+                Try(() => ApplyTrapStrike(td.map, td.mob, strike.Figure, strike.LeavesOne, td.ownerId), "ApplyTrapStrike (tick)");
             else
                 Try(() => ApplyTrapDamage(td.map, td.mob, td.dmg, td.ownerId), "ApplyTrapDamage (tick)");
         }
+        // Bladestorms' drains queued above: 5,000 mana off each trap's owner, wherever they are, inside their own monitor.
+        foreach (uint ownerId in q.BladestormDrains)
+            if (Online.ById(ownerId) is { } owner) Try(owner, static o => o.DrainForBladestorm(), "DrainForBladestorm");
         MarkPhase(PhPetTrap);
 
         // Expired pets queued above — plain despawn, no kill/loot.

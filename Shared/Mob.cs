@@ -100,9 +100,9 @@ public sealed class Mob
     }
 
     /// <summary>The latest end of every hold on this creature that a waking hit does NOT end: a paralysis, a slow, a
-    /// barrier, a Snare or Flash trap's hold, the viper stick's proc, Last Stand. <see cref="FrozenUntil"/> is the later of
-    /// this and a running sleep's end. Kept because some of those holds leave no other record (those traps' and the proc's
-    /// fill no slot, Last Stand's is <see cref="LastStandUntil"/>), and a sleep's end can hide all of them in the one field.
+    /// barrier, the viper stick's proc, Last Stand. <see cref="FrozenUntil"/> is the later of
+    /// this and a running sleep's end. Kept because some of those holds leave no other record (the proc's
+    /// fills no slot, Last Stand's is <see cref="LastStandUntil"/>), and a sleep's end can hide all of them in the one field.
     /// Written only through <see cref="Hold"/>; 0 = never held by anything but a sleep.</summary>
     public long WakeKeepsUntil { get; private set; }
 
@@ -193,7 +193,7 @@ public sealed class Mob
     /// data uses — "blinds" · "paras" · "sleeps" · "venoms" · "curses" · "minorcurses" · "disheartens" …
     /// <para>Deliberately separate from <see cref="FrozenUntil"/> / <see cref="BlindUntil"/> / <see
     /// cref="PoisonUntil"/>, which are what the AI reads: those are the MECHANIC, this is the EXCLUSIVITY
-    /// bookkeeping, and they can differ (a Snare trap's hold freezes and fills no slot; a paralysis can freeze past the end
+    /// bookkeeping, and they can differ (the viper stick's proc freezes and fills no slot; a paralysis can freeze past the end
     /// of a sleep's slot). A boss's cast sleep is cut to 2 s in both; a Sleep trap's is not cut.</para>
     /// Null until something is applied — most mobs never carry a status, and this is per-mob on maps that
     /// hold thousands of them.
@@ -232,7 +232,7 @@ public sealed class Mob
     /// armour entry and its graphic under the one key (<c>sp.Key</c> at each curse's call into
     /// <c>World.ApplyMobCurse</c>; the trap's own key for tripwire), so an armour entry
     /// or a graphic under any other key (a Valor cast on the creature, a venom's flash, a sleep's drowse) is left as it
-    /// is. A slot with no key (a non-spell source) is only freed. Caller holds <c>World._lock</c>, as for every write to
+    /// is. A slot with no key is only freed. Caller holds <c>World._lock</c>, as for every write to
     /// these fields.</para></summary>
     public void EndStatus(string category)
     {
@@ -272,7 +272,8 @@ public sealed class Mob
     }
 
     /// <summary>Occupy <paramref name="category"/>'s slot until <paramref name="until"/> (TickCount64), on
-    /// behalf of <paramref name="spellKey"/> (blank for a non-spell source such as a trap).</summary>
+    /// behalf of <paramref name="spellKey"/> (a trap's own key for a trap's: <see cref="SleepTrapKey"/>; blank for a source with
+    /// none).</summary>
     public void SetStatus(string category, long until, string spellKey = "")
     {
         if (string.IsNullOrEmpty(category)) return;

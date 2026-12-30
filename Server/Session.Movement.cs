@@ -349,8 +349,7 @@ public sealed partial class Session
 
         MarkDirty();   // position, unlike most mutations, is only ever picked up by the autosave/disconnect flush
 
-        // Bladestorm is the one trap kind a PLAYER can trigger (see Content.IsBladestormTrap) — the hazard
-        // family (dart/snare/…) stays mob-only, checked separately in World.Tick.
+        // A trap on the new tile, of a kind that springs on a player here (a creature's step is World.MobMovement's).
         _world.CheckPlayerTrapTrigger(this, _char.Map, (ushort)nx, (ushort)ny, (byte)(dir & 3));
 
         // Shared world: everyone ELSE on this map watches us step (0x0C animates our entity to the new

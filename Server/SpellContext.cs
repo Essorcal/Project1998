@@ -593,7 +593,7 @@ public sealed class SpellContext
     /// typed answer for the set_trap dispatcher) and owns its own mana debit. False (with a notice) on a bad
     /// answer or too-low level / not enough mana.</summary>
     public bool placeTrap()     => _s.LuaPlaceTrap(_sp, answer);
-    /// <summary>Place a bladestorm decoy on the caster's tile, auto-expiring in <paramref name="lifetimeMs"/> ms.</summary>
+    /// <summary>Place a bladestorm trap on the caster's tile, auto-expiring in <paramref name="lifetimeMs"/> ms.</summary>
     public void placeBladestorm(double lifetimeMs) => _s.LuaPlaceBladestorm((int)lifetimeMs);
     /// <summary>Spy kit's pick and Ranger's Pit trap: set a trap of <paramref name="kind"/> ("toxic_spray", "tripwire",
     /// "smoke_screen" or "pit_trap", RTK's trap NPCs) on the caster's own tile, owned by the caster, gone in

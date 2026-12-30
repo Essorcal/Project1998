@@ -246,8 +246,6 @@ public sealed class SleepTrapTests
     [InlineData("paras", 900_000)]
     [InlineData("slows", 20_000)]
     [InlineData(World.BarrierHoldSlot, 20_000)]
-    [InlineData("snare", 75_000)]
-    [InlineData("flash", 10_000)]
     public void AnotherHoldOutlivesTheWakingHit(string hold, int ms)
     {
         foreach (bool holdFirst in new[] { true, false })
@@ -255,8 +253,7 @@ public sealed class SleepTrapTests
             {
                 if (!holdFirst) Spring(mob);
                 long before = Environment.TickCount64;
-                if (hold is "snare" or "flash") Spring(mob, hold);
-                else Assert.True(_fx.World.ApplyMobStatus(mob, hold, ms, hold: true, blind: false, spellKey: "other"));
+                Assert.True(_fx.World.ApplyMobStatus(mob, hold, ms, hold: true, blind: false, spellKey: "other"));
                 long end = mob.WakeKeepsUntil;
                 Assert.InRange(end, before + ms, Environment.TickCount64 + ms);
                 if (holdFirst) Spring(mob);

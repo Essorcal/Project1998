@@ -2136,8 +2136,10 @@ public sealed partial class Session
     //    (cureCat "minorcurses") does NOT clear a full curse. CureMatches encodes that direction only.
     // Every other category (venoms/paras/blinds/disheartens/…) is disjoint, so both helpers reduce to equality.
     private static string CatFamily(string cat) => cat == "minorcurses" ? "curses" : cat;
+    // A Snare trap's armour is in a slot of its own (World.SnareTrapSlot), and Atone and its three versions take it off too:
+    // they run removeDuras(curses) and then removeDuras(snares) (RTK Spells/poet/atone.lua:14-15, :48-49, :82-83, :115-116).
     private static bool CureMatches(string statusCat, string cureCat) =>
-        statusCat == cureCat || (cureCat == "curses" && statusCat == "minorcurses");
+        statusCat == cureCat || (cureCat == "curses" && statusCat is "minorcurses" or World.SnareTrapSlot);
 
     // Is a status of this category (or its broader family) active on THIS player? Used for the checkIfCast
     // exclusivity guard, so it uses the SYMMETRIC family collapse (a minor curse blocks a full curse and vice
@@ -2361,6 +2363,9 @@ public sealed partial class Session
     // other poisons keep the line on every tick that takes vita and "The poison passes.".
     private bool _poisonLineEven;
     private string _poisonEndLine = PoisonEndText;
+    // A Poison dart trap on a player (Session.SpringSetTrap): no line on its ticks (its script sends none), and a tick that
+    // would take the last vita is skipped whole, where every other poison's is cut to leave 1.
+    private bool _poisonNoLine, _poisonSkipsLast;
     private const string PoisonEndText = "The poison passes.";
     /// <summary>The clock Toxic spray's line reads (seconds since the epoch, RTK's <c>os.time()</c>). A seam for its facts.</summary>
     internal static Func<long> PoisonLineClock = () => DateTimeOffset.UtcNow.ToUnixTimeSeconds();
@@ -2413,10 +2418,13 @@ public sealed partial class Session
     /// <c>cureCat = venoms</c> cures clear it.
     /// <para><paramref name="openLine"/>, <paramref name="lineOnEvenSeconds"/> and <paramref name="endLine"/> are a
     /// script's own lines where it has its own (Toxic spray's "Poison.", its even-second tick line, no end line); the
-    /// defaults are every other poison's.</para></summary>
+    /// defaults are every other poison's. <paramref name="tickLine"/> false sends no line on a tick, and
+    /// <paramref name="skipLast"/> skips a tick that would take the last vita, where the others cut it to leave 1: a Poison
+    /// dart trap's (RTK NPCs/trap/rogue_traps/poison_dart_trap.lua:52-63).</para></summary>
     internal void ReceivePoison(int dps, int durMs, uint by, int anim, string key, string name, int perTick = 0,
                                 int tickMinMs = 0, int tickMaxMs = 0, string openLine = "Poison courses through you.",
-                                bool lineOnEvenSeconds = false, string endLine = PoisonEndText)
+                                bool lineOnEvenSeconds = false, string endLine = PoisonEndText, bool tickLine = true,
+                                bool skipLast = false)
     {
         using var _ = EnterState();   // #29: cross-thread entry into this session's state
         if (durMs <= 0 || IsDead) return;
@@ -2431,6 +2439,8 @@ public sealed partial class Session
         _poisonBy      = by;
         _poisonLineEven = lineOnEvenSeconds;
         _poisonEndLine  = endLine ?? "";
+        _poisonNoLine   = !tickLine;
+        _poisonSkipsLast = skipLast;
         ReceiveCurse("", 0, durMs, key, name, "venoms");   // the exclusivity slot + the profile duration line
         if (!string.IsNullOrEmpty(openLine)) SendMiniText(openLine);
     }
@@ -2448,9 +2458,11 @@ public sealed partial class Session
         if (was) { if (end.Length > 0) SendMiniText(end); SendStats(); }
     }
 
-    /// <summary>The tick's line: on every tick, or for a poison that asked for it (Toxic spray) only on an even second.</summary>
+    /// <summary>The tick's line: on every tick, for a poison that asked for it only on an even second (Toxic spray) or never
+    /// (a Poison dart trap).</summary>
     private void PoisonLine()
     {
+        if (_poisonNoLine) return;
         if (_poisonLineEven && PoisonLineClock() % 2 != 0) return;
         SendMiniText(PoisonTickText);
     }
@@ -2493,6 +2505,7 @@ public sealed partial class Session
                                                             : now + NextPoisonGap();
 
         int dam = Math.Min(_poisonPerTick, Math.Max(0, (int)_char.Hp - 1));   // never the killing blow
+        if (_poisonSkipsLast && _poisonPerTick >= _char.Hp) dam = 0;          // a Poison dart trap's: `if block.health > damage`
         if (_poisonFxAnim > 0) BroadcastStatusFx(_poisonFxAnim);
         if (dam <= 0)                               // already at 1 HP: keep flashing, stop hurting
         {
@@ -3868,6 +3881,13 @@ public sealed partial class Session
 
     // Set Trap core (see CastTrap + ApplyCast's dispatcher block): resolve the specific trap (typed answer for the
     // set_trap dispatcher, else the spell itself), enforce its level gate, debit its per-kind mana, place it + fx.
+    // Flash, Poison, Death and Sleep set on a PvP map start a 20 s wait before that kind can be set again, kept under the
+    // kind's own spell so that the typed answer and the single spell share it; it is started nowhere else, and refuses
+    // wherever the caster is by then, before the mana is asked, as RTK's setAether and canCast do (Spells/rogue/
+    // flash_trap.lua:4-16, poison_dart_trap.lua, death_trap.lua, sleep_trap.lua). A Repeating dart is one at a time: its
+    // trap goes after 10 s, and setting another is refused in silence, after the mana is asked, while those 10 s run, even
+    // once it has sprung (repeating_dart_trap.lua:3-32). Both the project owner's, 2026-12-29.
+    private const int TrapWaitMs = 20_000, RepeatingDartMs = 10_000;
     internal bool LuaPlaceTrap(SpellDef sp, string? answer)
     {
         SpellDef trapSpell; Content.TrapKind kind; int level, mana;
@@ -3885,9 +3905,16 @@ public sealed partial class Session
         { trapSpell = sp; kind = k; mana = mn; }
         else return false;
 
+        bool waits = kind is Content.TrapKind.Flash or Content.TrapKind.Poison or Content.TrapKind.Death or Content.TrapKind.Sleep;
+        if (waits && OnCooldown(trapSpell.Key, out _)) { SendMiniText($"{trapSpell.Name} isn't ready yet."); return false; }
         if (_char.Mp < (uint)mana) { SendMiniText("You do not have enough mana."); return false; }
+        bool repeating = kind == Content.TrapKind.RepeatingDart;
+        if (repeating && HasStatusFlag(trapSpell.Key)) return false;
         _char.Mp -= (uint)mana;
-        _world.PlaceTrap(_char.Map, _char.X, _char.Y, Content.TrapWireKind(kind), _char.Id);
+        if (waits && Content.IsPvpMap(_char.Map)) SetCooldown(trapSpell.Key, TrapWaitMs);
+        if (repeating) SetStatusFlag(trapSpell.Key, RepeatingDartMs);
+        _world.PlaceTrap(_char.Map, _char.X, _char.Y, Content.TrapWireKind(kind), _char.Id,
+                         repeating ? Environment.TickCount64 + RepeatingDartMs : 0);
         SendStats();
         var fx = Content.FxFor(trapSpell);
         if (fx is not null) BroadcastFx(_char.Id, Content.EffectAnim(fx, trapSpell.PathId), Content.EffectSound(fx, trapSpell.PathId));
@@ -3895,10 +3922,21 @@ public sealed partial class Session
         return true;
     }
 
-    // Bladestorm core: place the decoy; the verb owns mana/cooldown/fx.
+    /// <summary>A second of one of our standing bladestorm traps (<see cref="World.BladestormDrainMana"/>; RTK
+    /// <c>NPCs/trap/rogue_traps/bladestorm_trap.lua:2-12</c>): 5,000 mana, or all that is left. From the world's heartbeat,
+    /// outside its lock. Nothing off a player who is leaving or whose session a second login has replaced.</summary>
+    internal void DrainForBladestorm()
+    {
+        using var _ = EnterState();   // #29: cross-thread entry into this session's state
+        if (LeavingOrReplaced || _char.Mp == 0) return;
+        _char.Mp -= Math.Min(_char.Mp, (uint)World.BladestormDrainMana);
+        SendStats();
+    }
+
+    // Bladestorm core: place the trap; the verb owns mana/cooldown/fx.
     internal void LuaPlaceBladestorm(int lifetimeMs)
     {
-        _world.PlaceTrap(_char.Map, _char.X, _char.Y, "bladestorm", _char.Id, Environment.TickCount64 + lifetimeMs);
+        _world.PlaceTrap(_char.Map, _char.X, _char.Y, World.Bladestorm, _char.Id, Environment.TickCount64 + lifetimeMs);
         Log.Info($"      Bladestorm(lua) -> trap placed at ({_char.X},{_char.Y}), expires in {lifetimeMs}ms");
     }
 
@@ -3980,10 +4018,81 @@ public sealed partial class Session
         using var _ = EnterState();   // #29: this player's own state, on their own thread
         if (IsDead) return;
         SendMiniText("CHOMP!");
+        TakeTrapStrike(ownerVita * 0.5 + ownerMana * 0.5, World.PitTrapAnim, ownerId, "pit", leavesOne: false);
+    }
+
+    /// <summary>One of Set Trap's eight, which this player walked onto alive on a PvP map (<see cref="World.CheckPlayerTrapTrigger"/>,
+    /// on their own thread, after the world lock is released): RTK's <c>NPCs/trap/rogue_traps/</c> script on a player, inside
+    /// this player's own monitor (the project owner, 2026-12-29). "You stepped on a trap!", then
+    /// <list type="bullet">
+    /// <item>dart, repeating, spear, death: the strike (<see cref="TakeTrapStrike"/>), 500, 500, 3,500 or 11,650 through armour,
+    /// the sleep amplifier and the deduction, never the last vita, and graphic 12 (44 for a Death trap).</item>
+    /// <item>snare (<c>snare_trap.lua</c>): refused while a protection, a curse (whatever sets the script's <c>cursed</c>, as for
+    /// Tripwire) or another Snare holds; else armour 20 worse for 75 s and graphic 1.</item>
+    /// <item>flash (<c>flash_trap.lua</c>, <c>Spells/NPCs/blind.lua</c>): refused while a blind holds; else the blinds slot
+    /// for 10 s with the script's line. The view is not darkened, as for a Smoke screen (<see cref="SpringSpyTrap"/>). RTK's
+    /// line opens with the caster's name, which for its trap is the engine's "nothing", so it is the trap's name here.</item>
+    /// <item>sleep (<c>sleep_trap.lua</c>): the sleep and the 1.3 next hit a Doze gives a player, for 38 s, graphic 2 each
+    /// second. No protection stops it, and it takes the place of any sleep that is running.</item>
+    /// <item>poison (<c>poison_dart_trap.lua</c>): refused while a protection or a venom holds; else graphic 11 and 224 s of
+    /// poison (<see cref="ReceivePoison"/>), graphic 1 and 1% of base vita every 1.5 s, with no line: the script has none.</item>
+    /// </list>
+    /// The trap is used up whether or not its effect is refused. The owner is marked as the attacker as the Pit trap marks
+    /// (a strike) and as Toxic spray marks (each poison tick).</summary>
+    internal void SpringSetTrap(string kind, uint ownerId)
+    {
+        using var _ = EnterState();   // #29: this player's own state, on their own thread
+        if (IsDead) return;
+        SendMiniText("You stepped on a trap!");
+        switch (kind)
+        {
+            case "dart" or "repeating" or "spear" or "death":
+                TakeTrapStrike(World.SetTrapStrike(kind), World.SetTrapStrikeAnim(kind), ownerId, kind, leavesOne: true);
+                return;
+            case "snare":
+                if (HasStatusCategory("protections") || HasStatusCategory("curses") || HasStatusCategory(World.SnareTrapSlot)) break;
+                ReceiveCurse("armor", World.SnareTrapArmor, World.SnareTrapMs, World.SnareTrapKey, TrapSpellName(World.SnareTrapKey),
+                             World.SnareTrapSlot);
+                BroadcastFx(_char.Id, World.SnareTrapAnim, 0);
+                break;
+            case "flash":
+                if (HasStatusCategory("blinds")) break;
+                SendMiniText("Flash trap attacks you with Blind spell.");
+                ReceiveCurse("", 0, World.FlashTrapMs, World.FlashTrapKey, TrapSpellName(World.FlashTrapKey), "blinds");
+                break;
+            case "sleep":
+                BuffRemoveAll(b => b.Category == "sleeps");
+                ReceiveSleep("sleeps", World.SleepTrapMs, World.SleepTrapKey, TrapSpellName(World.SleepTrapKey),
+                             World.SleepTrapBeatAnim, World.SleepTrapPcBeatMs);
+                ArmSleepAmp(Mob.SleepTrapAmp, World.SleepTrapMs);
+                break;
+            case "poison":
+                if (HasStatusCategory("protections") || HasStatusCategory("venoms")) break;
+                ReceivePoison(0, World.PoisonDartPcMs, ownerId, World.PoisonDartBeatAnim, World.PoisonDartKey,
+                              TrapSpellName(World.PoisonDartKey), perTick: World.PoisonDartTick(_char.MaxHp),
+                              openLine: "", endLine: "", tickLine: false, skipLast: true);
+                BroadcastFx(_char.Id, World.PoisonDartAnim, 0);
+                break;
+            default:
+                throw new ArgumentException($"no Set Trap trap '{kind}'", nameof(kind));
+        }
+        Log.Info($"   -> {_char.Name} sprang a {kind} trap (owner {ownerId}) on map {_char.Map} at ({_char.X},{_char.Y})");
+    }
+
+    private static string TrapSpellName(string key) => Content.SpellByKey(key)?.Name ?? key;
+
+    /// <summary>A trap's strike on this player, the Pit trap's and Set Trap's four damage kinds': <paramref name="raw"/> through
+    /// RTK's calculateDamage (<see cref="World.PitTrapDamage"/>; armour clamped to -80 and 100), off this player's vita with
+    /// no ward test, the over-head bar and graphic <paramref name="anim"/>, and the owner marked as this player's own PvP
+    /// foe. <paramref name="leavesOne"/>: a strike exactly equal to the vita left leaves 1 as well, which the Pit trap's does
+    /// not (the project owner, 2026-12-29: Set Trap's kinds are "never the last vita"). At 1 vita nothing comes off and the
+    /// graphic still plays. Caller holds this player's monitor.</summary>
+    private void TakeTrapStrike(double raw, int anim, uint ownerId, string what, bool leavesOne)
+    {
         int hp = (int)_char.Hp;
-        int dmg = hp == 1 ? 0 : World.PitTrapDamage(ownerVita * 0.5 + ownerMana * 0.5,
-                                                    World.PitTrapArmorFactor(_char.Ac + Totals().armor, -80),
+        int dmg = hp == 1 ? 0 : World.PitTrapDamage(raw, World.PitTrapArmorFactor(_char.Ac + Totals().armor, -80),
                                                     TakeDamageAmp(), EffDeduction, hp);
+        if (leavesOne) dmg = Math.Min(dmg, hp - 1);
         if (dmg > 0)
         {
             _char.Hp = (uint)Math.Max(0, hp - dmg);
@@ -3992,10 +4101,10 @@ public sealed partial class Session
         SendStats();
         byte pct = PlayerHpPercent();
         _world.BroadcastWideArea(_char.Map, _char.X, _char.Y, p => p.DamageOver(_char.Id, pct, HitCritByte));
-        BroadcastFx(_char.Id, World.PitTrapAnim, 0);
+        BroadcastFx(_char.Id, anim, 0);
         if (ownerId != _char.Id) MarkPvpFoe(ownerId);
-        Log.Info($"   -> {_char.Name} sprang a pit trap (owner {ownerId}) for {dmg} on map {_char.Map} at ({_char.X},{_char.Y})");
-        if (IsDead) Die();   // a strike exactly equal to the vita left, which RTK's strict test lets through
+        Log.Info($"   -> {_char.Name} sprang a {what} trap (owner {ownerId}) for {dmg} on map {_char.Map} at ({_char.X},{_char.Y})");
+        if (IsDead) Die();   // a Pit strike exactly equal to the vita left, which RTK's strict test lets through
     }
 
     /// <summary>This player's max vita and max mana with their gear and buffs (RTK <c>player.maxHealth</c>,
@@ -5156,10 +5265,14 @@ public sealed partial class Session
     private bool CasterGone(string what)
     {
         AssertStateHeld(nameof(CasterGone));
-        if (!_leaving && !IsReplaced) return false;
+        if (!LeavingOrReplaced) return false;
         Log.Info($"      -x (lua) no {what} for '{_char.Name}': {(IsReplaced ? "replaced by a second login" : "leaving")}");
         return true;
     }
+
+    /// <summary>Is this player logging out, or has a second login replaced their session? Asked on their own thread, inside
+    /// their own monitor, which both writers take.</summary>
+    internal bool LeavingOrReplaced => _leaving || IsReplaced;
 
     /// <summary>The Items.csv name of <paramref name="itemKey"/> (<c>ctx:itemName</c>; RTK <c>Item(name).name</c>, the
     /// definition's name), "" for none.</summary>
@@ -7175,16 +7288,15 @@ public sealed partial class Session
     // sword with it (World -> ClearTrapMarker). There is still no player-facing bulk-clear — RTK's own
     // removeSpotTraps is a separate GM-style command.
 
-    /// <summary>Called by World.CheckPlayerTrapTrigger when WE step on our own (or anyone's) bladestorm decoy.
-    /// RTK's damage is ONE number — floor(health*0.5) + calculateDamage(35000 netted against our own armor,
+    /// <summary>Called by World.CheckPlayerTrapTrigger when WE step on our own (or anyone's) bladestorm trap,
+    /// alive and on a PvP map. RTK's damage is ONE number — floor(health*0.5) + calculateDamage(35000 netted against our own armor,
     /// Combat.ApplyArmor mirrors calculateDamage's identical deduction formula) — applied both to us and to
-    /// every mob the facing cone catches. Capped here to leave at least 1 HP on OURSELVES only: a trap
-    /// tripped mid-walk has no death-flow of its own to hook (unlike a real melee/spell kill), same
-    /// "self-cost, never actually lethal" precedent as the sacrifice strikes' own HP cost (verbs.sacrifice
-    /// sets it through ctx:setHp, which never takes a living caster below 1). Returns the UNCAPPED value so the
+    /// every mob the facing cone catches. Capped here to leave at least 1 HP on OURSELVES only, where RTK's can
+    /// kill (the project owner, 2026-12-29: "It would still leave a player 1 vita"). Returns the UNCAPPED value so the
     /// cone's mob targets take the real RTK number, not our clamped one.</summary>
     public int ApplyBladestormSelfDamage()
     {
+        using var _ = EnterState();   // #29: this player's own state, on their own thread
         int effectiveAc = _char.Ac + Totals().armor;
         int raw = (int)(_char.Hp * 0.5) + Combat.ApplyArmor(35000, effectiveAc, floor: -80);
         int applied = Math.Min(raw, (int)_char.Hp - 1);
@@ -7203,8 +7315,7 @@ public sealed partial class Session
     /// (see <see cref="SuteAi.FrigidTrapKind"/>): a flat hit and its own line, "A blast of frigid cold hits
     /// you." The caller has already removed the tile and placed a replacement elsewhere in the room.
     ///
-    /// <para>Unlike the bladestorm self-hit above, this one CAN kill. Bladestorm is your own trap and is
-    /// capped to leave 1 HP for that reason; this is the dungeon's hazard, and a room advertised as having
+    /// <para>Unlike the bladestorm self-hit above, this one CAN kill: this is the dungeon's hazard, and a room advertised as having
     /// "magical traps" that can never actually finish anyone is not a hazard. Routed through
     /// <see cref="ReceiveEnvironmentDamage"/> so it takes the deduction reduction and reaches
     /// <see cref="Die"/> exactly like a creature's spell would.</para></summary>
