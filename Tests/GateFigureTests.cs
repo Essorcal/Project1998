@@ -195,12 +195,15 @@ public sealed class GateFigureTests
         finally { arrived.Set(); LeaveAll(); _fx.World.DespawnMob(From, mob); }
     }
 
-    /// <summary>A jump within one map, swept at any point of it, with everyone and everything that sweep draws gone before
-    /// the traveller is back on the roster: a removal goes to the roster, so it does not reach them. Nothing is left on their
-    /// screen or in their list. Red with the traveller judged by the map they are on rather than by the roster, at every
-    /// frame after the 0x15: the friend, the creature and the item all stay.</summary>
-    [Fact]
-    public void AJumpIsLeftWithNothingThatWentWhileItWasOnNoRoster()
+    /// <summary>A jump within one map, swept at any point of it from a roster read before it, with everyone and everything on
+    /// that roster gone before the traveller is back: a removal goes to the roster, so it does not reach them. Nothing is left
+    /// on their screen or in their list. Gone after the sweep, it is red with the traveller judged by the map they are on
+    /// rather than by the roster, at every frame after the 0x15: the friend, the creature and the item all stay. Gone before
+    /// it, it is red when "on no map" passes for one and the same map: the creature and the item stay.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AJumpIsLeftWithNothingThatWentWhileItWasOnNoRoster(bool goneBeforeTheSweep)
     {
         var wrong = new List<string>();
         int frames = 0;
@@ -222,10 +225,12 @@ public sealed class GateFigureTests
                 {
                     if (n++ != at || _fx.World.View(friend, From).peers.Length > 0) return;   // v is back on the roster
                     swept = true;
-                    v.SyncPeers(peers); v.SyncMobs(mobs); v.SyncGroundItems(items);
+                    void Sweep() { v.SyncPeers(peers); v.SyncMobs(mobs); v.SyncGroundItems(items); }
+                    if (!goneBeforeTheSweep) Sweep();
                     Move(friend, To, X, Y);
                     Assert.True(_fx.World.DespawnMob(From, mob));
                     Assert.Same(item, _fx.World.PickUp(From, item.X, item.Y));
+                    if (goneBeforeTheSweep) Sweep();
                 });
                 Move(v, From, X, Y);
                 if (!swept) break;

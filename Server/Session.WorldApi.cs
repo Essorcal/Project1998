@@ -158,11 +158,11 @@ public sealed partial class Session
     /// <summary>Takes back a creature or an item we have just drawn if its roster is not ours any more: it was picked up,
     /// killed or taken off after the sweep read that roster, or we have left the map. Its own removal, or our 0x15, can have
     /// gone out ahead of the draw, and nothing would take it off again. Asked after the draw, with <paramref name="ours"/>
-    /// read before <paramref name="its"/>: if the two agree, we were on the roster first and it was still there after, so its
+    /// read before <paramref name="its"/>: if the two are one map, we were on the roster first and it was still there after, so its
     /// removal is still to come and will reach us.</summary>
     private void TakeBackIfGone(uint id, int ours, int its)
     {
-        if (its != Mob.AnyMap && its != ours) DespawnEntity(id);
+        if (its != Mob.AnyMap && (its != ours || its == Mob.OffMap)) DespawnEntity(id);   // both off is not one map
     }
 
     // The map rect currently on screen: viewport is 17 wide x 15 tall, self drawn at the camera anchor, so
