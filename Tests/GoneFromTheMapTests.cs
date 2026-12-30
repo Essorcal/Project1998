@@ -27,8 +27,7 @@ public sealed class GoneFromTheMapTests
     private const int Merchant = 990_137;
 
     private const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
-    private static readonly FieldInfo DrawnMobs = typeof(Session).GetField("_drawnMobs", Private)!,
-        ShownItems = typeof(Session).GetField("_shownItems", Private)!, TrapMarkers = typeof(Session).GetField("_trapMarkers", Private)!,
+    private static readonly FieldInfo TrapMarkers = typeof(Session).GetField("_trapMarkers", Private)!,
         WarpMarkers = typeof(Session).GetField("_warpMarkers", Private)!;
 
     private readonly SessionFixture _fx;
@@ -199,6 +198,5 @@ public sealed class GoneFromTheMapTests
         return sees;
     }
 
-    private static bool Listed(Session v, uint id) =>
-        ((Dictionary<uint, byte>)DrawnMobs.GetValue(v)!).ContainsKey(id) || ((HashSet<uint>)ShownItems.GetValue(v)!).Contains(id);
+    private static bool Listed(Session v, uint id) => GateFigureTests.Listed(v, id);
 }

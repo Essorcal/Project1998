@@ -37,6 +37,7 @@ public sealed class GateFigureTests
     private const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
     private static readonly MethodInfo EnterMapMethod = typeof(Session).GetMethod("EnterMap", Private)!;
     private static readonly FieldInfo DrawnPeers = typeof(Session).GetField("_drawnPeers", Private)!,
+        DrawnMobs = typeof(Session).GetField("_drawnMobs", Private)!, ShownItems = typeof(Session).GetField("_shownItems", Private)!,
         SummonTarget = typeof(Session).GetField("_pcSpellTarget", Private)!, Out = typeof(Session).GetField("_out", Private)!,
         MorphLook = typeof(Session).GetField("_morphLook", Private)!;
 
@@ -154,6 +155,52 @@ public sealed class GateFigureTests
         Assert.Empty(wrong);
     }
 
+    /// <summary>A jump within one map, swept at any point of it, with everyone and everything that sweep draws gone before
+    /// the traveller is back on the roster: a removal goes to the roster, so it does not reach them. Nothing is left on their
+    /// screen or in their list. Red with the traveller judged by the map they are on rather than by the roster, at every
+    /// frame after the 0x15: the friend, the creature and the item all stay.</summary>
+    [Fact]
+    public void AJumpIsLeftWithNothingThatWentWhileItWasOnNoRoster()
+    {
+        var wrong = new List<string>();
+        int frames = 0;
+        for (int at = 0, sent = int.MaxValue; at < sent; at++)
+        {
+            var (friend, _, _) = Player(From, X + 1, Y);
+            var (v, _, _) = Player(From, X, Y);
+            var mob = new Mob(_fx.World.AllocateMobId(), 1, X + 2, Y, "Goner", 100);
+            var item = new GroundItem { Id = _fx.World.AllocateItemId(), ItemId = -1, Graphic = 100, X = X + 3, Y = Y };
+            _fx.World.AddMob(From, mob);
+            _fx.World.DropItem(From, item);
+            try
+            {
+                var (peers, mobs) = _fx.World.View(v, From);
+                var items = _fx.World.ItemsOn(From);
+                int n = 0;
+                bool swept = false;
+                var sees = Tap(v, _ =>
+                {
+                    if (n++ != at || _fx.World.View(friend, From).peers.Length > 0) return;   // v is back on the roster
+                    swept = true;
+                    v.SyncPeers(peers); v.SyncMobs(mobs); v.SyncGroundItems(items);
+                    Move(friend, To, X, Y);
+                    Assert.True(_fx.World.DespawnMob(From, mob));
+                    Assert.Same(item, _fx.World.PickUp(From, item.X, item.Y));
+                });
+                Move(v, From, X, Y);
+                if (!swept) break;
+                frames = at + 1;
+
+                var screen = OnScreen(sees);
+                foreach (var (name, id) in new[] { ("friend", friend.PlayerId), ("creature", mob.Id), ("item", item.Id) })
+                    if (screen.Contains(id) || Listed(v, id)) wrong.Add($"{name}, before frame {at}");
+            }
+            finally { LeaveAll(); _fx.World.DespawnMob(From, mob); _fx.World.PickUp(From, item.X, item.Y); }
+        }
+        Assert.True(frames > 4, $"the jump sent {frames} frames off the roster");
+        Assert.Empty(wrong);
+    }
+
     /// <summary>The viewer leaves between the test of the maps and the frame: the beat is about to send the friend's figure
     /// when the viewer's own thread runs the whole move. The figure is taken back, and the friend is drawn when they follow.
     /// Red without the second look at the map: the friend stands on the new map, and is sent nothing when they come.</summary>
@@ -189,21 +236,21 @@ public sealed class GateFigureTests
     }
 
     /// <summary>A refusal made while the viewer was still elsewhere, overtaken by their arrival beside the subject: the
-    /// figure is back on the next beat, and nothing is sent on the one after. The viewer's old map is put back for the length
+    /// figure is back on the next beat, and nothing is sent on the one after. The viewer's old roster is put back for the length
     /// of the draw, since the subject's held monitor lets no arrival finish inside it. Red with a refusal that sends the
     /// removal and leaves the drawn list alone: unseen for good.</summary>
     [Fact]
     public void ARefusalThatWasOvertakenHealsOnTheNextBeat()
     {
-        var (viewer, sees, vc) = Player(From, X - 2, Y);
+        var (viewer, sees, _) = Player(From, X - 2, Y);
         var (v, _, _) = Player(From, X, Y);
         try
         {
             for (int i = 0; i < 2; i++) _fx.World.TickOnceForTest();
             sees.Clear();
-            vc.Map = To;
+            viewer.OnMap = To;
             viewer.ShowPlayer(v);
-            vc.Map = From;
+            viewer.OnMap = From;
             Assert.Equal(new[] { "gone" }, About(sees, v));
             for (int i = 0; i < 2; i++) _fx.World.TickOnceForTest();
             Assert.Equal(new[] { "gone", "drawn" }, About(sees, v));
@@ -368,6 +415,11 @@ public sealed class GateFigureTests
 
     private static bool Drawn(Session viewer, Session who) =>
         ((Dictionary<uint, byte>)DrawnPeers.GetValue(viewer)!).ContainsKey(who.PlayerId);
+
+    /// <summary>Whether <paramref name="id"/>, a player, a creature or an item, is on the viewer's drawn list.</summary>
+    internal static bool Listed(Session viewer, uint id) =>
+        ((Dictionary<uint, byte>)DrawnPeers.GetValue(viewer)!).ContainsKey(id)
+        || ((Dictionary<uint, byte>)DrawnMobs.GetValue(viewer)!).ContainsKey(id) || ((HashSet<uint>)ShownItems.GetValue(viewer)!).Contains(id);
 
     /// <summary>A command as the read loop runs one: a framed 0x0E chat line.</summary>
     private static byte[] ChatFrame(string text)

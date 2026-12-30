@@ -52,19 +52,20 @@ public sealed partial class Session
     /// <para><b>Nor is a player who has left for another map.</b> The same late sweep drew them after their one removal:
     /// their figure stayed if their new tile fell on this screen, and <c>_drawnPeers</c> kept their id, so when they came
     /// back nothing drew them. Their map is written under the monitor held here, after that removal
-    /// (<c>Session.EnterMap</c>), so it is exact. Ours is read bare, since the heartbeat holds no monitor of the viewer's.
-    /// It is never older than the roster that led here: a viewer's map is written before they join its roster. It can be
-    /// newer, when we have just left, and then a refusal is right. One overtaken by our own arrival beside them heals on
-    /// the next sweep, because <see cref="DespawnEntity"/> takes the id out of the store and asks for that sweep.</para>
-    /// <para><b>Our map is read again after the draw</b>, since nothing holds us still while it goes out. We write it before
-    /// our own 0x15: a draw queued ahead of that is wiped by it, and one queued behind it finds the new map here and is taken
-    /// back.</para></summary>
+    /// (<c>Session.EnterMap</c>), so it is exact. Ours is the roster we are on (<see cref="OnMap"/>), read bare, since the
+    /// heartbeat holds no monitor of the viewer's. It is never older than the roster that led here. It can be newer, when we
+    /// have just left, and then a refusal is right. One overtaken by our own arrival beside them heals on the next sweep,
+    /// because <see cref="DespawnEntity"/> takes the id out of the store and asks for that sweep.</para>
+    /// <para><b>Ours is read again after the draw</b>, since nothing holds us still while it goes out. If it is still theirs,
+    /// we were on their roster when the draw went out: their own leaving will reach us, and our own ends in a 0x15 that wipes
+    /// the draw. If not, the draw is taken back, and our arrival draws whoever is there.</para></summary>
     public void ShowPlayer(Session other)
     {
         using var _ = other.EnterState();
         var s = other.Snapshot();
         if (other._leaving && !ReferenceEquals(other, this)) { DespawnEntity(s.Id); return; }
-        if (other._char.Map != _char.Map) { DespawnEntity(s.Id); return; }   // never true of ourselves
+        bool self = ReferenceEquals(other, this);
+        if (other._char.Map != OnMap && !self) { DespawnEntity(s.Id); return; }
         // Stealth (RTK PC_INVIS): the caster is visible ONLY to themselves + group members (who see them faded,
         // form 5); everyone else sees nothing at all. `this` is the viewer, `other` the subject — so a non-group
         // viewer gets a despawn instead of a draw (idempotent; also covers a rogue who was visible then vanished).
@@ -126,7 +127,7 @@ public sealed partial class Session
         if (s.MorphLook != 0)
         {
             SendCreatureList(new[] { (s.Id, (ushort)(0x8000 | s.MorphLook), s.X, s.Y, s.MorphColor, s.Dir) });
-            if (other._char.Map != _char.Map) DespawnEntity(s.Id);   // we left as it went out: see above
+            if (other._char.Map != OnMap && !self) DespawnEntity(s.Id);   // we left as it went out: see above
             return;
         }
         var app = new byte[] { s.Sex, (byte)(s.Dead ? 1 : s.Faded ? 5 : s.Mounted ? 3 : 0), s.Face, s.Armor, s.ArmorColor, s.Weapon, s.Shield };   // [1]=form (5=invisible-spell/faded), [4]=war-paint dye
@@ -135,7 +136,7 @@ public sealed partial class Session
         string plate = Content.ShowNameplates ? s.Name : "";
         // hairColor from the SUBJECT's snapshot — `this` is the viewer, so AppearanceFor must NOT read our own.
         SendLook(s.Id, s.X, s.Y, s.Dir, app, renderKind: 1, plate, $"peer(0x33) id={s.Id} '{s.Name}'", hairColor: s.HairColor);
-        if (other._char.Map != _char.Map) DespawnEntity(s.Id);   // we left as it went out: see above
+        if (other._char.Map != OnMap && !self) DespawnEntity(s.Id);   // we left as it went out: see above
     }
 
     /// <summary>Do the viewer (this) and <paramref name="other"/> share a party? (Used to gate who can see a
@@ -146,16 +147,22 @@ public sealed partial class Session
     private void ShowMob(Mob m)
     {
         SendCreatureList(new[] { (m.Id, (ushort)(0x8000 | m.Sprite), m.X, m.Y, m.Color, m.Dir) });
-        TakeBackIfGone(m.Id, m.OnMap);
+        TakeBackIfGone(m.Id, OnMap, m.OnMap);
     }
 
-    /// <summary>A creature or an item we have just drawn, whose roster is no longer ours: it was picked up, killed or taken
-    /// off after the sweep read that roster, or we have left the map. Its own removal, or our 0x15, can have gone out ahead
-    /// of the draw, and nothing would take it off again. Asked after the draw, never only before it: whichever comes last,
-    /// the draw or the removal, then sees the other. Our map is written before our 0x15, as in <see cref="ShowPlayer"/>.</summary>
-    private void TakeBackIfGone(uint id, int onMap)
+    /// <summary>The map whose roster we are on, <see cref="Mob.OffMap"/> between two: written by the world with the roster,
+    /// under its lock. Not <c>_char.Map</c>, which names the new map before we are on it: whoever goes in that gap is taken
+    /// off the roster's screens, and we are not on the roster.</summary>
+    internal volatile int OnMap = Mob.OffMap;
+
+    /// <summary>Takes back a creature or an item we have just drawn if its roster is not ours any more: it was picked up,
+    /// killed or taken off after the sweep read that roster, or we have left the map. Its own removal, or our 0x15, can have
+    /// gone out ahead of the draw, and nothing would take it off again. Asked after the draw, with <paramref name="ours"/>
+    /// read before <paramref name="its"/>: if the two agree, we were on the roster first and it was still there after, so its
+    /// removal is still to come and will reach us.</summary>
+    private void TakeBackIfGone(uint id, int ours, int its)
     {
-        if (onMap != Mob.AnyMap && onMap != _char.Map) DespawnEntity(id);
+        if (its != Mob.AnyMap && its != ours) DespawnEntity(id);
     }
 
     // The map rect currently on screen: viewport is 17 wide x 15 tall, self drawn at the camera anchor, so

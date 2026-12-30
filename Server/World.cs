@@ -1827,6 +1827,7 @@ public sealed partial class World
             faults = _spawnDirector.EnsureMaterialized(mapId, (s.PlayerX, s.PlayerY));   // instantiate this map's spawns on first entry
             var m = Map(mapId);
             if (!m.Players.Contains(s)) m.Players.Add(s);
+            s.OnMap = mapId;
             m.ViewGen++;                    // a player roster change — the peer sweep reads this list
             // Seed the weather cache to what the newcomer is about to be shown (Session sends it on entry via
             // Weather.Get), so the tick's period-rollover diff compares against the on-screen state and never
@@ -1919,7 +1920,7 @@ public sealed partial class World
         lock (_lock)
         {
             if (!_maps.TryGetValue(mapId, out var m)) return;
-            m.Players.Remove(s);
+            if (m.Players.Remove(s)) s.OnMap = Mob.OffMap;
             // A player roster change. Redundant today — the despawn broadcast below flags every remaining
             // viewer by itself, and deleting this line breaks no fact (the falsification table in
             // briefs/reports/tick-sweep-skip-opus.md, case 2) — and kept because the roster is what moved: a
