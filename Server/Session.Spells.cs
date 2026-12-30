@@ -4064,8 +4064,8 @@ public sealed partial class Session
     /// Tripwire) or another Snare holds; else armour 20 worse for 75 s and graphic 1.</item>
     /// <item>flash (<c>flash_trap.lua</c>, <c>Spells/NPCs/blind.lua</c>): refused while a blind holds, by the project owner's
     /// decision (RTK's script asks that of a player's or a creature's cast alone, so its trap starts the 10 s anew); else the
-    /// blinds slot for 10 s with the script's line. The view is not darkened, as for a Smoke screen (<see cref="SpringSpyTrap"/>). RTK's
-    /// line opens with the caster's name, which for its trap is the engine's "nothing", so it is the trap's name here.</item>
+    /// blinds slot for 10 s with the script's line. The view is not darkened, as for a Smoke screen
+    /// (<see cref="SpringSpyTrap"/>). RTK's line opens with the caster's name, which for its trap is the engine's "nothing", so it is the trap's name here.</item>
     /// <item>sleep (<c>sleep_trap.lua</c>): the sleep and the 1.3 next hit a Doze gives a player, for 38 s, graphic 2 each
     /// second. No protection stops it, and it takes the place of any sleep that is running.</item>
     /// <item>poison (<c>poison_dart_trap.lua</c>): refused while a protection or a venom holds; else graphic 11 and 224 s of

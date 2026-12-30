@@ -208,17 +208,19 @@ public sealed class PoisonRelogTests
         Assert.False(s.Poisoned);
     });
 
-    /// <summary>The clock stops for a poison alone: a curse and a ward taken with it are gone after an hour away, and the poison is
-    /// not. Red with every effect restored from the time it had left.</summary>
+    /// <summary>The clock stops for a poison alone: after an hour away a ward of half an hour is gone, a curse of an hour and a half
+    /// has half an hour left, and the poison has what it had. Red with either given back the hour.</summary>
     [Fact]
     public void EveryOtherEffectsClockRunsOn() => Poisoned("venom_mage", (v, _) =>
     {
-        v.S.ReceiveCurse("armor", 10, 1_800_000, "vex_mage", "Vex", "curses");
+        v.S.ReceiveCurse("armor", 10, 5_400_000, "vex_mage", "Vex", "curses");
         v.S.ItemSetStatus("harden_body_poet", 1_800_000);
         LogOut(v.S);
         Away(_fx, v.C.Name, 3_600_000);
         var (s, _, _, _, _) = Load(_fx, v.C.Name);
-        Assert.Equal((true, "", false), (s.Poisoned, Slot(s, "curses").Key, s.DamageImmune));
+        var (curse, until) = Slot(s, "curses");
+        Assert.Equal((true, "vex_mage", false), (s.Poisoned, curse, s.DamageImmune));
+        Assert.InRange(until - Environment.TickCount64, 1_800_000 - 60_000, 1_800_000 + 1_000);
     });
 
     /// <summary>A row of the server before this one, which saved the slot alone: it loads, and the slot runs out by the clock with no

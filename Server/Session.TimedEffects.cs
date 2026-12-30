@@ -86,7 +86,8 @@ public sealed partial class Session
             to[HeldPoisonGapMin] = _poisonTickMin;
             to[HeldPoisonGapMax] = _poisonTickMax;
             to[HeldPoisonRules] = (long)((_poisonLineEven ? HeldRule.LineOnEvenSeconds : 0) | (_poisonNoLine ? HeldRule.NoTickLine : 0)
-                                       | (_poisonSkipsLast ? HeldRule.SkipsLastTick : 0) | (_poisonEndLine.Length == 0 ? HeldRule.NoEndLine : 0));
+                                       | (_poisonSkipsLast ? HeldRule.SkipsLastTick : 0)
+                                       | (_poisonEndLine.Length == 0 ? HeldRule.NoEndLine : 0));
         }
         if (doze)
         {
@@ -135,8 +136,8 @@ public sealed partial class Session
     /// <summary>The moment this session ended (<c>Environment.TickCount64</c>), or 0 while it has not. Set once, under
     /// the state monitor, by <see cref="FreezeWaits"/> from the logout teardown just before its final write. From then
     /// on every capture of this session writes each spell wait, a poison and a Doze as it stood at that moment rather
-    /// than at the moment of the capture, so a wait does not run down while the character is logged off even when a later write lands: the
-    /// next login's kick of this session parked in the departed table (<c>KickForReplacement</c>), which writes the
+    /// than at the moment of the capture, so a wait does not run down while the character is logged off even when a later
+    /// write lands: the next login's kick of this session parked in the departed table (<c>KickForReplacement</c>), which writes the
     /// row again, and which is also the one retry a failed final write gets (a departed session is off its map, so no
     /// sweep reaches it). As RTK, which stops the player's timers at the disconnect (pc.c pc_stoptimer).
     /// A session replaced while still live (a second login while the first is online) never reaches the teardown's
