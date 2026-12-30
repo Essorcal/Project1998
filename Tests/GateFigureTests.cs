@@ -37,7 +37,8 @@ public sealed class GateFigureTests
     private const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
     private static readonly MethodInfo EnterMapMethod = typeof(Session).GetMethod("EnterMap", Private)!;
     private static readonly FieldInfo DrawnPeers = typeof(Session).GetField("_drawnPeers", Private)!,
-        SummonTarget = typeof(Session).GetField("_pcSpellTarget", Private)!, Out = typeof(Session).GetField("_out", Private)!;
+        SummonTarget = typeof(Session).GetField("_pcSpellTarget", Private)!, Out = typeof(Session).GetField("_out", Private)!,
+        MorphLook = typeof(Session).GetField("_morphLook", Private)!;
 
     private readonly SessionFixture _fx;
     private readonly List<(Session Session, Character Character)> _in = new();
@@ -151,6 +152,40 @@ public sealed class GateFigureTests
         }
         Assert.True(frames > 4, $"the move sent {frames} frames");
         Assert.Empty(wrong);
+    }
+
+    /// <summary>The viewer leaves between the test of the maps and the frame: the beat is about to send the friend's figure
+    /// when the viewer's own thread runs the whole move. The figure is taken back, and the friend is drawn when they follow.
+    /// Red without the second look at the map: the friend stands on the new map, and is sent nothing when they come.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]   // the friend wears a creature's shape, which goes out as another frame
+    public void AFigureOnItsWayOutWhenTheViewerLeavesIsTakenBack(bool morphed)
+    {
+        var (friend, _, _) = Player(From, X + 1, Y);
+        var (v, _, vc) = Player(From, X, Y);
+        try
+        {
+            if (morphed) MorphLook.SetValue(friend, (ushort)5);
+            v.DespawnEntity(friend.PlayerId);   // so the next beat draws them
+            Thread? move = null;
+            var sees = Tap(v, f =>
+            {
+                if (move is not null || f[3] != (morphed ? ServerOp.CreatureList : ServerOp.PlayerLook)) return;
+                move = new Thread(() => Move(v, To, X, Y)) { IsBackground = true };
+                move.Start();
+                Assert.True(move.Join(TimeSpan.FromSeconds(60)), "the move never finished");
+            });
+            _fx.World.TickOnceForTest();
+            Assert.NotNull(move);
+            Assert.Equal(To, vc.Map);
+            Assert.DoesNotContain(friend.PlayerId, OnScreen(sees));
+            Assert.False(Drawn(v, friend));
+
+            Move(friend, To, X + 1, Y);
+            Assert.Contains(friend.PlayerId, OnScreen(sees));
+        }
+        finally { LeaveAll(); }
     }
 
     /// <summary>A refusal made while the viewer was still elsewhere, overtaken by their arrival beside the subject: the

@@ -55,7 +55,10 @@ public sealed partial class Session
     /// (<c>Session.EnterMap</c>), so it is exact. Ours is read bare, since the heartbeat holds no monitor of the viewer's.
     /// It is never older than the roster that led here: a viewer's map is written before they join its roster. It can be
     /// newer, when we have just left, and then a refusal is right. One overtaken by our own arrival beside them heals on
-    /// the next sweep, because <see cref="DespawnEntity"/> takes the id out of the store and asks for that sweep.</para></summary>
+    /// the next sweep, because <see cref="DespawnEntity"/> takes the id out of the store and asks for that sweep.</para>
+    /// <para><b>Our map is read again after the draw</b>, since nothing holds us still while it goes out. We write it before
+    /// our own 0x15: a draw queued ahead of that is wiped by it, and one queued behind it finds the new map here and is taken
+    /// back.</para></summary>
     public void ShowPlayer(Session other)
     {
         using var _ = other.EnterState();
@@ -120,13 +123,19 @@ public sealed partial class Session
             // waiting on the map to change. The flag belongs with the write that creates the obligation.
             if (banded) MarkSweepPending();
         }
-        if (s.MorphLook != 0) { SendCreatureList(new[] { (s.Id, (ushort)(0x8000 | s.MorphLook), s.X, s.Y, s.MorphColor, s.Dir) }); return; }
+        if (s.MorphLook != 0)
+        {
+            SendCreatureList(new[] { (s.Id, (ushort)(0x8000 | s.MorphLook), s.X, s.Y, s.MorphColor, s.Dir) });
+            if (other._char.Map != _char.Map) DespawnEntity(s.Id);   // we left as it went out: see above
+            return;
+        }
         var app = new byte[] { s.Sex, (byte)(s.Dead ? 1 : s.Faded ? 5 : s.Mounted ? 3 : 0), s.Face, s.Armor, s.ArmorColor, s.Weapon, s.Shield };   // [1]=form (5=invisible-spell/faded), [4]=war-paint dye
         // The nameplate is drawn straight off this string, so an empty name is the whole "hide nameplates"
         // mechanism — server-side, no client patch (see Content.ShowNameplates).
         string plate = Content.ShowNameplates ? s.Name : "";
         // hairColor from the SUBJECT's snapshot — `this` is the viewer, so AppearanceFor must NOT read our own.
         SendLook(s.Id, s.X, s.Y, s.Dir, app, renderKind: 1, plate, $"peer(0x33) id={s.Id} '{s.Name}'", hairColor: s.HairColor);
+        if (other._char.Map != _char.Map) DespawnEntity(s.Id);   // we left as it went out: see above
     }
 
     /// <summary>Do the viewer (this) and <paramref name="other"/> share a party? (Used to gate who can see a
