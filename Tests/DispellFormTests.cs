@@ -131,8 +131,8 @@ public sealed class DispellFormTests
     /// for Marketer guise's 410. Those are the forms' own scripts: none of the other uncasts plays anything
     /// (<c>rtklua/Accepted/Spells/mage/beast.lua:37-42</c>, <c>mage/gangrel.lua</c>, <c>rogue/beast.lua</c>, <c>feral.lua</c>,
     /// <c>gangrel.lua</c>, <c>rodent.lua</c>, <c>dagger_uniform.lua</c>, <c>Subpaths/Druid/druids_rodent.lua</c>,
-    /// <c>Chongun/chongun_uniform.lua</c>, <c>Geomancer/elemental_mastery.lua</c>; <c>Barbarian/wilderness_guise.lua</c> has
-    /// none), and Marketer guise's plays 410 (<c>Merchant/marketer_guise.lua</c>). The project owner, 2026-12-29, "as RTK".
+    /// <c>Chongun/chongun_uniform.lua</c>, <c>Geomancer/elemental_mastery.lua</c>, and the five in
+    /// <c>Barbarian/wilderness_guise.lua</c>), and Marketer guise's plays 410 (<c>Merchant/marketer_guise.lua</c>). The project owner, 2026-12-29, "as RTK".
     /// Red with sound 411 back in <c>Session.RevertMorph</c>, for every form but those three.</summary>
     [Theory]
     [InlineData("time")]

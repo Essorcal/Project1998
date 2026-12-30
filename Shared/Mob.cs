@@ -202,7 +202,7 @@ public sealed class Mob
     /// <para>Deliberately separate from <see cref="FrozenUntil"/> / <see cref="BlindUntil"/> / <see
     /// cref="PoisonUntil"/>, which are what the AI reads: those are the MECHANIC, this is the EXCLUSIVITY
     /// bookkeeping, and they can differ (the viper stick's proc freezes and fills no slot; a paralysis can freeze past the end
-    /// of a sleep's slot). A boss's cast sleep is cut to 2 s in both; a Sleep trap's is not cut.</para>
+    /// of a sleep's slot). A boss's cast sleep is cut to 3 s in both; a Sleep trap's is not cut.</para>
     /// Null until something is applied — most mobs never carry a status, and this is per-mob on maps that
     /// hold thousands of them.
     /// <para>The slot remembers WHICH SPELL filled it, not just when it lapses, so a refused hold can
