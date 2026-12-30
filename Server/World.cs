@@ -1384,7 +1384,7 @@ public sealed partial class World
             {
                 // ONE HP-percent damage number computed from the trigger (RTK block.health*0.75, or *0.05 on
                 // instance/high maps ids >= 60000), applied uniformly to the trigger itself AND every mob the
-                // facing cone catches — see Content.IsBladestormTrap. The PC-trigger case (World.
+                // facing cone catches. The PC-trigger case (World.
                 // CheckPlayerTrapTrigger) mirrors this but nets against the trigger's OWN armor instead.
                 var mm = Map(mapId);
                 int dmg = Math.Max(1, (int)(mob.Hp * (mapId < 60000 ? 0.75 : 0.05)));
@@ -2985,7 +2985,8 @@ public sealed partial class World
     /// (rtklua/Accepted/Spells/mage/venom.lua:65, Spells/NPCs/venom.lua:74, Spells/NPCs/burn.lua:59 and
     /// NPCs/trap/rogue_traps/Spy/toxic_spray.lua:77), whose calculateNetDamage (Mobs/mob.lua:149) then does not multiply; its
     /// poison dart trap sends the figure as it is (poison_dart_trap.lua, while_cast_1500).</para>
-    /// <para><paramref name="swing"/>: the hit is a swing, a player's or a pet's, which RTK works out in swingDamage.lua. On a
+    /// <para><paramref name="swing"/>: the hit is a swing, a player's or any creature's blow at a creature (<see cref="ApplyMobOnMobHit"/>: a
+    /// pet's, or two creatures' at each other), which RTK works out in swingDamage.lua. On a
     /// creature asleep in a Sleep trap a swing takes the trap's 1.3 twice: inside the floor as every hit does (:92), and
     /// again after it, rounded up, before the rear x2 (:143-145, <c>math.ceil(finalDamage * 1.3)</c>). Any other hit takes it
     /// once: magicDamage.lua:95, calculateDamage and calculateNetDamage have no line for the trap.</para></summary>

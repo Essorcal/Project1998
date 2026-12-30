@@ -1937,8 +1937,9 @@ public static partial class Content
     // RTK rogue/set_trap.lua (dispatcher, "What trap? >" SplQuestion — Spells.csv row 2701) + the 8
     // individual set_X_trap spells (dart_trap.lua/snare_trap.lua/repeating_dart_trap.lua/flash_trap.lua/
     // spear_trap.lua/poison_dart_trap.lua/death_trap.lua/sleep_trap.lua, Spells.csv rows 2702-2709): places
-    // a hidden hazard on the caster's own tile (World.PlaceTrap) that fires once a MOB steps onto it
-    // (World.Tick's movement pass — see Trap/TriggerTrapLocked), then despawns. The dispatcher itself
+    // a hidden hazard on the caster's own tile (World.PlaceTrap) that fires once a creature steps onto it
+    // (World.Tick's movement pass — see Trap/TriggerTrapLocked), or a player alive on a PvP map (World.CheckPlayerTrapTrigger,
+    // Session.SpringSetTrap; the project owner, 2026-12-29), then despawns. The dispatcher itself
     // spends no mana (set_trap.lua never touches player.magic) — it just re-runs the SAME level gate +
     // mana cost as casting the specific trap directly, keyed off the typed answer. Real per-kind level/mana
     // straight from each spell's own Lua, not trusted from the CSV (SplLevel is 0 for all 9 — the familiar
@@ -1947,7 +1948,8 @@ public static partial class Content
     // out of scope here, revisit alongside the Poet pet-summon system if pets ever cast their own spells.
     public enum TrapKind { Dart, Snare, RepeatingDart, Flash, Spear, Poison, Death, Sleep }
     // Loaded from game-data/Traps.csv (spell-side cast cost; kind = TrapKind enum name) in Load() — see
-    // LoadTrapSpells. The trigger-side effect (damage/durations) stays in World.TriggerTrapLocked.
+    // LoadTrapSpells. The trigger-side effect (damage/durations) stays in World.TriggerTrapLocked and
+    // Session.SpringSetTrap; the 20 s waits and the Repeating dart's 10 s in Session.LuaPlaceTrap.
     private static IReadOnlyDictionary<string, (TrapKind Kind, int Level, int Mana)> TrapSpells
     {
         get => _snapshotBuilder?.TrapSpells ?? Snapshot.TrapSpells;

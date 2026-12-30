@@ -232,7 +232,7 @@ public sealed class Mob
     /// armour entry and its graphic under the one key (<c>sp.Key</c> at each curse's call into
     /// <c>World.ApplyMobCurse</c>; the trap's own key for tripwire), so an armour entry
     /// or a graphic under any other key (a Valor cast on the creature, a venom's flash, a sleep's drowse) is left as it
-    /// is. A slot with no key (a non-spell source) is only freed. Caller holds <c>World._lock</c>, as for every write to
+    /// is. A slot with no key is only freed. Caller holds <c>World._lock</c>, as for every write to
     /// these fields.</para></summary>
     public void EndStatus(string category)
     {
@@ -272,7 +272,8 @@ public sealed class Mob
     }
 
     /// <summary>Occupy <paramref name="category"/>'s slot until <paramref name="until"/> (TickCount64), on
-    /// behalf of <paramref name="spellKey"/> (blank for a non-spell source such as a trap).</summary>
+    /// behalf of <paramref name="spellKey"/> (a trap's own key for a trap's: <see cref="SleepTrapKey"/>; blank for a source with
+    /// none).</summary>
     public void SetStatus(string category, long until, string spellKey = "")
     {
         if (string.IsNullOrEmpty(category)) return;

@@ -4194,17 +4194,18 @@ lives in `Server/Combat.cs` so both attack directions use one verified implement
     triggered). `World.PlaceTrap`/`TrapsNear` are the public API; triggering is wired into `World.Tick`'s
     EXISTING mob-movement loop (both the chase-toward-target branch and the normal wander-step branch) — the
     instant a mob's new tile matches a live trap, the trap is removed and `TriggerTrapLocked` fires its
-    effect. **PC-triggering was deliberately left out** (mobs only) — same "no PvP damage path" precedent as
-    every debuff/sacrifice-strike spell earlier in this audit; flagged here rather than silently narrowed.
-    Effects: Dart/RepeatingDart/Spear/Death (500/500/3500/11650 flat damage — RepeatingDart is, despite the
-    name, byte-for-byte the same single-hit script as Dart in the real Lua) go through a new deferred
-    `trapDamage` queue processed after `Tick`'s lock releases (`World.ApplyTrapDamage`, mirroring the
-    pre-existing mob-swing `hits` queue — a kill still credits the trap's owner with exp via the existing
-    `Session.AwardExp`). Sleep is a sleep like a cast one, for 38s, a boss's too: graphic 2 every 1.5s, and the
+    effect. A player springs one with their own step, only alive and on a PvP map, and elsewhere it stays
+    (`World.CheckPlayerTrapTrigger`, `Session.SpringSetTrap`), as each RTK click's `block.state` and `canPK` tests
+    have it (the project owner, 2026-12-29).
+    Effects on a creature: Dart/RepeatingDart/Spear/Death strike for 500/500/3500/11650 to 0 armor (RepeatingDart is,
+    despite the name, the same single-hit script as Dart in the real Lua) through its armor and sleep bonus, and always
+    leave it at least 1 vita, read when the strike lands, so they never kill and never pay; graphic 12, Death's 44
+    (`World.QueueTrapStrikeLocked`, landed after `Tick`'s lock releases by `World.ApplyTrapStrike`, the Pit trap's path,
+    whose exact strike still kills). Sleep is a sleep like a cast one, for 38s, a boss's too: graphic 2 every 1.5s, and the
     first hit wakes the creature and lands 1.3 times, a swing 1.3 times again after its floor (`Mob.SleepInTrap`,
-    `World.TryDamage`). Snare/Flash are simplified to a `Mob.FrozenUntil` hold (75s/10s) — RTK's
-    real snare is a +20 armor debuff and flash is a `blind.cast`, neither of which this server models as a
-    distinct mechanic, a deliberate simplification rather than an oversight. Poison is a REAL
+    `World.TryDamage`). Snare makes its armor 20 worse for 75s in a slot of its
+    own (`World.SnareTrapSlot`) and holds nothing, refused over a curse or another Snare; Flash is the blind Smoke screen
+    gives (`Mob.BlindUntil`), for 10s. Poison is a REAL
     damage-over-time (`Mob.PoisonUntil`/`PoisonNextTick`/`PoisonTickDam`/`PoisonOwnerId`, new fields on
     `Shared.Mob`), ticking every 1500ms inside `World.Tick` for 1% of max HP (capped [1,1000]), with graphic 1
     over the creature on each tick, for RTK's 1 + random(1500, 30000) as its creature timer counts it
@@ -4217,6 +4218,12 @@ lives in `Server/Combat.cs` so both attack directions use one verified implement
     Where RTK's last tick sets the vita to 1 with no hit, and so leaves a sleep and its bonus, this one wakes too. A
     tick that wakes a player ends their bonus the same way (`Session.TickPoison`), and a sleep that runs out takes its
     bonus with it, a boss's after 2 s (`World.ArmSleepAmp`).
+    On a player: the four strikes the same way (armor held to -80), "You stepped on a trap!" first; Snare's 20 armor for
+    75s, refused over a curse, a protection or a Snare; Sleep a sleep of up to 38s that the first hit ends, landing 1.3
+    times; Flash the blinds slot for 10s, the view not darkened; Poison 1% of base vita (at most 1,000) every 1.5s for
+    224s, never the last vita.
+    Setting: on a PvP map a Flash, Poison, Death or Sleep starts a 20s wait before that kind can be set again, kept under
+    the kind's own spell; a Repeating dart is one at a time and lapses after 10s (`Session.LuaPlaceTrap`).
     **`spot_traps` (the trap-reveal spell) turned out to be a DOG/companion-pet spell**
     (`Spells.csv` `SplPthId=99`, `rtklua/Accepted/Spells/dog/spot_traps.lua`) that a player character never
     learns directly — out of scope here, not silently dropped; revisit only if pets ever cast their own
