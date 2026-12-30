@@ -34,7 +34,7 @@ public sealed class SleepTrapTests
 
     // ===== the sleep =====================================================================================
 
-    /// <summary>38 s asleep and held, a boss too, which a cast holds 2 s. Red with the trap's old hold, which fills no slot.</summary>
+    /// <summary>38 s asleep and held, a boss too, which a cast holds 3 s. Red with the trap's old hold, which fills no slot.</summary>
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

@@ -8,7 +8,7 @@ namespace Tests;
 
 /// <summary>
 /// The harder next hit a Sleep or Doze arms ends with that sleep (the project owner, 2026-12-29, as RTK). It outlasted it in two
-/// places, and nothing complained: a boss sleeps 2 s and kept the bonus for the spell's 8 or 10 s, and a player woken by a poison
+/// places, and nothing complained: a boss sleeps 3 s and kept the bonus for the spell's 8 or 10 s, and a player woken by a poison
 /// tick kept it for the rest of the Doze. In RTK the bonus is the sleep: a boss's one duration is cut
 /// (<c>rtklua/Accepted/Spells/mage/sleep.lua:23-24</c>, <c>mage/doze.lua:30-31</c>), a tick's loss ends it
 /// (<c>rtk/src/map/clif.c:1313-1318</c>, <c>mage/doze.lua:61-63</c>), and either way the <c>uncast</c> sets <c>sleep = 1</c>
@@ -27,7 +27,9 @@ public sealed class SleepBonusEndsWithTheSleepTests
 
     private static readonly FieldInfo NextActionTick = Private("_nextActionTick"), ActionCount = Private("_actionCount"),
         Amp = Private("_dmgAmp"), AmpUntil = Private("_dmgAmpUntil"), SleepUntil = Private("_sleepUntil"),
-        NextPoison = Private("_poisonNextTick"), FoeUntil = Private("_pvpFoeUntil");
+        NextPoison = Private("_poisonNextTick"), PerTick = Private("_poisonPerTick"), FoeUntil = Private("_pvpFoeUntil");
+    private static readonly MethodInfo DozeCommand =
+        typeof(Session).GetMethod("DozeSelfCmd", BindingFlags.Instance | BindingFlags.NonPublic)!;
     private static FieldInfo Private(string name) =>
         typeof(Session).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!;
 
@@ -49,10 +51,12 @@ public sealed class SleepBonusEndsWithTheSleepTests
         }
     }
 
-    /// <summary>All eight spells, on a boss and on an ordinary creature: the bonus ends when the sleep does, 2 s after the cast on
+    /// <summary>All eight spells, on a boss and on an ordinary creature: the bonus ends when the sleep does, 3 s after the cast on
     /// a boss and the spell's own 8 or 10 s on any other. While the sleep holds, the next hit takes it, once; once it has run
     /// out, a hit lands its own figure. The same whether the caster, another player or no player hits. Red on the boss rows with
-    /// <c>Session.LuaAmplify</c> arming the uncut length (<c>World.ArmDamageAmp</c>).</summary>
+    /// <c>Session.LuaAmplify</c> arming the uncut length (<c>World.ArmDamageAmp</c>), and with a boss's sleep back at 2 s.
+    /// The 3 s are two beats of RTK's creature timer: a figure of 2,000 (<c>mage/sleep.lua:23-24</c>, <c>doze.lua:30-31</c>)
+    /// that loses 1,000 every 1.5 s (<c>rtk/src/map/mob.c:479, :653-655</c>).</summary>
     [Theory]
     [MemberData(nameof(Sleeps))]
     public void ACreaturesBonusEndsWithItsSleep(string key, bool boss)
@@ -61,7 +65,7 @@ public sealed class SleepBonusEndsWithTheSleepTests
         var sp = Content.SpellByKey(key)!;
         int length = Content.FxFor(sp)!.DurationMs;
         Assert.True(length > 2_000);
-        if (boss) length = 2_000;
+        if (boss) length = 3_000;
         int amplified = key is "sleep_mage" or "sweet_musings_mage" or "essence_of_poppies_mage" or "stillness_mage" ? 499 : 432;
         var caster = Player("Caster", map, X, Y, key);
         var other = Player("Other", map, X, Y + 2);
@@ -81,11 +85,12 @@ public sealed class SleepBonusEndsWithTheSleepTests
                             before = Environment.TickCount64;
                             Cast(caster.S, key, mob.Id);
                             after = Environment.TickCount64;
-                            if (after - before > 1_000)   // a stall could outlast a boss's 2 s inside the cast: cast again
+                            if (after - before > 1_000)   // a stall could outlast a boss's 3 s inside the cast: cast again
                                 _fx.World.UnderWorldLockForTest(() => mob.Wake(after));
                         }
                         Assert.InRange(SlotEnd(mob), before + length, after + length);
                         Assert.Equal(SlotEnd(mob), mob.DamageAmpUntil);
+                        Assert.Equal((SlotEnd(mob), SlotEnd(mob)), (mob.FrozenUntil, Assert.Single(mob.FxRepeats!).Until));
 
                         Move(mob, ranOut ? Environment.TickCount64 - SlotEnd(mob) : TenMinutes);
                         Assert.Equal(!ranOut, _fx.World.MobHasStatus(mob, Mob.SleepSlot));
@@ -98,6 +103,29 @@ public sealed class SleepBonusEndsWithTheSleepTests
                 }
         }
         finally { _fx.World.LeaveMap(other.S, map); _fx.World.LeaveMap(caster.S, map); }
+    }
+
+    /// <summary>Only the sleeps got the longer time: a paralysis, a blind or a slow on a boss still ends 2 s after it is laid
+    /// (the hold's own primitive, asked for 20 s). Red with <c>Session.LuaHoldTarget</c> giving every hold on a boss the
+    /// sleeps' 3 s.</summary>
+    [Theory]
+    [InlineData("paralyze_mage", "paras", false)]
+    [InlineData("blind_mage", "blinds", true)]
+    [InlineData("paralyze_mage", "slows", false)]
+    public void AnyOtherHoldOnABossIsStillTwoSeconds(string key, string slot, bool blind)
+    {
+        ushort map = SessionFixture.FreshMap();
+        var caster = Player("Caster", map, X, Y);
+        var mob = new Mob(_fx.World.AllocateMobId(), 1, X + 1, Y, "Held", 1_000_000) { IsBoss = true };
+        _fx.World.AddMob(map, mob);
+        try
+        {
+            var ctx = new SpellContext(caster.S, Content.SpellByKey(key)!, mob.Id, null);
+            long before = Environment.TickCount64;
+            Assert.True(caster.S.WithState(() => ctx.holdTarget(slot, 20_000, !blind, blind, 0)));
+            Assert.InRange(mob.Statuses![slot].Until, before + 2_000, Environment.TickCount64 + 2_000);
+        }
+        finally { _fx.World.DespawnMob(map, mob); _fx.World.LeaveMap(caster.S, map); }
     }
 
     /// <summary>The hold and the arming are two steps, and a hit or a poison tick on another thread can wake the target between
@@ -153,7 +181,7 @@ public sealed class SleepBonusEndsWithTheSleepTests
     // ===== a player under a poison tick ==================================================================
 
     /// <summary>A tick on a player under each Doze, laid by another player's cast: it ends the sleep and the bonus with it, so the
-    /// next real hit of 333 lands 333. The tick itself is what the same tick is on them awake: its figure (or what leaves 1), its
+    /// next real hit of 333 lands 333. The tick itself is what the same tick is on them awake: its figure, its
     /// line, its bar and the poisoner's foe mark, with "The pain wakes you." ahead. Red with the bonus left by
     /// <c>Session.TickPoison</c>: the hit lands 432.</summary>
     [Theory]
@@ -161,7 +189,7 @@ public sealed class SleepBonusEndsWithTheSleepTests
     [InlineData("voids_touch_mage", 10_000u)]
     [InlineData("still_ethers_mage", 10_000u)]
     [InlineData("still_waters_mage", 10_000u)]
-    [InlineData("doze_mage", 30u)]
+    [InlineData("doze_mage", Figure + 1u)]
     public void ATickThatWakesAPlayerEndsTheBonus(string key, uint hp) => Dozed(key, (caster, v) =>
     {
         Poison(v.S, caster.S.PlayerId);
@@ -171,13 +199,49 @@ public sealed class SleepBonusEndsWithTheSleepTests
         SetAsleep(v.S, true);
         var slept = TickAt(v, hp);
 
-        Assert.Equal((uint)Math.Max(1, (int)hp - Figure), awake.Hp);
+        Assert.Equal(hp - Figure, awake.Hp);
         Assert.Equal(new[] { "Poison is spreading through your veins." }, awake.Lines);
         Assert.Equal(new[] { "The pain wakes you." }.Concat(awake.Lines), slept.Lines);
         Assert.Equal((awake.Hp, awake.Bars, caster.S.PlayerId), (slept.Hp, slept.Bars, slept.Foe));
         Assert.Equal((1, caster.S.PlayerId), (awake.Bars.Split(' ').Length, awake.Foe));
         Assert.False(v.S.Asleep);
         Assert.Equal(Raw, Hit(v, () => v.S.ReceiveMobSpell(Raw, Creature(), "Ice ray")));
+    });
+
+    /// <summary>The tick whose figure would take a player's last vita leaves 1 and wakes nobody: the sleep and the bonus stay, and
+    /// the next real hit takes it. Every poison a player can carry, each laid by its own route: a player's Venom, Burn and the
+    /// NPC Venom (<c>health = 1</c>: <c>mage/venom.lua:57-59</c>, <c>NPCs/burn.lua:52-54</c>, <c>NPCs/venom.lua:62-64</c>), Toxic
+    /// spray (<c>Spy/toxic_spray.lua:65-67</c>), a creature's spell (as the NPC Venom, the one RTK's creatures cast), and a Poison
+    /// dart trap, whose last tick takes nothing (<c>poison_dart_trap.lua:61</c>). Its line, bar and foe mark are a tick's. Red
+    /// with <c>Session.TickPoison</c> waking on every tick, for all but the dart.</summary>
+    [Theory]
+    [InlineData("venom_mage")]
+    [InlineData("burn")]
+    [InlineData("venom")]
+    [InlineData(World.ToxicSprayTrap)]
+    [InlineData("a creature's")]
+    [InlineData(World.PoisonDartKey)]
+    public void TheLastTickLeavesAPlayerAsleep(string poison) => Dozed("doze_mage", (caster, v) =>
+    {
+        uint by = caster.S.PlayerId;
+        switch (poison)
+        {
+            case World.ToxicSprayTrap: v.S.SpringSpyTrap(poison, by); break;
+            case World.PoisonDartKey: v.S.SpringSetTrap("poison", by); break;
+            case "a creature's":
+                v.S.ReceivePoison(0, TenMinutes, 0, 0, "mob_Venom", "Venom", perTick: Figure);
+                break;
+            default: v.S.ReceivePoison(0, TenMinutes, by, 0, poison, "Venom", perTick: Figure); break;
+        }
+        bool dart = poison == World.PoisonDartKey;
+        uint figure = (uint)Read<int>(v.S, PerTick);
+        Assert.True(figure > 1);
+        var last = TickAt(v, figure);
+        Assert.Equal((dart ? figure : 1u, true), (last.Hp, v.S.Asleep));
+        Assert.Equal((1.3, dart || poison == "a creature's" ? 0u : by), (Read<double>(v.S, Amp), last.Foe));
+        Assert.DoesNotContain("The pain wakes you.", last.Lines);
+        Assert.Equal(dart ? 0 : 1, last.Bars.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length);
+        Assert.Equal(432, Hit(v, () => v.S.ReceiveMobSpell(Raw, Creature(), "Ice ray")));
     });
 
     /// <summary>A tick that takes nothing, for a ward or at 1 vita, wakes nobody and ends nothing: the sleep and its bonus stay for
@@ -206,6 +270,21 @@ public sealed class SleepBonusEndsWithTheSleepTests
         Poison(v.S, caster.S.PlayerId);
         Assert.Equal(Vita - Figure, TickAt(v, Vita).Hp);
         Assert.Equal(432, Hit(v, () => v.S.ReceiveMobSpell(Raw, Creature(), "Ice ray")));
+    });
+
+    /// <summary><c>@doze off</c>, "0" and "wake" end a real Doze and its harder next hit together. Red with the command leaving
+    /// the bonus: the hit lands 432.</summary>
+    [Theory]
+    [InlineData("off")]
+    [InlineData("0")]
+    [InlineData("wake")]
+    public void TheWakeCommandEndsTheBonusToo(string word) => Dozed("doze_mage", (_, v) =>
+    {
+        v.Out.Clear();
+        v.S.WithState(() => DozeCommand.Invoke(v.S, new object[] { word }));
+        Assert.Equal((false, 0.0), (v.S.Asleep, Read<double>(v.S, Amp)));
+        Assert.Contains("You wake up.", SpellCastSupport.MiniTexts(v.Out));
+        Assert.Equal(Raw, Hit(v, () => v.S.ReceiveMobSpell(Raw, Creature(), "Ice ray")));
     });
 
     // ===== a player under a real hit =====================================================================

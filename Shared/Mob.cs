@@ -117,7 +117,8 @@ public sealed class Mob
 
     /// <summary>A hit wakes the creature: its sleep ends, with the harder next hit it armed (<see cref="DamageAmp"/>), and
     /// nothing else does. A hit that took that bonus has spent it already; a poison tick, which does not take it, ends it here
-    /// (the project owner, 2026-12-29, "It ends, as RTK"). The sleep's slot is freed, the hold
+    /// (the project owner, 2026-12-29, "It ends, as RTK"), but for the tick that takes the creature to 1 vita, which does not
+    /// wake it (<c>World.ApplyPoisonTick</c>). The sleep's slot is freed, the hold
     /// falls back to the latest end of the creature's other holds (<see cref="WakeKeepsUntil"/>; 0 when none still
     /// runs), and of its repeating graphics only the sleep's own stops (the slot's spell key). RTK's waking hit
     /// is the sleep's <c>on_takedamage_while_cast</c>, <c>block:setDuration("sleep_mage", 0)</c>, which ends that one
@@ -136,10 +137,12 @@ public sealed class Mob
 
     // Set by every poison on a creature (World.PoisonMob): a damage-over-time tick
     // that fires every 1500ms until PoisonUntil, dealing PoisonTickDam each time. A tick that would take the last vita
-    // is cut to leave 1, so a tick never kills (World.ApplyPoisonTick). World.Tick drives this.
+    // is cut to leave 1 and does not wake a sleeper, or is skipped whole under a Poison dart trap (PoisonSkipsLast), so a
+    // tick never kills (World.ApplyPoisonTick). World.Tick drives this.
     public long PoisonUntil;
     public long PoisonNextTick;
     public int  PoisonTickDam;
+    public bool PoisonSkipsLast;
     public uint PoisonOwnerId;   // caster's player id: each tick's attacker, for the creature's threat and target
 
     // Who this creature belongs to — a Poet's "Call of the Wild" summon (RTK Spells/poet/cotw_*.lua) or a

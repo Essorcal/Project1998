@@ -3397,7 +3397,10 @@ have a row (100 % of the four caster classes' teachable sets); the rest fall bac
 - **Heal** → evaluates the real heal amount and restores the caster's HP (clamped to effective max).
 - **Buff** → applies the spell's timed stat modifier(s) (might/hit/dam/…) for its RTK duration as an
   `ActiveBuff`, folded live into the HUD/profile/melee through `Session.Totals()` (gear + buffs) and persisted
-  across a relog (§ timed-effect persistence). A buff belongs to an **exclusivity slot** (RTK `checkIfCast` /
+  across a relog (§ timed-effect persistence): its clock runs on while the player is away. Three things' clocks stop at the
+  logout instead, as RTK's do, and go on at the next login with the time they had left: a spell's own wait, any poison
+  (its beats, slot and line) and the four Dozes (the hold, slot, line and harder next hit) (`Session.CaptureHeld`).
+  A buff belongs to an **exclusivity slot** (RTK `checkIfCast` /
   `spellTables.lua`: `mights`, `blessings`, `potency`, `shadowFigures`), and while that slot is running the
   cast is **refused** — *"You already cast that spell."* when the slot holds that same spell, *"Another spell of
   this type is in effect."* when it holds a different one — rather than refreshed. Same slot machinery as curses,
@@ -4133,9 +4136,10 @@ lives in `Server/Combat.cs` so both attack directions use one verified implement
   - **Poet revive family** (Resurrect/Return Spirit/Ming-Ken Blessing/Death Undone, 4 spells): heals a dead/
     ghost player back to full in place, reusing the existing `ReviveAt` (Silver Thread no longer shares this
     path — as of 2026-08-06 it only warps; see §11k).
-    Fixed 3000 mana, 8s cooldown. `Content.IsReviveSpell`/`Session.CastRevive`. RTK also blocks reviving a
-    currently-hostile PvP target (`player:canPK`) — not modeled since this server has no PvP/hostility-flag
-    system yet, so that guard is simply absent, not faked.
+    Fixed 3000 mana, 8s cooldown (`verbs.revive`). A living target takes the graphic and nothing else, and the caster
+    pays the mana and the wait, as in RTK. On a PvP map a cast at the living does nothing and is free (RTK's
+    `player:canPK`, which also counts a marked player killer; this server has no such mark). RTK does not raise the dead
+    on a PvP map either; this server does.
   - **What those sixteen draw and play**: each its own graphic over the target and its own sound from the caster
     (`ctx:fxPcTarget()`, `Session.LuaFxPcTarget`), both from its `spell_effects.csv` row. The graphics are the ones
     identified against the original client's captures (above), not RTK's where the two differ: Remove Magic 71 (RTK 77),
@@ -4210,14 +4214,13 @@ lives in `Server/Combat.cs` so both attack directions use one verified implement
     `Shared.Mob`), ticking every 1500ms inside `World.Tick` for 1% of max HP (capped [1,1000]), with graphic 1
     over the creature on each tick, for RTK's 1 + random(1500, 30000) as its creature timer counts it
     (`World.CreatureTimerMs`, 1.5 s for each 1,000: 3 to 46.5 s, #446). A tick that
-    would take the last vita is cut to what leaves 1, for every poison on a creature
-    (`World.MobAiTick.StepStatusBeats`), as RTK's mage, weapon, Toxic spray and Burn poisons do; RTK's poison
-    dart trap skips that tick (`poison_dart_trap.lua`, `while_cast_1500`), so the trap differs from RTK there.
-    The tick is cut again where it lands, so it never kills, and an armed Sleep or Doze bonus does not multiply it; a
-    tick that wakes the creature ends that bonus with the sleep, as in RTK (`World.ApplyPoisonTick`, `Mob.Wake`).
-    Where RTK's last tick sets the vita to 1 with no hit, and so leaves a sleep and its bonus, this one wakes too. A
-    tick that wakes a player ends their bonus the same way (`Session.TickPoison`), and a sleep that runs out takes its
-    bonus with it, a boss's after 2 s (`World.ArmSleepAmp`).
+    would take the last vita is cut to what leaves 1, for every poison on a creature but this trap's, whose last tick does
+    nothing at all (`poison_dart_trap.lua:61`), as in RTK.
+    It is worked out again where it lands, so it never kills, and an armed Sleep or Doze bonus does not multiply it; a
+    tick that wakes the creature ends that bonus with the sleep, as in RTK (`World.ApplyPoisonTick`, `Mob.Wake`). The tick
+    that leaves 1 vita is no hit (RTK's `health = 1`): the sleep and its bonus run on, on a player as well. Any other
+    tick wakes a player and ends their bonus the same way (`Session.TickPoison`), and a sleep that runs out takes its
+    bonus with it, a boss's after 3 s, two beats of RTK's creature timer (`World.ArmSleepAmp`).
     On a player: the four strikes the same way (armor held to -80), "You stepped on a trap!" first; Snare's 20 armor for
     75s, refused over a curse, a protection or a Snare; Sleep a sleep of up to 38s that the first hit ends, landing 1.3
     times; Flash the blinds slot for 10s, the view not darkened; Poison 1% of base vita (at most 1,000) every 1.5s for
@@ -5419,7 +5422,7 @@ hardcoded to match the Lua; the Rogue-side `spot_traps` already had a correct ex
 mana (100), used as-is. **The reveal is CLASS-BRANCHED, matching RTK's `seeSpotTraps`: base-class Warrior
 (`CharBasePathId == 1`) reveals hidden `ambush` tiles (RTK's `MobSpawnNpc` — see below); everyone else
 (Rogue's `spot_traps`) reveals the rogue combat-trap family (dart/snare/repeating/flash/spear/poison/death/
-sleep). Neither reveals the cosmetic `shiver` fall-echo, the tiger warp-traps, or a `bladestorm` decoy.**
+sleep). Neither reveals the cosmetic `shiver` fall-echo, the tiger warp-traps, or a `bladestorm` trap.**
 
 **Ambush traps (`Content.AmbushMapDef`/`AmbushBursts`, `World.FireAmbushLocked`/`RefillAmbushLocked`;
 `game-data/AmbushConfig.csv` + `AmbushBursts.csv`).** RTK's mythic caves populate via hidden `MobSpawnNpc`

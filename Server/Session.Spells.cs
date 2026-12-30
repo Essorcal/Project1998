@@ -2023,7 +2023,7 @@ public sealed partial class Session
     /// that cadence for as long as the status runs (RTK <c>while_cast</c> — doze/sleep do this, paralyze
     /// doesn't). The spell's sound plays once, here, and does not repeat.
     /// <para>Mostly mob-only: RTK's paralyze, static, blind and Sleep all reject <c>BL_PC</c>. <b>Doze is the
-    /// exception</b> (<see cref="Content.HoldHitsPlayers"/>) and lands on another player in a PvP map — see
+    /// exception</b> (<see cref="Content.HoldHitsPlayers(SpellDef)"/>) and lands on another player in a PvP map — see
     /// <see cref="ReceiveSleep"/> for what a hold can and can't mean against a 4.95 client.</para>
     /// False (with the RTK notice, no mana spent) if there's no legal target, or the slot is already occupied —
     /// which is what stops the same hold being chain-cast to keep something locked down forever. Those refusals
@@ -2052,9 +2052,9 @@ public sealed partial class Session
         var fx = Content.FxFor(sp);
         int anim = fx is not null ? Content.EffectAnim(fx, sp.PathId) : 0;
         int snd  = fx is not null ? Content.EffectSound(fx, sp.PathId) : 0;
-        // RTK shortens a hold on a boss to a token 2s (doze/sleep both do `if target.isBoss ~= 0 then
+        // RTK shortens a hold on a boss to a token figure of 2,000 (doze/sleep both do `if target.isBoss ~= 0 then
         // duration = 2000`) — you can interrupt one, you can't lock it down.
-        if (mob!.IsBoss && durMs > BossHoldMs) durMs = BossHoldMs;
+        if (mob!.IsBoss) durMs = Math.Min(durMs, category == Mob.SleepSlot ? BossSleepMs : BossHoldMs);
         // The slot is asked again here, under the world lock, because HoldRefused's read of it is not: another
         // caster's hold may have filled it since.
         if (!_world.ApplyMobStatus(mob, category, durMs, hold, blind, anim, repeatFxMs, sp.Key))
@@ -2118,8 +2118,15 @@ public sealed partial class Session
         Log.Info($"      -x {sp.Name}: mob {mob.Id} already carries a [{category}]");
     }
 
-    /// <summary>RTK's boss cap on a hold, shared by doze and sleep (<c>duration = 2000</c>).</summary>
+    /// <summary>The boss cap on a hold: RTK's figure for doze and sleep (<c>duration = 2000</c>), kept as 2 s of the clock
+    /// for a paralysis, a blind and a slow, whose RTK scripts have no boss cap at all.</summary>
     private const int BossHoldMs = 2000;
+
+    /// <summary>What a boss sleeps, under Sleep, Doze and their versions: two creature beats, 3 s (the project owner,
+    /// 2026-12-29, as RTK). The figure is 2,000 (<c>rtklua/Accepted/Spells/mage/sleep.lua:23-24</c>, <c>doze.lua:30-31</c>),
+    /// and RTK's creature timer takes 1,000 off it every 1.5 s (<c>rtk/src/map/mob.c:479</c>, <c>:653-655</c>).
+    /// The bonus and the graphic end with it. A Sleep trap has no cap (<see cref="World.SleepTrapMs"/>).</summary>
+    private static readonly int BossSleepMs = World.CreatureTimerMs(BossHoldMs);
 
     // ---- CURSE / categorized-status primitives (the `curse` verb + arch_cure category removal) ---------------
     // A curse is a mutually-exclusive categorized status (RTK spellTables.lua): applying one is blocked if the
@@ -2327,8 +2334,10 @@ public sealed partial class Session
     {
         using var _ = EnterState();   // #29: cross-thread entry into this session's state
         if (durMs <= 0) { Log.Info($"      -x {name}: zero duration, nothing applied"); return; }
+        if (_leaving || IsReplaced) return;   // one who has gone keeps what they left with
         ReceiveCurse("", 0, durMs, key, name, category);   // no stat effect — the slot IS the effect
         _sleepUntil = Environment.TickCount64 + durMs;
+        MarkDirty();   // a Doze holds after a relog (CaptureHeld)
         // The drowse keeps redrawing over your head for as long as it holds (RTK doze's `while_cast`), which
         // is also what tells everyone watching that you're out of the fight.
         if (anim > 0 && repeatFxMs > 0)
@@ -2427,7 +2436,7 @@ public sealed partial class Session
                                 bool skipLast = false)
     {
         using var _ = EnterState();   // #29: cross-thread entry into this session's state
-        if (durMs <= 0 || IsDead) return;
+        if (durMs <= 0 || IsDead || _leaving || IsReplaced) return;   // one who has gone keeps what they left with
         _poisonPerTick = perTick > 0
             ? perTick
             : Math.Max(1, (int)Math.Round(dps * (World.PoisonTickMs / 1000.0)));
@@ -2442,6 +2451,7 @@ public sealed partial class Session
         _poisonNoLine   = !tickLine;
         _poisonSkipsLast = skipLast;
         ReceiveCurse("", 0, durMs, key, name, "venoms");   // the exclusivity slot + the profile duration line
+        MarkDirty();   // it goes on after a relog (CaptureHeld)
         if (!string.IsNullOrEmpty(openLine)) SendMiniText(openLine);
     }
 
@@ -2455,6 +2465,7 @@ public sealed partial class Session
         string end = _poisonEndLine;
         _poisonLineEven = false; _poisonEndLine = PoisonEndText;
         BuffRemoveAll(b => b.Category == "venoms");
+        MarkDirty();   // cured or run out: an older row must not bring it back after a crash
         if (was) { if (end.Length > 0) SendMiniText(end); SendStats(); }
     }
 
@@ -2489,14 +2500,16 @@ public sealed partial class Session
     /// due, so a venom of 160 s ticks 106 times and not 95 or 96, and Toxic spray's 40 s ticks 39 times and not 30
     /// (<see cref="Cadence.NextDue"/>, #446: at most one tick a call, and a whole gap from now after a stall). RTK's player
     /// timers re-arm the same way (<c>rtk/src/map/pc.c:192-195</c>). A gap drawn from a band runs from the beat that fired
-    /// this tick, as before.</para></summary>
+    /// this tick, as before.</para>
+    /// <para><b>Over a relog</b> the poison goes on for the time it had left at the logout (<see cref="CaptureHeld"/>). Only a
+    /// player on a map is ticked, so no beat lands before the arrival has put them on one.</para></summary>
     /// <param name="clock">A test's own reading of the clock; null, as the heartbeat calls it, reads
     /// <c>Environment.TickCount64</c> once the monitor is held.</param>
     internal void TickPoison(long? clock = null)
     {
         if (Volatile.Read(ref _poisonUntil) == 0) return;   // the common case: no monitor entered at all
         using var _ = EnterState();   // #29: cross-thread entry into this session's state
-        if (_poisonUntil == 0) return;
+        if (_poisonUntil == 0 || _leaving || IsReplaced) return;   // none on one who has gone: what is left stands (CaptureHeld)
         long now = clock ?? Environment.TickCount64;
         if (now >= _poisonUntil) { CurePoison(); return; }
         if (IsDead) { CurePoison(); return; }
@@ -2505,7 +2518,8 @@ public sealed partial class Session
                                                             : now + NextPoisonGap();
 
         int dam = Math.Min(_poisonPerTick, Math.Max(0, (int)_char.Hp - 1));   // never the killing blow
-        if (_poisonSkipsLast && _poisonPerTick >= _char.Hp) dam = 0;          // a Poison dart trap's: `if block.health > damage`
+        bool last = _poisonPerTick >= _char.Hp;                               // the whole figure would take the last vita
+        if (_poisonSkipsLast && last) dam = 0;                                // a Poison dart trap's: `if block.health > damage`
         if (_poisonFxAnim > 0) BroadcastStatusFx(_poisonFxAnim);
         if (dam <= 0)                               // already at 1 HP: keep flashing, stop hurting
         {
@@ -2534,8 +2548,17 @@ public sealed partial class Session
         // multiplied (rtklua/Accepted/Spells/mage/venom.lua:56), and its loss runs the sleep's on_takedamage_while_cast
         // (rtk/src/map/clif.c:1313-1318), whose uncast sets sleep = 1 (mage/doze.lua:61-67). Here and not in WakeUp, which
         // TakeDamage calls before it reads the bonus.
-        if (Asleep) { _dmgAmp = 0; _dmgAmpUntil = 0; }
-        WakeUp(byDamage: true);
+        //
+        // THE LAST TICK WAKES NOBODY (the project owner, 2026-12-29, as RTK). Every script but the Poison dart trap's sets
+        // `health = 1` when the figure would take the last vita (mage/venom.lua:57-59, NPCs/venom.lua:62-64,
+        // NPCs/burn.lua:52-54, Spy/toxic_spray.lua:65-67), and that is no hit to the engine: the sleep and its bonus run on.
+        // A creature's poison spell (game-data/MobSpells.csv) has no script here of its own; it follows the NPC Venom's, the
+        // one RTK's creatures cast (NPCs/venom.lua's BL_MOB branch).
+        if (!last)
+        {
+            if (Asleep) { _dmgAmp = 0; _dmgAmpUntil = 0; }
+            WakeUp(byDamage: true);
+        }
         SendStats();
         PoisonLine();                               // only on a tick that TOOK health — see the const
         BroadcastPoisonBar();
@@ -2562,8 +2585,15 @@ public sealed partial class Session
         string arg = text.Trim();
         // "@doze off" / "@doze 0" wakes you now. Needed, not a nicety: the only other way out is taking a
         // hit, so dozing yourself in an empty room would otherwise mean sitting out the whole timer. Chat
-        // isn't gated by the hold, so the command still reaches the server while you're under it.
-        if (arg is "off" or "0" or "wake") { WakeUp(byDamage: false); SendLog("Awake."); return; }
+        // isn't gated by the hold, so the command still reaches the server while you're under it. The harder next hit a
+        // real Doze armed ends with the sleep, as at its own time (WakeUp leaves it: a real hit reads it after waking).
+        if (arg is "off" or "0" or "wake")
+        {
+            WakeUp(byDamage: false);
+            _dmgAmp = 0; _dmgAmpUntil = 0;
+            SendLog("Awake.");
+            return;
+        }
         int secs = int.TryParse(arg, out var n) && n > 0 ? Math.Min(n, 300) : 10;
         // Borrow the real spell's row so the audition uses the same animation and cadence the cast would.
         var sp = Content.FindSpell("doze_mage");
@@ -2624,6 +2654,7 @@ public sealed partial class Session
         bool was = Asleep;
         _sleepUntil = 0; _sleepFxAnim = 0;
         BuffRemoveAll(b => b.Category == "sleeps");
+        MarkDirty();   // woken: an older row must not put them back to sleep after a crash
         if (was) { SendMiniText(byDamage ? "The pain wakes you." : "You wake up."); SendStats(); }
     }
 
@@ -2639,7 +2670,7 @@ public sealed partial class Session
     {
         if (Volatile.Read(ref _sleepUntil) == 0) return;   // the common case: no monitor entered at all
         using var _ = EnterState();   // #29: cross-thread entry into this session's state
-        if (_sleepUntil == 0) return;
+        if (_sleepUntil == 0 || _leaving || IsReplaced) return;   // one who has gone: what is left stands (CaptureHeld)
         if (!Asleep) { WakeUp(byDamage: false); return; }
         if (_sleepFxAnim <= 0 || Environment.TickCount64 < _sleepFxNext) return;
         _sleepFxNext = Environment.TickCount64 + _sleepFxEvery;
@@ -3883,10 +3914,12 @@ public sealed partial class Session
     // set_trap dispatcher, else the spell itself), enforce its level gate, debit its per-kind mana, place it + fx.
     // Flash, Poison, Death and Sleep set on a PvP map start a 20 s wait before that kind can be set again, kept under the
     // kind's own spell so that the typed answer and the single spell share it; it is started nowhere else, and refuses
-    // wherever the caster is by then, before the mana is asked, as RTK's setAether and canCast do (Spells/rogue/
-    // flash_trap.lua:4-16, poison_dart_trap.lua, death_trap.lua, sleep_trap.lua). A Repeating dart is one at a time: its
-    // trap goes after 10 s, and setting another is refused in silence, after the mana is asked, while those 10 s run, even
-    // once it has sprung (repeating_dart_trap.lua:3-32). Both the project owner's, 2026-12-29.
+    // wherever the caster is by then, before the mana is asked. That a typed answer waits is the project owner's choice
+    // (2026-12-29), not RTK's rule: its scripts start the wait whichever way the trap is set (Spells/rogue/flash_trap.lua:4-16,
+    // poison_dart_trap.lua, death_trap.lua, sleep_trap.lua), but canCast tests none (player.lua:3710-3732) and the engine
+    // tests only the spell in the book (rtk/src/map/clif.c:8826), so there the single trap spells wait and Set Trap does not.
+    // A Repeating dart is one at a time: its trap goes after 10 s, and setting another is refused in silence, after the mana
+    // is asked, while those 10 s run, even once it has sprung (repeating_dart_trap.lua:3-32; the same day).
     private const int TrapWaitMs = 20_000, RepeatingDartMs = 10_000;
     internal bool LuaPlaceTrap(SpellDef sp, string? answer)
     {
@@ -4029,9 +4062,10 @@ public sealed partial class Session
     /// the sleep amplifier and the deduction, never the last vita, and graphic 12 (44 for a Death trap).</item>
     /// <item>snare (<c>snare_trap.lua</c>): refused while a protection, a curse (whatever sets the script's <c>cursed</c>, as for
     /// Tripwire) or another Snare holds; else armour 20 worse for 75 s and graphic 1.</item>
-    /// <item>flash (<c>flash_trap.lua</c>, <c>Spells/NPCs/blind.lua</c>): refused while a blind holds; else the blinds slot
-    /// for 10 s with the script's line. The view is not darkened, as for a Smoke screen (<see cref="SpringSpyTrap"/>). RTK's
-    /// line opens with the caster's name, which for its trap is the engine's "nothing", so it is the trap's name here.</item>
+    /// <item>flash (<c>flash_trap.lua</c>, <c>Spells/NPCs/blind.lua</c>): refused while a blind holds, by the project owner's
+    /// decision (RTK's script asks that of a player's or a creature's cast alone, so its trap starts the 10 s anew); else the
+    /// blinds slot for 10 s with the script's line. The view is not darkened, as for a Smoke screen
+    /// (<see cref="SpringSpyTrap"/>). RTK's line opens with the caster's name, which for its trap is the engine's "nothing", so it is the trap's name here.</item>
     /// <item>sleep (<c>sleep_trap.lua</c>): the sleep and the 1.3 next hit a Doze gives a player, for 38 s, graphic 2 each
     /// second. No protection stops it, and it takes the place of any sleep that is running.</item>
     /// <item>poison (<c>poison_dart_trap.lua</c>): refused while a protection or a venom holds; else graphic 11 and 224 s of
@@ -4798,13 +4832,6 @@ public sealed partial class Session
 
     /// <summary>The key of the spell whose form the caster wears (<c>ctx.morphSpell</c>), "" with none.</summary>
     internal string LuaMorphSpell => IsMorphed ? _morphKey : "";
-
-    /// <summary>Is <paramref name="key"/> a form whose script's uncast plays nothing: one whose SpellParams.csv row binds the
-    /// <c>uniform</c> verb (Chongun uniform) or the <c>manifest</c> verb (Geomancer's Elemental mastery,
-    /// <c>Spells/Subpaths/Geomancer/elemental_mastery.lua:57-65</c>)? Its form then ends with nothing played
-    /// (<see cref="RevertMorph"/>).</summary>
-    private static bool IsUniformSpell(string key) =>
-        key.Length > 0 && Content.SpellParams.TryGetValue(key, out var row) && row.GetValueOrDefault("verb", "") is "uniform" or "manifest";
 
     /// <summary>Chongun uniform's look (<c>ctx:wearForm</c>; RTK <c>Spells/Subpaths/Chongun/chongun_uniform.lua:25-33</c>):
     /// the spell's own Morphs.csv look (37) for that row's time, by the morph family's two steps, so any other form ends
@@ -6736,12 +6763,12 @@ public sealed partial class Session
         string key = _morphKey;
         BuffRemoveAll(b => b.Key == _morphKey);
         _morphLook = 0; _morphColor = 0; _morphUntil = 0; _morphKey = "";
-        // A disguise as a creature (Costume) ends as its script's uncast ends it: the spell's own graphic over the
-        // player, no sound (Session.PlayDisguiseEnd). Every other morph keeps this server's exit "poof".
+        // Each form ends as its script's uncast ends it. A disguise as a creature (Costume, Mimic, Forest cover): the spell's
+        // own graphic over the player, no sound (Session.PlayDisguiseEnd). Marketer guise: its playSound(410). Every other
+        // form of game-data/Morphs.csv ends in silence, as RTK's do (Spells/mage/beast.lua:37-42 and its kin): sound 411 used
+        // to play over them to the whole map (the project owner, 2026-12-29, "as RTK").
         if (IsDisguiseSpell(key)) PlayDisguiseEnd(key);
-        else if (IsUniformSpell(key)) { }      // Chongun uniform, Elemental mastery: their scripts' uncasts play nothing
-        else if (GuiseEndSound(key) is int guiseEnd) BroadcastFx(_char.Id, -1, guiseEnd);   // Marketer guise: its uncast's playSound(410)
-        else BroadcastFx(_char.Id, -1, 411);   // morph-exit "poof" (anim skipped, sound only) — RTK is silent on exit; ours plays 411 to the whole map
+        else if (GuiseEndSound(key) is int guiseEnd) BroadcastFx(_char.Id, -1, guiseEnd);
         _world.Broadcast(_char.Map, p => p.DespawnEntity(_char.Id), except: this);   // force-clear the morphed entity (incl. its nameplate) on peers before restoring the real look
         _world.Broadcast(_char.Map, p => p.ShowPlayer(this), except: this);
         ShowPlayer(this);   // restore our own view too (same 0x07-self-id path we used to morph)
@@ -7269,7 +7296,7 @@ public sealed partial class Session
     //     cave mob-spawn traps; "Spots Ambushes on ground and marks them off as Steel daggers."
     //   * class 2 (Rogue)   — dog/spot_traps.lua       — reveals the rogue combat-trap family (dart/snare/
     //     repeating/flash/spear/poison/death/sleep).
-    // Neither reveals the cosmetic shiver echo (Session.TryMythicFallRoom), the tiger warp-traps, a bladestorm decoy,
+    // Neither reveals the cosmetic shiver echo (Session.TryMythicFallRoom), the tiger warp-traps, a Bladestorm trap,
     // Spy kit's three traps, Ranger's Pit trap or Geomancer's Good earth traps (RTK's rogue list names only the eight,
     // spotTraps.lua:20-27). A
     // non-warrior caster of either spell gets the rogue set (RTK only special-cases class 1).

@@ -183,7 +183,8 @@ public sealed class SetTrapPlayerTests
 
     /// <summary>Snare: armour 20 worse for 75 s and graphic 1 (snare_trap.lua:36-62), on walking still. Remove curse leaves it
     /// and Atone ends it (Spells/poet/atone.lua:14-15, <c>removeDuras(snares)</c>). It fills no curse
-    /// slot, so a Vex still lands over it, as in RTK (<c>snares</c> is a table of its own, Spells/spellTables.lua:287). Red with <c>CureMatches</c> not naming its slot.</summary>
+    /// slot, so a Vex still lands over it, as in RTK (<c>snares</c> is a table of its own, Spells/spellTables.lua:287). Red with
+    /// <c>CureMatches</c> not naming its slot.</summary>
     [Fact]
     public void ASnareMakesArmourWorseUntilAtone() => With(Beside("snare"), w =>
     {

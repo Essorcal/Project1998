@@ -293,7 +293,9 @@ public sealed class Character
 /// hour offline. Storing "remaining" instead would let a player bank a fury by logging out, and would hand
 /// back free duration after every crash restart.
 ///
-/// Spell waits are the exception and are not kept here: Character.SpellWaits stores each as time left.
+/// Spell waits are the exception and are not kept here: Character.SpellWaits stores each as time left. So is what was left of a
+/// poison and of a Doze, whose clock stops at the logout as well (the project owner, "as RTK"): their slots are in Buffs like
+/// any other, and StatusFlags holds the rest under names that start with "held." (Server/Session.TimedEffects.cs).
 ///
 /// Mirrors the session's live fields (Server/Session.Spells.cs, Session.Items.cs), which stay on
 /// Environment.TickCount64 — a monotonic clock that can't be dragged around by an NTP step mid-session.
@@ -305,7 +307,8 @@ public sealed class TimedEffects
     public List<SavedBuff> Buffs = new();
 
     /// <summary>Ward-style presence markers with no stat delta (item_verbs "ward"/"hardenbody"):
-    /// key -> absolute unix-ms expiry.</summary>
+    /// key -> absolute unix-ms expiry. A key that starts with "held." is no flag: it is a small number, such as the milliseconds
+    /// a poison had left, which any reader that takes it for an expiry drops as long past.</summary>
     public Dictionary<string, long> StatusFlags = new();
 
     // Rage / fury tier (player.rage): a whole-swing multiplier. CrRageTier is Chung Ryong's Rage's climb

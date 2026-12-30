@@ -1042,8 +1042,9 @@ public sealed partial class World
         // PvP map), leaving the trap where it is. Read on the stepper's own thread, before the lock.
         bool spySprings = !player.IsDead && Content.IsPvpMap(mapId);
         // Set Trap's eight kinds and Bladestorm the same (the project owner, 2026-12-29, "All seven, as RTK", "Poison, as the
-        // script says" and "Bladestorm"; each click's own block.state and canPK tests, NPCs/trap/rogue_traps/*.lua), and nothing for a player who is
-        // leaving or whose session a second login has replaced: the trap stays for the next one along.
+        // script says" and "Bladestorm"; each click's own block.state and canPK tests, NPCs/trap/rogue_traps/*.lua), and
+        // nothing for a player who is leaving or whose session a second login has replaced: the trap stays for the next one
+        // along.
         bool setTrapSprings = spySprings && !player.LeavingOrReplaced;
         lock (_lock)
         {
@@ -1364,8 +1365,10 @@ public sealed partial class World
             // client's last (docs/4.x/Protocol.md), so none plays. No boss test, as there.
             case "sleep": mob.SleepInTrap(now + SleepTrapMs, now, SleepTrapBeatAnim, CreatureBeatMs); break;
             // A creature's blind, as a Smoke screen's (the same day, "Both as RTK"; flash_trap.lua, Spells/NPCs/blind.lua): it
-            // forgets its target and stands still, and still hits whoever is beside it. Nothing on one already blind. 10 s,
-            // the figure the decision was made on, not RTK's creature timer's 15; no boss test, as there.
+            // forgets its target and stands still, and still hits whoever is beside it. Nothing on one already blind: that is
+            // the decision too, where RTK's trap starts the 10 s anew (blind.lua asks checkIfCast(blinds) of a player's or a
+            // creature's cast alone). 10 s, the figure the decision was made on, not RTK's creature timer's 15; no boss test,
+            // as there.
             case "flash":
                 ApplyMobStatus(mob, "blinds", FlashTrapMs, hold: false, blind: true, spellKey: FlashTrapKey);
                 break;
@@ -1650,13 +1653,21 @@ public sealed partial class World
     /// or a trap can land in between (<see cref="ApplyTrapStrike"/> caps its strike the same way). At 1 vita nothing lands.
     /// RTK's ticks read the vita as they take it (<c>rtklua/Accepted/Spells/mage/venom.lua:64-68</c>). An armed Sleep or Doze
     /// bonus never multiplies it (<see cref="TryDamage"/>, poisonTick); the tick wakes the creature as any hit does, and the
-    /// bonus ends with the sleep (<see cref="Mob.Wake"/>). A blow that cannot kill sends nothing from inside the lock.</summary>
+    /// bonus ends with the sleep (<see cref="Mob.Wake"/>). A blow that cannot kill sends nothing from inside the lock.
+    /// <para><b>The last tick</b>, one whose whole figure would take the last vita, is each script's own (the project owner,
+    /// 2026-12-29, as RTK). Venom's four, the NPC Venom, Burn and Toxic spray set <c>health = 1</c> there
+    /// (<c>mage/venom.lua:66-68</c>, <c>NPCs/venom.lua:75-77</c>, <c>NPCs/burn.lua:60-62</c>,
+    /// <c>NPCs/trap/rogue_traps/Spy/toxic_spray.lua:78-80</c>), which is no hit to the engine
+    /// (<c>on_takedamage_while_cast</c> runs from the damage path alone, <c>rtk/src/map/clif.c:2375-2386</c>), so the creature
+    /// goes to 1 vita, sleeps on and keeps the bonus. A Poison dart trap's has no such branch (<c>poison_dart_trap.lua:61</c>):
+    /// nothing lands (<see cref="Mob.PoisonSkipsLast"/>).</para></summary>
     private void ApplyPoisonTick(ushort mapId, Mob mob, int dmg, uint ownerId)
     {
         lock (_lock)
         {
-            dmg = Math.Min(dmg, mob.Hp - 1);
-            if (dmg <= 0 || !TryDamage(mapId, mob, dmg, out bool died, ownerId, poisonTick: true)) return;
+            bool last = mob.PoisonTickDam >= mob.Hp;
+            dmg = last && mob.PoisonSkipsLast ? 0 : Math.Min(dmg, mob.Hp - 1);
+            if (dmg <= 0 || !TryDamage(mapId, mob, dmg, out bool died, ownerId, poisonTick: true, wakes: !last)) return;
             Debug.Assert(!died, "a poison tick killed");
         }
         ShowTrapHit(mapId, mob, died: false, ownerId);
@@ -2198,7 +2209,7 @@ public sealed partial class World
     }
 
     /// <summary>Arm the harder next hit of the sleep that now holds this creature, to end with that sleep at the latest: a
-    /// boss's is cut to 2 s (<c>Session.LuaHoldTarget</c>), and the bonus used to outlast it by the rest of the spell's 8 or
+    /// boss's is cut to 3 s (<c>Session.LuaHoldTarget</c>), and the bonus used to outlast it by the rest of the spell's 8 or
     /// 10 s (the project owner, 2026-12-29, as RTK). RTK cuts the one duration that is both, whose <c>uncast</c> sets
     /// <c>sleep = 1</c> (<c>rtklua/Accepted/Spells/mage/sleep.lua:23-24</c>, <c>:54-58</c>; <c>doze.lua:30-31</c>,
     /// <c>:65-67</c>). The sleep and this are two sections of <c>_lock</c>, so the end is read off the sleep's own slot; a
@@ -2438,8 +2449,8 @@ public sealed partial class World
     /// Toxic spray (<see cref="SpringSpyTrapLocked"/>). So a poison and its "venoms" slot always start and end together,
     /// and a running one is never replaced. It ticks MaxHp*1% every
     /// 1500ms, the per-tick damage clamped to [1, <paramref name="tickCap"/>]. A tick that would take the last vita is
-    /// cut to what leaves 1 (<see cref="MobAiTick.StepStatusBeats"/>), as in RTK but for its poison dart trap, which
-    /// skips that tick. An armed Sleep or Doze bonus does not multiply it, and it never kills
+    /// cut to what leaves 1 and does not wake a sleeper, or is skipped whole when the poison is a Poison dart trap's
+    /// (<see cref="Mob.PoisonSkipsLast"/>). An armed Sleep or Doze bonus does not multiply it, and it never kills
     /// (<see cref="ApplyPoisonTick"/>). Returns false if the mob is already venomed (checkIfCast(venoms)).
     /// <para>How long: a figure drawn from <paramref name="lowFigure"/> to <paramref name="highFigure"/>, both included,
     /// which are RTK's <c>setDuration</c> figures and not clock time. Its creature timer counts them
@@ -2464,6 +2475,7 @@ public sealed partial class World
             mob.PoisonNextTick  = now + PoisonTickMs;
             mob.PoisonTickDam   = flatTick > 0 ? flatTick : Math.Clamp((int)(mob.MaxHp * 0.01), 1, tickCap);
             mob.PoisonOwnerId   = ownerId;
+            mob.PoisonSkipsLast = spellKey == PoisonDartKey;
             mob.SetStatus("venoms", mob.PoisonUntil, spellKey);
             // Same 1500ms cadence as the damage tick, so the flash and the hit land together.
             if (fxAnim > 0) mob.SetFxRepeat(fxAnim, PoisonTickMs, mob.PoisonUntil, now, spellKey);
@@ -2985,14 +2997,15 @@ public sealed partial class World
     /// multiplied by the amplifier (the project owner, 2026-12-29, as RTK). RTK's ticks pass sleep 0 to removeHealthExtend
     /// (rtklua/Accepted/Spells/mage/venom.lua:65, Spells/NPCs/venom.lua:74, Spells/NPCs/burn.lua:59 and
     /// NPCs/trap/rogue_traps/Spy/toxic_spray.lua:77), whose calculateNetDamage (Mobs/mob.lua:149) then does not multiply; its
-    /// poison dart trap sends the figure as it is (poison_dart_trap.lua, while_cast_1500).</para>
-    /// <para><paramref name="swing"/>: the hit is a swing, a player's or any creature's blow at a creature (<see cref="ApplyMobOnMobHit"/>: a
-    /// pet's, or two creatures' at each other), which RTK works out in swingDamage.lua. On a
+    /// poison dart trap sends the figure as it is (poison_dart_trap.lua, while_cast_1500). <paramref name="wakes"/> false is
+    /// the tick that takes a creature to 1 vita: it ends no sleep and no bonus.</para>
+    /// <para><paramref name="swing"/>: the hit is a swing, a player's or any creature's blow at a creature
+    /// (<see cref="ApplyMobOnMobHit"/>: a pet's, or two creatures' at each other), which RTK works out in swingDamage.lua. On a
     /// creature asleep in a Sleep trap a swing takes the trap's 1.3 twice: inside the floor as every hit does (:92), and
     /// again after it, rounded up, before the rear x2 (:143-145, <c>math.ceil(finalDamage * 1.3)</c>). Any other hit takes it
     /// once: magicDamage.lua:95, calculateDamage and calculateNetDamage have no line for the trap.</para></summary>
     public bool TryDamage(ushort mapId, Mob mob, double raw, out bool died, uint attackerId = 0, bool fromBehind = false,
-                          int minDamage = 0, bool poisonTick = false, bool swing = false)
+                          int minDamage = 0, bool poisonTick = false, bool swing = false, bool wakes = true)
     {
         died = false;
         List<GroundItem>? drops = null;
@@ -3087,7 +3100,7 @@ public sealed partial class World
             // zero the whole hold and whatever graphic was running, which let a boss slept and then hit into Last
             // Stand walk and fight through its 8 s heal.
             long wakeNow = Environment.TickCount64;
-            if (!died && mob.HasStatus(Mob.SleepSlot, wakeNow)) mob.Wake(wakeNow);
+            if (!died && wakes && mob.HasStatus(Mob.SleepSlot, wakeNow)) mob.Wake(wakeNow);
             // …unless it's PREY, which has no fight in it: being hurt by anything (a spell, a trap, a swing)
             // panics it instead. Tick clears the TargetId set just above before it can ever be acted on; this
             // is what makes a spell as alarming as a sword. A pure MISS never reaches here — Session.ResolveSwing
