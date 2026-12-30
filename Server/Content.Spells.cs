@@ -2014,20 +2014,13 @@ public static partial class Content
 
     // RTK rogue/bladestorm_trap.lua (Spells.csv rows 2710-2713, all 4 SplAlignment reskins byte-for-byte
     // identical Lua) — despite the similar name, a COMPLETELY different mechanic from the set_X_trap hazard
-    // family above: not a hidden hit-and-forget hazard but a visible step-triggered decoy that detonates a
-    // facing-cone AoE off the TRIGGER's own facing (RTK block.side), dealing ONE shared HP-PERCENT damage
-    // value (not flat) to both the trigger and every mob the cone catches. The FIRST spell in this whole
-    // audit where a PLAYER stepping on it also triggers it, not just a mob — RTK guards the cone's PC targets
-    // with `if block.pvp > 0`, which this server has no toggle for, so that's simplified to "cone hits mobs
-    // only" (the established no-PvP-damage-path precedent everywhere else in this audit); the TRIGGER's own
-    // self-damage IS kept when the trigger is a player (tripping a trap isn't "PvP" the way hitting another
-    // player would be), but capped to leave at least 1 HP — same "self-cost, never actually lethal" precedent
-    // as the sacrifice strikes' own HP cost (verbs.sacrifice sets it through ctx:setHp, which never takes a
-    // living caster below 1), since a trap tripped mid-walk has no death-flow of its own to hook cleanly.
-    // Level 99, 1520 mana, 125s cooldown (RTK aether), the decoy auto-expires 21s after placement if never
-    // triggered. NOT ported: the Lua's NPC heartbeat implies a 5000-mana/tick owner-upkeep drain while the
-    // decoy is alive — the exact drain/early-deletion formula wasn't in the captured source, so this is a
-    // documented gap (flat 1520 upfront cost only), not a guess. See Session.LuaPlaceBladestorm/
+    // family above: a hidden trap that detonates a facing-cone AoE off the TRIGGER's own facing (RTK block.side), dealing
+    // ONE shared HP-PERCENT damage value (not flat) to both the trigger and every mob the cone catches. A creature always
+    // springs it; a player only alive and on a PvP map, and else it stays (the project owner, 2026-12-29, "As RTK it catches
+    // players on PvP maps only"). Two differences from RTK are left: RTK's cone also hits PLAYERS on a PvP map (`if
+    // block.pvp > 0`), here creatures only; and a player it springs on keeps at least 1 HP, where RTK's can kill.
+    // Level 99, 1520 mana, 125s cooldown (RTK aether); the trap goes 21s after placement if never triggered, and drains its
+    // owner 5,000 mana a second while it stands (World.QueueBladestormDrainsLocked). See Session.LuaPlaceBladestorm/
     // ApplyBladestormSelfDamage, World.CheckPlayerTrapTrigger, World.TriggerTrapLocked's "bladestorm" case.
     // (No key table: the four are bound to the `bladestorm` verb by their SpellParams rows. The trap they
     // place is still the "bladestorm" wire kind that World.TriggerTrapLocked / CheckPlayerTrapTrigger switch on.)

@@ -62,6 +62,7 @@ public sealed class Trap
     public uint   OwnerId;     // caster's player id — credited with any exp from a trap kill (a bladestorm's or a Pit trap's: Set
                                // Trap's damage kinds never kill)
     public long   ExpiresAt;   // 0 = never (the 8-kind hazard family); "bladestorm" auto-clears if untriggered
+    public long   NextDrain;   // a bladestorm's next 5,000 mana off its owner (World.BladestormDrainMana); 0 = none
 }
 
 /// <summary>Where a player was standing when an arrival began — the tile it still holds while the move is
@@ -980,9 +981,38 @@ public sealed partial class World
     /// graphic; only <see cref="TrapsNear"/> (spot_traps) ever reveals one, and only to its caster.</summary>
     public Trap PlaceTrap(ushort mapId, ushort x, ushort y, string kind, uint ownerId, long expiresAt = 0)
     {
-        var t = new Trap { Id = _nextTrapId++, X = x, Y = y, Kind = kind, OwnerId = ownerId, ExpiresAt = expiresAt };
-        lock (_lock) Map(mapId).Traps.Add(t);
+        var t = new Trap { X = x, Y = y, Kind = kind, OwnerId = ownerId, ExpiresAt = expiresAt };
+        if (kind == Bladestorm) t.NextDrain = Environment.TickCount64 + BladestormDrainEveryMs;
+        lock (_lock)
+        {
+            t.Id = _nextTrapId++;
+            Map(mapId).Traps.Add(t);
+        }
         return t;
+    }
+
+    // ---- the Rogue's Bladestorm trap (RTK NPCs/trap/rogue_traps/bladestorm_trap.lua, set by Spells/rogue/bladestorm_trap.lua) ----
+    // Its click's first tests are Set Trap's (:15-23): it springs on a player only alive and on a PvP map, and else stays (the
+    // project owner, 2026-12-29). While it stands its NPC's action (:2-12) runs once a second (addNPC's 1000, :15-24 of the
+    // spell) and takes 5,000 mana off its owner, all of it when they have less, on whatever map they are, dead or alive (the
+    // script tests neither); an owner who is not online is nil there, and nothing happens. Its 21 s hold 21 of them.
+    internal const string Bladestorm = "bladestorm";
+    internal const int BladestormDrainMana = 5000, BladestormDrainEveryMs = 1000;
+
+    /// <summary>Queue the drain of every standing bladestorm that is due, for <see cref="FlushTick"/> to take off its owner
+    /// once <c>_lock</c> is released (a player's own monitor comes before it). Before the expiry sweep, so that the last
+    /// second counts. Caller holds <c>_lock</c>.</summary>
+    private void QueueBladestormDrainsLocked(List<uint> owners)
+    {
+        Debug.Assert(Monitor.IsEntered(_lock));
+        long now = Environment.TickCount64;
+        foreach (var m in _maps.Values)
+            foreach (var t in m.Traps)
+            {
+                if (t.NextDrain == 0 || now < t.NextDrain) continue;
+                t.NextDrain = Cadence.NextDue(t.NextDrain, BladestormDrainEveryMs, now);
+                owners.Add(t.OwnerId);
+            }
     }
 
     // RTK bladestorm_trap.lua's block.side -> {x[],y[]} table: 4 tiles fanned out AHEAD of the TRIGGER's own
@@ -1010,19 +1040,19 @@ public sealed partial class World
         // ghost: RTK's click returns first for `block.state == 1` and for `not block:canPK(block)` (this server's canPK, the
         // PvP map), leaving the trap where it is. Read on the stepper's own thread, before the lock.
         bool spySprings = !player.IsDead && Content.IsPvpMap(mapId);
-        // Set Trap's eight kinds the same (the project owner, 2026-12-29, "All seven, as RTK" and "Poison, as the script says";
-        // each click's own block.state and canPK tests, NPCs/trap/rogue_traps/*.lua), and nothing for a player who is
+        // Set Trap's eight kinds and Bladestorm the same (the project owner, 2026-12-29, "All seven, as RTK", "Poison, as the
+        // script says" and "Bladestorm"; each click's own block.state and canPK tests, NPCs/trap/rogue_traps/*.lua), and nothing for a player who is
         // leaving or whose session a second login has replaced: the trap stays for the next one along.
         bool setTrapSprings = spySprings && !player.LeavingOrReplaced;
         lock (_lock)
         {
             var m = Map(mapId);
-            // The trap kinds a PLAYER sets off: bladestorm (an AoE decoy), shiver (a cosmetic fall echo — see
+            // The trap kinds a PLAYER sets off: shiver (a cosmetic fall echo — see
             // Session.TryMythicFallRoom), ambush (a cave mob-spawn tile — see Content.AmbushMapDef), and Spy kit's three
-            // and the Pit trap, and Set Trap's eight, where they may touch the stepper.
-            trap = m.Traps.FirstOrDefault(t => (t.Kind == "bladestorm" || t.Kind == "shiver" || t.Kind == "ambush"
+            // and the Pit trap, and Set Trap's eight and bladestorm, where they may touch the stepper.
+            trap = m.Traps.FirstOrDefault(t => (t.Kind == "shiver" || t.Kind == "ambush"
                                                 || t.Kind == SuteAi.FrigidTrapKind || (spySprings && IsSubpathTrap(t.Kind))
-                                                || (setTrapSprings && IsSetTrap(t.Kind))
+                                                || (setTrapSprings && (IsSetTrap(t.Kind) || t.Kind == Bladestorm))
                                                 || t.Kind == GoodEarthTrap)
                                                && t.X == x && t.Y == y);
             if (trap is null) return;
@@ -3677,12 +3707,13 @@ public sealed partial class World
             catch (Exception e) { (phaseFaults ??= new()).Add(new PhaseFault(PhMorphs, e)); }
             MarkPhase(PhMorphs);
 
-            // (1.3) bladestorm auto-expiry: an untriggered decoy despawns silently after its 21s lifetime —
-            // traps have no ground graphic (same precedent as the hazard family), so this is a plain in-lock
+            // (1.3) a standing bladestorm's drain on its owner, then trap expiry: an untriggered bladestorm (21 s) or
+            // subpath trap (20 s) despawns silently — traps have no ground graphic (same precedent as the hazard family), so this is a plain in-lock
             // removal, no broadcast/deferral needed.
             try
             {
                 PreSweepProbeForTest?.Invoke(PhDecoys);
+                QueueBladestormDrainsLocked(q.BladestormDrains);
                 foreach (var (_, pm) in _maps)
                     pm.Traps.RemoveAll(t => t.ExpiresAt != 0 && Environment.TickCount64 >= t.ExpiresAt);
             }
@@ -3939,6 +3970,9 @@ public sealed partial class World
             else
                 Try(() => ApplyTrapDamage(td.map, td.mob, td.dmg, td.ownerId), "ApplyTrapDamage (tick)");
         }
+        // Bladestorms' drains queued above: 5,000 mana off each trap's owner, wherever they are, inside their own monitor.
+        foreach (uint ownerId in q.BladestormDrains)
+            if (Online.ById(ownerId) is { } owner) Try(owner, static o => o.DrainForBladestorm(), "DrainForBladestorm");
         MarkPhase(PhPetTrap);
 
         // Expired pets queued above — plain despawn, no kill/loot.

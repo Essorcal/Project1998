@@ -3908,10 +3908,21 @@ public sealed partial class Session
         return true;
     }
 
-    // Bladestorm core: place the decoy; the verb owns mana/cooldown/fx.
+    /// <summary>A second of one of our standing bladestorm traps (<see cref="World.BladestormDrainMana"/>; RTK
+    /// <c>NPCs/trap/rogue_traps/bladestorm_trap.lua:2-12</c>): 5,000 mana, or all that is left. From the world's heartbeat,
+    /// outside its lock. Nothing off a player who is leaving or whose session a second login has replaced.</summary>
+    internal void DrainForBladestorm()
+    {
+        using var _ = EnterState();   // #29: cross-thread entry into this session's state
+        if (LeavingOrReplaced || _char.Mp == 0) return;
+        _char.Mp -= Math.Min(_char.Mp, (uint)World.BladestormDrainMana);
+        SendStats();
+    }
+
+    // Bladestorm core: place the trap; the verb owns mana/cooldown/fx.
     internal void LuaPlaceBladestorm(int lifetimeMs)
     {
-        _world.PlaceTrap(_char.Map, _char.X, _char.Y, "bladestorm", _char.Id, Environment.TickCount64 + lifetimeMs);
+        _world.PlaceTrap(_char.Map, _char.X, _char.Y, World.Bladestorm, _char.Id, Environment.TickCount64 + lifetimeMs);
         Log.Info($"      Bladestorm(lua) -> trap placed at ({_char.X},{_char.Y}), expires in {lifetimeMs}ms");
     }
 
@@ -7263,16 +7274,15 @@ public sealed partial class Session
     // sword with it (World -> ClearTrapMarker). There is still no player-facing bulk-clear — RTK's own
     // removeSpotTraps is a separate GM-style command.
 
-    /// <summary>Called by World.CheckPlayerTrapTrigger when WE step on our own (or anyone's) bladestorm decoy.
-    /// RTK's damage is ONE number — floor(health*0.5) + calculateDamage(35000 netted against our own armor,
+    /// <summary>Called by World.CheckPlayerTrapTrigger when WE step on our own (or anyone's) bladestorm trap,
+    /// alive and on a PvP map. RTK's damage is ONE number — floor(health*0.5) + calculateDamage(35000 netted against our own armor,
     /// Combat.ApplyArmor mirrors calculateDamage's identical deduction formula) — applied both to us and to
-    /// every mob the facing cone catches. Capped here to leave at least 1 HP on OURSELVES only: a trap
-    /// tripped mid-walk has no death-flow of its own to hook (unlike a real melee/spell kill), same
-    /// "self-cost, never actually lethal" precedent as the sacrifice strikes' own HP cost (verbs.sacrifice
-    /// sets it through ctx:setHp, which never takes a living caster below 1). Returns the UNCAPPED value so the
+    /// every mob the facing cone catches. Capped here to leave at least 1 HP on OURSELVES only, where RTK's can
+    /// kill (the project owner, 2026-12-29: "It would still leave a player 1 vita"). Returns the UNCAPPED value so the
     /// cone's mob targets take the real RTK number, not our clamped one.</summary>
     public int ApplyBladestormSelfDamage()
     {
+        using var _ = EnterState();   // #29: this player's own state, on their own thread
         int effectiveAc = _char.Ac + Totals().armor;
         int raw = (int)(_char.Hp * 0.5) + Combat.ApplyArmor(35000, effectiveAc, floor: -80);
         int applied = Math.Min(raw, (int)_char.Hp - 1);
@@ -7291,8 +7301,7 @@ public sealed partial class Session
     /// (see <see cref="SuteAi.FrigidTrapKind"/>): a flat hit and its own line, "A blast of frigid cold hits
     /// you." The caller has already removed the tile and placed a replacement elsewhere in the room.
     ///
-    /// <para>Unlike the bladestorm self-hit above, this one CAN kill. Bladestorm is your own trap and is
-    /// capped to leave 1 HP for that reason; this is the dungeon's hazard, and a room advertised as having
+    /// <para>Unlike the bladestorm self-hit above, this one CAN kill: this is the dungeon's hazard, and a room advertised as having
     /// "magical traps" that can never actually finish anyone is not a hazard. Routed through
     /// <see cref="ReceiveEnvironmentDamage"/> so it takes the deduction reduction and reaches
     /// <see cref="Die"/> exactly like a creature's spell would.</para></summary>

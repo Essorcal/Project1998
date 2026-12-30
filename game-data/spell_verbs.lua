@@ -1213,8 +1213,9 @@ function verbs.set_trap(ctx, row)
   return ctx:placeTrap()                                 -- resolves kind+mana, checks level/mana, places + fx
 end
 
--- Bladestorm Trap (RTK rogue/bladestorm_trap.lua): place a visible decoy that detonates a facing-cone AoE when
--- anything steps on it. 1520 mana, 125s cooldown, 21s lifetime (RTK constants; tunable via a row later).
+-- Bladestorm Trap (RTK rogue/bladestorm_trap.lua): place a hidden trap that detonates a facing-cone AoE when
+-- a creature steps on it, or a player on a PvP map, and drains the caster 5,000 mana a second while it stands
+-- (World.Bladestorm). 1520 mana, 125s cooldown, 21s lifetime (RTK constants; tunable via a row later).
 function verbs.bladestorm(ctx, row)
   local cost = row.mana or 1520
   if ctx:onCooldown(ctx.spellKey) then ctx:say(ctx.spellName .. " isn't ready yet."); return false end

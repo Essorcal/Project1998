@@ -4288,26 +4288,21 @@ lives in `Server/Combat.cs` so both attack directions use one verified implement
     `set_swords_dance_trap`/`set_tigers_ambush_trap`/`set_cutting_edge_trap` are 4 byte-for-byte-identical
     alignment reskins of ONE spell, confirmed by reading `bladestorm_trap.lua` directly; there's no separate
     Warrior variant). Despite the similar name, a completely different mechanic from the `set_X_trap` hazard
-    family: a VISIBLE, step-triggered decoy that detonates a facing-cone AoE off the TRIGGER's own facing
+    family: a hidden trap that detonates a facing-cone AoE off the TRIGGER's own facing
     (RTK `block.side` → a 4-tile fan, `World.BladestormFan`), dealing ONE shared HP-percent damage number
-    (not flat) to both the trigger and every mob the cone catches. The first spell in this whole audit where
-    a PLAYER stepping on a trap also triggers it, not just a mob — wired into `Session.HandleWalk` right
-    after a step commits its new tile (`World.CheckPlayerTrapTrigger`), alongside the existing mob-only path
-    in `World.Tick` (`TriggerTrapLocked`'s new `"bladestorm"` case). RTK's cone-AoE only hits OTHER players if
-    `block.pvp > 0` (a toggle this server doesn't model) — simplified to "cone hits mobs only", the
-    established no-PvP-damage-path precedent from every debuff/sacrifice-strike spell earlier in this audit.
-    The trigger's OWN self-damage is kept when the trigger is a player (tripping a trap isn't "PvP" the way
-    hitting another player would be) via `Session.ApplyBladestormSelfDamage` — `floor(health*0.5) +
-    calculateDamage(35000)`, where RTK's `calculateDamage` armor-deduction formula turned out to be
+    (not flat) to both the trigger and every mob the cone catches. A creature always springs it
+    (`World.TriggerTrapLocked`); a player only alive and on a PvP map (`World.CheckPlayerTrapTrigger`, called by
+    `Session.HandleWalk` after a step commits), as RTK's click tests, and otherwise it stays (the project owner,
+    2026-12-29). RTK's cone also hits OTHER players on a PvP map (`block.pvp > 0`); here it hits mobs only.
+    The trigger's OWN damage, when the trigger is a player, is `Session.ApplyBladestormSelfDamage` —
+    `floor(health*0.5) + calculateDamage(35000)`, where RTK's `calculateDamage` armor-deduction formula turned out to be
     IDENTICAL to this codebase's existing `Combat.ApplyArmor` (both `1 + max(armor,floor)/100`), so it's
-    reused verbatim rather than reimplemented — capped to leave at least 1 HP (a trap tripped mid-walk has no
-    death-flow of its own to hook, same "self-cost, never actually lethal" precedent as the sacrifice strikes'
-    own HP cost, which `verbs.sacrifice` sets through `ctx:setHp`, and that never takes a living caster below
-    1). Level 99, 1520 mana, 125s cooldown, the decoy auto-expires 21s after placement if
+    reused verbatim rather than reimplemented — capped to leave at least 1 HP, where RTK's can kill (kept, the same
+    day). Level 99, 1520 mana, 125s cooldown, the trap auto-expires 21s after placement if
     never triggered (`Trap.ExpiresAt`, swept silently in `World.Tick` — traps have no ground graphic, so no
-    broadcast is needed either way). **NOT ported:** the Lua's NPC heartbeat implies a 5000-mana/tick
-    owner-upkeep drain while the decoy is alive — the exact drain/early-deletion formula wasn't in the
-    captured source, so this is a documented gap (flat 1520 upfront cost only), not a guess.
+    broadcast is needed either way). While it stands it drains its owner 5,000 mana a second, all they have when it is
+    less, on any map and dead or alive (RTK's trap NPC's 1,000 ms action, `bladestorm_trap.lua:2-12`;
+    `World.QueueBladestormDrainsLocked`, `Session.DrainForBladestorm`).
 
 - **Still NOT ported, explicitly out of scope:** RTK's equipment "Miss" stat (a rare cursed-item flat-miss
   chance — no Miss column in our item data, so every swing here always lands for at least 1 damage, matching

@@ -56,6 +56,8 @@ public sealed partial class World
         /// heal was invisible to the player fighting him.</summary>
         public readonly List<(ushort map, Mob mob)> HealthShows = new();
         public readonly List<(ushort map, Mob mob)> ExpiredPets = new();
+        /// <summary>The owners of the bladestorm traps whose once-a-second drain is due (one entry a trap).</summary>
+        public readonly List<uint> BladestormDrains = new();
         public readonly List<Session> ExpiredMorphs = new();
         public readonly List<Session> ExpiredStealth = new();
 
