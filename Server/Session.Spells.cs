@@ -2505,7 +2505,8 @@ public sealed partial class Session
                                                             : now + NextPoisonGap();
 
         int dam = Math.Min(_poisonPerTick, Math.Max(0, (int)_char.Hp - 1));   // never the killing blow
-        if (_poisonSkipsLast && _poisonPerTick >= _char.Hp) dam = 0;          // a Poison dart trap's: `if block.health > damage`
+        bool last = _poisonPerTick >= _char.Hp;                               // the whole figure would take the last vita
+        if (_poisonSkipsLast && last) dam = 0;                                // a Poison dart trap's: `if block.health > damage`
         if (_poisonFxAnim > 0) BroadcastStatusFx(_poisonFxAnim);
         if (dam <= 0)                               // already at 1 HP: keep flashing, stop hurting
         {
@@ -2534,8 +2535,17 @@ public sealed partial class Session
         // multiplied (rtklua/Accepted/Spells/mage/venom.lua:56), and its loss runs the sleep's on_takedamage_while_cast
         // (rtk/src/map/clif.c:1313-1318), whose uncast sets sleep = 1 (mage/doze.lua:61-67). Here and not in WakeUp, which
         // TakeDamage calls before it reads the bonus.
-        if (Asleep) { _dmgAmp = 0; _dmgAmpUntil = 0; }
-        WakeUp(byDamage: true);
+        //
+        // THE LAST TICK WAKES NOBODY (the project owner, 2026-12-29, as RTK). Every script but the Poison dart trap's sets
+        // `health = 1` when the figure would take the last vita (mage/venom.lua:57-59, NPCs/venom.lua:62-64,
+        // NPCs/burn.lua:52-54, Spy/toxic_spray.lua:65-67), and that is no hit to the engine: the sleep and its bonus run on.
+        // A creature's poison spell (game-data/MobSpells.csv) has no script here of its own; it follows the NPC Venom's, the
+        // one RTK's creatures cast (NPCs/venom.lua's BL_MOB branch).
+        if (!last)
+        {
+            if (Asleep) { _dmgAmp = 0; _dmgAmpUntil = 0; }
+            WakeUp(byDamage: true);
+        }
         SendStats();
         PoisonLine();                               // only on a tick that TOOK health — see the const
         BroadcastPoisonBar();

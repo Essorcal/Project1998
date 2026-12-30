@@ -4211,13 +4211,12 @@ lives in `Server/Combat.cs` so both attack directions use one verified implement
     `Shared.Mob`), ticking every 1500ms inside `World.Tick` for 1% of max HP (capped [1,1000]), with graphic 1
     over the creature on each tick, for RTK's 1 + random(1500, 30000) as its creature timer counts it
     (`World.CreatureTimerMs`, 1.5 s for each 1,000: 3 to 46.5 s, #446). A tick that
-    would take the last vita is cut to what leaves 1, for every poison on a creature
-    (`World.MobAiTick.StepStatusBeats`), as RTK's mage, weapon, Toxic spray and Burn poisons do; RTK's poison
-    dart trap skips that tick (`poison_dart_trap.lua`, `while_cast_1500`), so the trap differs from RTK there.
-    The tick is cut again where it lands, so it never kills, and an armed Sleep or Doze bonus does not multiply it; a
-    tick that wakes the creature ends that bonus with the sleep, as in RTK (`World.ApplyPoisonTick`, `Mob.Wake`).
-    Where RTK's last tick sets the vita to 1 with no hit, and so leaves a sleep and its bonus, this one wakes too. A
-    tick that wakes a player ends their bonus the same way (`Session.TickPoison`), and a sleep that runs out takes its
+    would take the last vita is cut to what leaves 1, for every poison on a creature but this trap's, whose last tick does
+    nothing at all (`poison_dart_trap.lua:61`), as in RTK.
+    It is worked out again where it lands, so it never kills, and an armed Sleep or Doze bonus does not multiply it; a
+    tick that wakes the creature ends that bonus with the sleep, as in RTK (`World.ApplyPoisonTick`, `Mob.Wake`). The tick
+    that leaves 1 vita is no hit (RTK's `health = 1`): the sleep and its bonus run on, on a player as well. Any other
+    tick wakes a player and ends their bonus the same way (`Session.TickPoison`), and a sleep that runs out takes its
     bonus with it, a boss's after 2 s (`World.ArmSleepAmp`).
     On a player: the four strikes the same way (armor held to -80), "You stepped on a trap!" first; Snare's 20 armor for
     75s, refused over a curse, a protection or a Snare; Sleep a sleep of up to 38s that the first hit ends, landing 1.3

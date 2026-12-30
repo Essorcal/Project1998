@@ -27,7 +27,7 @@ public sealed class SleepBonusEndsWithTheSleepTests
 
     private static readonly FieldInfo NextActionTick = Private("_nextActionTick"), ActionCount = Private("_actionCount"),
         Amp = Private("_dmgAmp"), AmpUntil = Private("_dmgAmpUntil"), SleepUntil = Private("_sleepUntil"),
-        NextPoison = Private("_poisonNextTick"), FoeUntil = Private("_pvpFoeUntil");
+        NextPoison = Private("_poisonNextTick"), PerTick = Private("_poisonPerTick"), FoeUntil = Private("_pvpFoeUntil");
     private static FieldInfo Private(string name) =>
         typeof(Session).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!;
 
@@ -153,7 +153,7 @@ public sealed class SleepBonusEndsWithTheSleepTests
     // ===== a player under a poison tick ==================================================================
 
     /// <summary>A tick on a player under each Doze, laid by another player's cast: it ends the sleep and the bonus with it, so the
-    /// next real hit of 333 lands 333. The tick itself is what the same tick is on them awake: its figure (or what leaves 1), its
+    /// next real hit of 333 lands 333. The tick itself is what the same tick is on them awake: its figure, its
     /// line, its bar and the poisoner's foe mark, with "The pain wakes you." ahead. Red with the bonus left by
     /// <c>Session.TickPoison</c>: the hit lands 432.</summary>
     [Theory]
@@ -161,7 +161,7 @@ public sealed class SleepBonusEndsWithTheSleepTests
     [InlineData("voids_touch_mage", 10_000u)]
     [InlineData("still_ethers_mage", 10_000u)]
     [InlineData("still_waters_mage", 10_000u)]
-    [InlineData("doze_mage", 30u)]
+    [InlineData("doze_mage", Figure + 1u)]
     public void ATickThatWakesAPlayerEndsTheBonus(string key, uint hp) => Dozed(key, (caster, v) =>
     {
         Poison(v.S, caster.S.PlayerId);
@@ -171,13 +171,49 @@ public sealed class SleepBonusEndsWithTheSleepTests
         SetAsleep(v.S, true);
         var slept = TickAt(v, hp);
 
-        Assert.Equal((uint)Math.Max(1, (int)hp - Figure), awake.Hp);
+        Assert.Equal(hp - Figure, awake.Hp);
         Assert.Equal(new[] { "Poison is spreading through your veins." }, awake.Lines);
         Assert.Equal(new[] { "The pain wakes you." }.Concat(awake.Lines), slept.Lines);
         Assert.Equal((awake.Hp, awake.Bars, caster.S.PlayerId), (slept.Hp, slept.Bars, slept.Foe));
         Assert.Equal((1, caster.S.PlayerId), (awake.Bars.Split(' ').Length, awake.Foe));
         Assert.False(v.S.Asleep);
         Assert.Equal(Raw, Hit(v, () => v.S.ReceiveMobSpell(Raw, Creature(), "Ice ray")));
+    });
+
+    /// <summary>The tick whose figure would take a player's last vita leaves 1 and wakes nobody: the sleep and the bonus stay, and
+    /// the next real hit takes it. Every poison a player can carry, each laid by its own route: a player's Venom, Burn and the
+    /// NPC Venom (<c>health = 1</c>: <c>mage/venom.lua:57-59</c>, <c>NPCs/burn.lua:52-54</c>, <c>NPCs/venom.lua:62-64</c>), Toxic
+    /// spray (<c>Spy/toxic_spray.lua:65-67</c>), a creature's spell (as the NPC Venom, the one RTK's creatures cast), and a Poison
+    /// dart trap, whose last tick takes nothing (<c>poison_dart_trap.lua:61</c>). Its line, bar and foe mark are a tick's. Red
+    /// with <c>Session.TickPoison</c> waking on every tick, for all but the dart.</summary>
+    [Theory]
+    [InlineData("venom_mage")]
+    [InlineData("burn")]
+    [InlineData("venom")]
+    [InlineData(World.ToxicSprayTrap)]
+    [InlineData("a creature's")]
+    [InlineData(World.PoisonDartKey)]
+    public void TheLastTickLeavesAPlayerAsleep(string poison) => Dozed("doze_mage", (caster, v) =>
+    {
+        uint by = caster.S.PlayerId;
+        switch (poison)
+        {
+            case World.ToxicSprayTrap: v.S.SpringSpyTrap(poison, by); break;
+            case World.PoisonDartKey: v.S.SpringSetTrap("poison", by); break;
+            case "a creature's":
+                v.S.ReceivePoison(0, TenMinutes, 0, 0, "mob_Venom", "Venom", perTick: Figure);
+                break;
+            default: v.S.ReceivePoison(0, TenMinutes, by, 0, poison, "Venom", perTick: Figure); break;
+        }
+        bool dart = poison == World.PoisonDartKey;
+        uint figure = (uint)Read<int>(v.S, PerTick);
+        Assert.True(figure > 1);
+        var last = TickAt(v, figure);
+        Assert.Equal((dart ? figure : 1u, true), (last.Hp, v.S.Asleep));
+        Assert.Equal((1.3, dart || poison == "a creature's" ? 0u : by), (Read<double>(v.S, Amp), last.Foe));
+        Assert.DoesNotContain("The pain wakes you.", last.Lines);
+        Assert.Equal(dart ? 0 : 1, last.Bars.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length);
+        Assert.Equal(432, Hit(v, () => v.S.ReceiveMobSpell(Raw, Creature(), "Ice ray")));
     });
 
     /// <summary>A tick that takes nothing, for a ward or at 1 vita, wakes nobody and ends nothing: the sleep and its bonus stay for

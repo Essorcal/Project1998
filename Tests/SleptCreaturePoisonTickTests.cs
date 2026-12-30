@@ -15,7 +15,9 @@ namespace Tests;
 /// (<c>poison_dart_trap.lua</c>, <c>while_cast_1500</c>).
 /// <para>The tick still wakes the creature, and the harder next hit ends with the sleep ("It ends, as RTK"): RTK's
 /// <c>on_takedamage_while_cast</c> ends the sleep's duration, whose <c>uncast</c> sets <c>block.sleep = 1</c>
-/// (<c>mage/sleep.lua:50-58</c>, <c>mage/doze.lua</c>).</para>
+/// (<c>mage/sleep.lua:50-58</c>, <c>mage/doze.lua</c>). Only the tick that takes the creature to 1 vita does not: the scripts
+/// write <c>health = 1</c> there, which is no hit, and the Poison dart trap's does nothing at all
+/// (<c>poison_dart_trap.lua:61</c>).</para>
 /// <para>Each tick is the creature's own beat (<c>World.MobAiTick.Step</c>), made due, and the beat's real flush. Nothing
 /// waits, and every sleep and bonus runs ten minutes.</para>
 /// </summary>
@@ -61,23 +63,48 @@ public sealed class SleptCreaturePoisonTickTests
         Assert.Equal(Vita - figure - 333, mob.Hp);
     });
 
-    /// <summary>The tick that would take the last vita leaves 1, whatever bonus is armed, and wakes the creature as any landed
-    /// tick does. At 1 vita no tick lands, so the sleep and its bonus stay for the next real hit. Red with the tick landed by
-    /// <c>ApplyTrapDamage</c>: the creature dies.</summary>
+    /// <summary>The tick whose figure would take the last vita leaves 1, whatever bonus is armed, and the creature sleeps on with
+    /// it (<c>health = 1</c>: <c>mage/venom.lua:66-68</c>, <c>NPCs/venom.lua:75-77</c>, <c>NPCs/burn.lua:60-62</c>,
+    /// <c>Spy/toxic_spray.lua:78-80</c>); a Poison dart trap's takes nothing at all (<c>poison_dart_trap.lua:61</c>). With one
+    /// vita more than the figure the tick is an ordinary one and wakes it, and at 1 vita none lands. Red with
+    /// <c>World.ApplyPoisonTick</c> waking on every tick (all but the dart), with <c>Mob.PoisonSkipsLast</c> not read (the
+    /// dart), and with the tick landed by <c>ApplyTrapDamage</c>: the creature dies.</summary>
     [Theory]
-    [InlineData(1.5)]
-    [InlineData(1.3)]
-    public void ATickNeverKills(double amp) => With(Vita, (owner, mob) =>
+    [InlineData("venom_mage", 1.5)]
+    [InlineData("venom", 1.3)]
+    [InlineData("burn", 1.5)]
+    [InlineData("burn", 1.3)]
+    [InlineData(World.ToxicSprayTrap, 1.5)]
+    [InlineData("poison", 1.5)]
+    public void TheLastTickLeavesOneVitaAndWakesNobody(string poison, double amp) => With(Vita, (owner, mob) =>
     {
-        Poison(owner, mob, "burn");
+        Poison(owner, mob, poison);
+        int figure = mob.PoisonTickDam, left = poison == "poison" ? figure : 1;
+        Assert.True(figure > 1);
         Sleep(mob, amp);
-        mob.Hp = mob.PoisonTickDam;
+        foreach (int hp in new[] { figure, 1 })
+        {
+            mob.Hp = hp;
+            Tick(mob);
+            Assert.Equal((true, Math.Min(hp, left), true, amp), (mob.Alive, mob.Hp, Asleep(mob), mob.DamageAmp));
+        }
+        mob.Hp = figure + 1;
         Tick(mob);
         Assert.Equal((true, 1, false, 0.0), (mob.Alive, mob.Hp, Asleep(mob), mob.DamageAmp));
+    });
 
-        Sleep(mob, amp);
-        Tick(mob);
-        Assert.Equal((true, 1, true, amp), (mob.Alive, mob.Hp, Asleep(mob), mob.DamageAmp));
+    /// <summary>A blow in the same beat, before the tick lands, turns it into the last one: it leaves 1 and does not wake, or is
+    /// skipped whole for a dart trap. The blow is not one that wakes (the vita is lowered by hand). Red with
+    /// <c>World.ApplyPoisonTick</c> going by what the beat queued.</summary>
+    [Theory]
+    [InlineData("burn", 1)]
+    [InlineData("poison", 400)]
+    public void WhichTickIsTheLastIsReadWhereItLands(string poison, int left) => With(Vita, (owner, mob) =>
+    {
+        Poison(owner, mob, poison);
+        Sleep(mob, 1.3);
+        Tick(mob, after: _ => mob.Hp = 400);
+        Assert.Equal((left, true, 1.3), (mob.Hp, Asleep(mob), mob.DamageAmp));
     });
 
     /// <summary>A bonus on a creature that is not asleep is not the tick's to end: it stays for the next real hit. (No cast

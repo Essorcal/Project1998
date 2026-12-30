@@ -97,7 +97,8 @@ public sealed class VenomWardTests
     }
 
     /// <summary>The control: with no ward the tick lands as it always has. 1000 loses 300 with the bar; on 5 HP a 10
-    /// tick leaves 1 and never kills; a sleeper wakes.</summary>
+    /// tick leaves 1 and never kills. The first wakes a sleeper; the second, which takes the last of it, does not
+    /// (<c>health = 1</c>, <c>mage/venom.lua:57-59</c>).</summary>
     [Theory]
     [InlineData(1000u, 300, 700u)]
     [InlineData(5u, 10, 1u)]
@@ -114,7 +115,7 @@ public sealed class VenomWardTests
 
             Assert.Equal(left, c.Hp);
             Assert.NotEmpty(o.BodiesOf(ServerOp.Damage));
-            Assert.False(p.Asleep, "the tick did not wake the sleeper");
+            Assert.Equal(left == 1, p.Asleep);
         }
         finally { _fx.World.LeaveMap(p, Field); }
     }
