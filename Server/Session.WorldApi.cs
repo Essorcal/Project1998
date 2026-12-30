@@ -1130,7 +1130,16 @@ public sealed partial class Session
     // that, and with it the one input to a viewer's rect that is not its tile — realm-center (F4) and the
     // Ctrl+R refresh both re-anchor ViewAnchor() with no position write at all, and both come through
     // RedrawWorld, which comes through here.
-    private void ForgetShownMobs() { using (EnterView()) { _drawnMobs.Clear(); _shownItems.Clear(); _drawnPeers.Clear(); _sendStamp.Clear(); _trapMarkers.Clear(); _warpMarkers.Clear(); } MarkSweepPending(); }
+    private void ForgetShownMobs()
+    {
+        using (EnterView())
+        {
+            foreach (var m in _trapMarkers.Values) m.OnMap = Mob.OffMap;   // a sweep may be about to draw one: see
+            foreach (var m in _warpMarkers) m.OnMap = Mob.OffMap;          // TakeBackIfGone
+            _drawnMobs.Clear(); _shownItems.Clear(); _drawnPeers.Clear(); _sendStamp.Clear(); _trapMarkers.Clear(); _warpMarkers.Clear();
+        }
+        MarkSweepPending();
+    }
 
     /// <summary>Rub out the spot-traps marker for one trap, if this client ever revealed it — RTK
     /// <c>removeTrapItem(npc)</c>, which every trap NPC calls right before deleting itself. Broadcast to the
@@ -1355,7 +1364,10 @@ public sealed partial class Session
     // stealth, death and pickup broadcasts, and ShowPlayer's own hidden-peer path, all reach here — and the
     // sweep after it is what draws the entity again if it is still in view. Without the flag a stealthed or
     // just-morphed peer standing still would be drawn once and never re-asserted. See MarkSweepPending.
-    public void DespawnEntity(uint id) { using (EnterView()) { _drawnMobs.Remove(id); _shownItems.Remove(id); _drawnPeers.Remove(id); _sendStamp.Remove(id); } MarkSweepPending(); SendDespawn(id); }  // 0x0E
+    // The 0x0E goes first and the forgetting second. The other way round, our own arrival could list and draw the entity in
+    // between, and the 0x0E then took off something the list says is there: unseen, and no sweep repairs that. This way a
+    // draw in between is at worst forgotten, and the sweep asked for here makes it again.
+    public void DespawnEntity(uint id) { SendDespawn(id); using (EnterView()) { _drawnMobs.Remove(id); _shownItems.Remove(id); _drawnPeers.Remove(id); _sendStamp.Remove(id); } MarkSweepPending(); }  // 0x0E
 
     // The one funnel every outbound packet in the server goes through, and the top half of the test seam:
     // it hands the frame to _out and does nothing transport-specific itself. TcpOutbound is a non-blocking

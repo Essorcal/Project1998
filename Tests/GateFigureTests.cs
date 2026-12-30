@@ -195,6 +195,94 @@ public sealed class GateFigureTests
         finally { arrived.Set(); LeaveAll(); _fx.World.DespawnMob(From, mob); }
     }
 
+    /// <summary>A sweep takes back what it has drawn for a traveller who is on no roster, and the traveller arrives while the
+    /// 0x0E is on its way: just ahead of it, or just behind. The creature or the item is still there, so one beat later it is
+    /// on the screen and in the list. Red, ahead of it, with the id forgotten before the 0x0E goes out: the arrival lists and
+    /// draws it, the 0x0E takes it off, and it stays unseen.</summary>
+    [Theory]
+    [InlineData("creature", "ahead")]
+    [InlineData("creature", "behind")]
+    [InlineData("item", "ahead")]
+    [InlineData("item", "behind")]
+    public void WhatIsTakenBackWhileTheTravellerArrivesIsSeen(string what, string when)
+    {
+        var (v, _, _) = Player(From, X, Y);
+        var (id, sweep, _, clear) = Subject(v, what);
+        Thread? sweeper = null;
+        bool arrived = false;
+        using var taking = new ManualResetEventSlim();
+        using var done = new ManualResetEventSlim();
+        try
+        {
+            bool Taking(byte[] f) => Thread.CurrentThread == sweeper && f[3] == ServerOp.Despawn;
+            void Arrive() { taking.Set(); arrived = done.Wait(Limit); }
+            var sees = Tap(v, f =>
+            {
+                if (Taking(f) && when == "ahead") Arrive();
+                if (f[3] != ServerOp.Position || sweeper is not null) return;   // after the wipe, on no roster
+                sweeper = new Thread(() => sweep()) { IsBackground = true };
+                sweeper.Start();
+                Assert.True(taking.Wait(Limit), "the sweep took nothing back");
+            }, f => { if (Taking(f) && when == "behind") Arrive(); });
+            Move(v, From, X, Y);
+            done.Set();
+            Assert.True(sweeper!.Join(Limit) && arrived, "the sweep never finished");
+            _fx.World.TickOnceForTest();
+            Assert.Contains(id, OnScreen(sees));
+            Assert.True(Listed(v, id));
+        }
+        finally { done.Set(); LeaveAll(); clear(); }
+    }
+
+    /// <summary>The 0x15 wipes an item just as a sweep has drawn it: the item is drawn again, by a jump within one map, by
+    /// going out and back, and by Ctrl+R. Red with the item listed after its frame: it goes on the list the wipe has just
+    /// emptied, or just ahead of the arrival's own sweep, which then takes it for drawn.</summary>
+    [Theory]
+    [InlineData("jump")]
+    [InlineData("there and back")]
+    [InlineData("Ctrl+R")]
+    public void AnItemWipedAsItIsDrawnIsDrawnAgain(string how)
+    {
+        var (friend, _, _) = Player(From, X + 1, Y);
+        var (v, _, _) = Player(From, X, Y);
+        var (id, sweep, _, clear) = Subject(v, "item");
+        Thread? sweeper = null;
+        using var drawn = new ManualResetEventSlim();
+        using var goOn = new ManualResetEventSlim();
+        try
+        {
+            v.DespawnEntity(id);   // so the sweep draws it
+            bool wiped = false;
+            var sees = Tap(v, f =>
+            {
+                if (Thread.CurrentThread == sweeper) return;
+                // Our own sweep, after the wipe: it sends the friend, and asks about the items next.
+                if (f[3] == ServerOp.MapInfo) { wiped = true; return; }
+                if (!wiped || f[3] != ServerOp.PlayerLook || goOn.IsSet || !Shows(f, friend.PlayerId)) return;
+                goOn.Set();
+                Assert.True(sweeper!.Join(Limit), "the sweep never finished");
+            }, f =>
+            {
+                if (Thread.CurrentThread != sweeper || !Shows(f, id)) return;
+                drawn.Set();
+                goOn.Wait(Limit);
+            });
+            sweeper = new Thread(() => sweep()) { IsBackground = true };
+            sweeper.Start();
+            Assert.True(drawn.Wait(Limit), "the sweep never drew it");
+            if (how == "Ctrl+R") v.WithState(v.RefreshMapInPlace);
+            else
+            {
+                if (how == "there and back") Move(v, To, X, Y);
+                Move(v, From, X, Y);
+            }
+            Assert.True(goOn.IsSet, "the friend was not drawn again");
+            Assert.Contains(id, OnScreen(sees));
+            Assert.True(Listed(v, id));
+        }
+        finally { goOn.Set(); LeaveAll(); clear(); }
+    }
+
     /// <summary>A jump within one map, swept at any point of it from a roster read before it, with everyone and everything on
     /// that roster gone before the traveller is back: a removal goes to the roster, so it does not reach them. Nothing is left
     /// on their screen or in their list. Gone after the sweep, it is red with the traveller judged by the map they are on
@@ -411,6 +499,34 @@ public sealed class GateFigureTests
         finally { Session.PeerSweepProbeForTest = null; }
         Assert.True(ran > 0, "the beat swept nobody");
         Assert.True(thrown is null, $"the change threw: {thrown}");
+    }
+
+    private static readonly TimeSpan Limit = TimeSpan.FromSeconds(60);
+
+    /// <summary>A creature or an item beside <paramref name="v"/>: its id, a sweep of <paramref name="v"/> with the roster as
+    /// it is now, a way to take it off the map, and one that does not mind if it is off already.</summary>
+    private (uint Id, Action Sweep, Action Take, Action Clear) Subject(Session v, string what)
+    {
+        if (what == "creature")
+        {
+            var mob = new Mob(_fx.World.AllocateMobId(), 1, X + 2, Y, "Subject", 100);
+            _fx.World.AddMob(From, mob);
+            var mobs = _fx.World.View(v, From).mobs;
+            return (mob.Id, () => v.SyncMobs(mobs), () => Assert.True(_fx.World.DespawnMob(From, mob)), () => _fx.World.DespawnMob(From, mob));
+        }
+        var item = new GroundItem { Id = _fx.World.AllocateItemId(), ItemId = -1, Graphic = 100, X = X + 2, Y = Y };
+        _fx.World.DropItem(From, item);
+        var items = _fx.World.ItemsOn(From);
+        return (item.Id, () => v.SyncGroundItems(items), () => Assert.Same(item, _fx.World.PickUp(From, item.X, item.Y)),
+                () => _fx.World.PickUp(From, item.X, item.Y));
+    }
+
+    /// <summary>Whether <paramref name="frame"/> alone puts <paramref name="id"/> on a screen.</summary>
+    internal static bool Shows(byte[] frame, uint id)
+    {
+        var one = new RecordingOutbound();
+        one.Send(frame);
+        return OnScreen(one).Contains(id);
     }
 
     /// <summary>What <paramref name="s"/>'s client is sent from here on, with <paramref name="before"/> run ahead of each

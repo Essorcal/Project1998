@@ -43,8 +43,8 @@ public sealed class GoneFromTheMapTests
             ("item", "picked up"), ("item", "viewer leaves"),
             ("creature", "killed"), ("creature", "taken off"), ("creature", "@kill"), ("creature", "@reload"), ("creature", "viewer leaves"),
             ("merchant", "switched off"), ("merchant", "viewer leaves"),
-            ("trap mark", "trap goes off"), ("trap mark", "viewer leaves"),
-            ("doorway mark", "switched off"), ("doorway mark", "viewer leaves"),
+            ("trap mark", "trap goes off"), ("trap mark", "viewer leaves"), ("trap mark", "viewer jumps"), ("trap mark", "Ctrl+R"),
+            ("doorway mark", "switched off"), ("doorway mark", "viewer leaves"), ("doorway mark", "viewer jumps"), ("doorway mark", "Ctrl+R"),
         })
         foreach (var point in new[] { "beat", "frame" })
             rows.Add(what, how, point);
@@ -90,6 +90,8 @@ public sealed class GoneFromTheMapTests
             switch (what, how)
             {
                 case (_, "viewer leaves"): Move(v, To); break;
+                case (_, "viewer jumps"): Move(v, From); break;   // a mark lasts until its viewer is sent a map again
+                case (_, "Ctrl+R"): v.WithState(v.RefreshMapInPlace); break;
                 case (_, "picked up"): Assert.Same(item, _world.PickUp(From, item.X, item.Y)); break;
                 case (_, "killed"): Assert.True(_world.TryDamage(From, mob, 100_000, out bool died) && died); break;
                 case (_, "taken off"): Assert.True(_world.DespawnMob(From, mob)); break;
@@ -183,10 +185,7 @@ public sealed class GoneFromTheMapTests
         Exception? thrown = null;
         var sees = GateFigureTests.Tap(v, frame =>
         {
-            if (other is not null || frame[3] != ServerOp.CreatureList) return;
-            var one = new RecordingOutbound();
-            one.Send(frame);
-            if (!GateFigureTests.OnScreen(one).Contains(id)) return;
+            if (other is not null || !GateFigureTests.Shows(frame, id)) return;
             other = new Thread(() => { try { go(); } catch (Exception e) { thrown = e; } }) { IsBackground = true };
             other.Start();
             other.Join(TimeSpan.FromSeconds(60));
