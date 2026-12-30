@@ -4133,9 +4133,10 @@ lives in `Server/Combat.cs` so both attack directions use one verified implement
   - **Poet revive family** (Resurrect/Return Spirit/Ming-Ken Blessing/Death Undone, 4 spells): heals a dead/
     ghost player back to full in place, reusing the existing `ReviveAt` (Silver Thread no longer shares this
     path — as of 2026-08-06 it only warps; see §11k).
-    Fixed 3000 mana, 8s cooldown. `Content.IsReviveSpell`/`Session.CastRevive`. RTK also blocks reviving a
-    currently-hostile PvP target (`player:canPK`) — not modeled since this server has no PvP/hostility-flag
-    system yet, so that guard is simply absent, not faked.
+    Fixed 3000 mana, 8s cooldown (`verbs.revive`). A living target takes the graphic and nothing else, and the caster
+    pays the mana and the wait, as in RTK. On a PvP map a cast at the living does nothing and is free (RTK's
+    `player:canPK`, which also counts a marked player killer; this server has no such mark). RTK does not raise the dead
+    on a PvP map either; this server does.
   - **What those sixteen draw and play**: each its own graphic over the target and its own sound from the caster
     (`ctx:fxPcTarget()`, `Session.LuaFxPcTarget`), both from its `spell_effects.csv` row. The graphics are the ones
     identified against the original client's captures (above), not RTK's where the two differ: Remove Magic 71 (RTK 77),

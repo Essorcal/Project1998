@@ -841,15 +841,21 @@ function verbs.cleanse(ctx, row)
 end
 
 -- Revive (RTK poet resurrect): bring a dead/ghost player back to full health in place. 3000 mana, 8s cooldown.
+-- On the living it is cast all the same and does nothing for them (the project owner, 2026-12-29, "as RTK"): the pose, the
+-- graphic, the mana, the wait and the caster's "You cast X.", and no line to the target (RTK Spells/poet/resurrect.lua:14-27,
+-- where only the revival itself asks target.state == 1). On a PvP map, where the caster may fight them, nothing at all, and
+-- free (:14, player:canPK(target)). RTK's canPK also counts a marked player killer on any map; this server has no such mark.
+-- Yourself is a living target like any other. The dead come back on a PvP map too, where RTK raises nobody.
 function verbs.revive(ctx, row)
   local cost = row.mana or 3000
   if ctx:onCooldown(ctx.spellKey) then ctx:say(ctx.spellName .. " isn't ready yet."); return false end
   if ctx.mp < cost then ctx:say("Your will is too weak."); return false end
   if not ctx:pcTarget() then return false end
-  if not ctx.targetIsDead then ctx:say(ctx.spellName .. " has no effect on the living."); return true end
+  local dead = ctx.targetIsDead
+  if not dead and ctx:mapPvp(ctx.map) then return false end      -- silent, free
   ctx:setMana(ctx.mp - cost)
   ctx:setCooldown(ctx.spellKey, 8000)
-  ctx:reviveTarget()
+  if dead then ctx:reviveTarget() end
   ctx:fxPcTarget()                         -- no sound: RTK's resurrect.lua plays none
   return true
 end

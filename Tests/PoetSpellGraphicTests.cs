@@ -113,11 +113,10 @@ public sealed class PoetSpellGraphicTests
         finally { foreach (var p in new[] { caster, seen }) _fx.World.LeaveMap(p.S, SelfMap); }
     }
 
-    /// <summary>A cast that is refused or fails draws nothing and plays nothing: a Dispell whose roll is lost, a Resurrect on the
-    /// living, an Inspire on yourself, an Inspiration outside the group.</summary>
+    /// <summary>A cast that is refused or fails draws nothing and plays nothing: a Dispell whose roll is lost, an Inspire on
+    /// yourself, an Inspiration outside the group.</summary>
     [Theory]
     [InlineData("dispell_poet", "Something went wrong.")]
-    [InlineData("resurrect_poet", "Resurrect has no effect on the living.")]
     [InlineData("inspire_poet", "It doesn't work.")]
     [InlineData("inspiration_poet", "They must be in your group.")]
     public void ARefusedOrFailedCast(string key, string line)
