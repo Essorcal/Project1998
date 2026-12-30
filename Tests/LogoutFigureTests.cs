@@ -28,7 +28,7 @@ public sealed class LogoutFigureTests
 
     private const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
     private static FieldInfo Field(string name) => typeof(Session).GetField(name, Private)!;
-    private static readonly FieldInfo CharField = Field("_char"), Leaving = Field("_leaving"),
+    private static readonly FieldInfo Leaving = Field("_leaving"),
         StealthUntil = Field("_stealthUntil");
 
     private readonly SessionFixture _fx;
@@ -282,7 +282,7 @@ public sealed class LogoutFigureTests
     /// <summary>What <paramref name="outbound"/>'s client was sent about <paramref name="who"/>, frame by frame: "gone"
     /// (0x0E), "drawn" (0x33, or the creature's 0x07), "patched" (0x1d, which only changes a figure that is there) and "bar"
     /// (0x13).</summary>
-    private static List<string> About(RecordingOutbound outbound, Session who)
+    internal static List<string> About(RecordingOutbound outbound, Session who)
     {
         uint id = who.PlayerId;
         var said = new List<string>();

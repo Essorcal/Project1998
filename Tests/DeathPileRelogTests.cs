@@ -11,7 +11,7 @@ namespace Tests;
 /// RTK": "The pile stays yours for its 5 minutes, relog or not.").
 ///
 /// <para>RTK locks each stack to <c>player.ID</c> (<c>rtklua/Accepted/player.lua:4195</c>), the character's own id from its
-/// row (<c>rtk/src/map/intif.c:180</c>), and <c>canLoot</c> (<c>:5079</c>) and <c>isYours</c> (<c>:5114</c>) compare that. Here
+/// row (<c>rtk/src/map/intif.c:180</c>), and <c>canLoot</c> (<c>:5077</c>) and <c>isYours</c> (<c>:5114</c>) compare that. Here
 /// the pile was locked to the entity id, which every login makes anew, so after a relog F1 found nothing, the owner's own
 /// pickup was refused as somebody else's, and once the lock ran out anyone could take it. Nothing said so.</para>
 ///

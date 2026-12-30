@@ -64,7 +64,7 @@ public static class Accounts
 
     /// <summary>When the account was made, in unix seconds. Written once, by the first <see cref="SetPassword"/>; a new
     /// password leaves it, and deleting the character takes the row away, so a later one of the same name has its own.
-    /// 0 when there is no row or it cannot be read.</summary>
+    /// 0 when there is no row, or when it cannot be read, which the log then says.</summary>
     public static long CreatedUtc(string username)
     {
         try
@@ -75,7 +75,12 @@ public static class Accounts
             cmd.Parameters.AddWithValue("$u", Auth.Key(username));
             return cmd.ExecuteScalar() as long? ?? 0;   // null if no row OR created_utc is NULL
         }
-        catch { return 0; }
+        catch (Exception e)
+        {
+            Log.Warn($"the time account '{Auth.Key(username)}' was made could not be read — a death pile will not stay " +
+                     "its owner's between this login and another", e);
+            return 0;
+        }
     }
 
     /// <summary>Create the account or set/replace its password hash (used by registration and TOFU).</summary>

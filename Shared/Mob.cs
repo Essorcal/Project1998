@@ -29,6 +29,11 @@ public sealed class Mob
     public byte   Extra;       // the trailing appearance byte (state/variant; 0 = default)
     public byte   Color;       // 0x07 palette/recolor byte (world mobs carry their registry colour)
     public ushort X, Y;
+    /// <summary>The map whose roster this is on. The world writes it with the roster and under the same lock
+    /// (<c>World.MapState.Put</c> and <c>Take</c>), so whoever has just drawn it can see that it is gone.
+    /// <see cref="OffMap"/> once taken off; <see cref="AnyMap"/> for one that was never on a roster.</summary>
+    internal volatile int OnMap = AnyMap;
+    internal const int AnyMap = -1, OffMap = -2;
     public byte   Dir;         // facing 0=N 1=E 2=S 3=W
     public int    Hp;
     public int    MaxHp;
@@ -197,7 +202,7 @@ public sealed class Mob
     /// <para>Deliberately separate from <see cref="FrozenUntil"/> / <see cref="BlindUntil"/> / <see
     /// cref="PoisonUntil"/>, which are what the AI reads: those are the MECHANIC, this is the EXCLUSIVITY
     /// bookkeeping, and they can differ (the viper stick's proc freezes and fills no slot; a paralysis can freeze past the end
-    /// of a sleep's slot). A boss's cast sleep is cut to 2 s in both; a Sleep trap's is not cut.</para>
+    /// of a sleep's slot). A boss's cast sleep is cut to 3 s in both; a Sleep trap's is not cut.</para>
     /// Null until something is applied — most mobs never carry a status, and this is per-mob on maps that
     /// hold thousands of them.
     /// <para>The slot remembers WHICH SPELL filled it, not just when it lapses, so a refused hold can

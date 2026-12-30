@@ -537,7 +537,7 @@ public sealed partial class Session
         var lines = new List<string>();
 
         void Mark(ushort x, ushort y, ushort frame) =>
-            marks.Add(new GroundItem { Id = _world.AllocateItemId(), ItemId = -1, X = x, Y = y, Graphic = frame });
+            marks.Add(new GroundItem { Id = _world.AllocateItemId(), ItemId = -1, X = x, Y = y, Graphic = frame, OnMap = map });
 
         foreach (var (from, to) in Content.Warps.Where(w => w.Key.m == map)
                                                 .OrderBy(w => w.Key.y).ThenBy(w => w.Key.x))
@@ -584,7 +584,7 @@ public sealed partial class Session
         var gone = new List<uint>();
         using (EnterView())
         {
-            foreach (var m in _warpMarkers) if (_shownItems.Remove(m.Id)) gone.Add(m.Id);
+            foreach (var m in _warpMarkers) { m.OnMap = Mob.OffMap; if (_shownItems.Remove(m.Id)) gone.Add(m.Id); }
             _warpMarkers.Clear();
         }
         if (gone.Count > 0) SendDespawn(gone.ToArray());

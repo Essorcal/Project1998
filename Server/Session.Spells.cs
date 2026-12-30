@@ -3883,7 +3883,7 @@ public sealed partial class Session
     {
         ushort markerIcon = Content.ItemById(99)?.Icon ?? 0;
         foreach (var t in traps)
-            AddTrapMarker(t.Id, new GroundItem { Id = _world.AllocateItemId(), ItemId = 99, X = t.X, Y = t.Y, Graphic = markerIcon });
+            AddTrapMarker(t.Id, new GroundItem { Id = _world.AllocateItemId(), ItemId = 99, X = t.X, Y = t.Y, Graphic = markerIcon, OnMap = _char.Map });
         SyncGroundItems(_world.ItemsOn(_char.Map));   // draws every marker now in view (and any we've walked away from, hidden)
     }
 

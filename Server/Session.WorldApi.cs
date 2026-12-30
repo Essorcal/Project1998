@@ -48,12 +48,24 @@ public sealed partial class Session
     /// visits players still on the map. Their own redraw can come later (a blow queued before the logout still lands, and
     /// kills), and so can a sweep walking a roster read before it. The subject's monitor is held from the test to the
     /// last send, so a teardown is either finished with the flag or has not begun, and then its removal follows this
-    /// draw.</para></summary>
+    /// draw.</para>
+    /// <para><b>Nor is a player who has left for another map.</b> The same late sweep drew them after their one removal:
+    /// their figure stayed if their new tile fell on this screen, and <c>_drawnPeers</c> kept their id, so when they came
+    /// back nothing drew them. Their map is written under the monitor held here, after that removal
+    /// (<c>Session.EnterMap</c>), so it is exact. Ours is the roster we are on (<see cref="OnMap"/>), read bare, since the
+    /// heartbeat holds no monitor of the viewer's. It is never older than the roster that led here. It can be newer, when we
+    /// have just left, and then a refusal is right. One overtaken by our own arrival beside them heals on the next sweep,
+    /// because <see cref="DespawnEntity"/> takes the id out of the store and asks for that sweep.</para>
+    /// <para><b>Ours is read again after the draw</b>, since nothing holds us still while it goes out. If it is still theirs,
+    /// we were on their roster when the draw went out: their own leaving will reach us, and our own ends in a 0x15 that wipes
+    /// the draw. If not, the draw is taken back, and our arrival draws whoever is there.</para></summary>
     public void ShowPlayer(Session other)
     {
         using var _ = other.EnterState();
         var s = other.Snapshot();
         if (other._leaving && !ReferenceEquals(other, this)) { DespawnEntity(s.Id); return; }
+        bool self = ReferenceEquals(other, this);
+        if (other._char.Map != OnMap && !self) { DespawnEntity(s.Id); return; }
         // Stealth (RTK PC_INVIS): the caster is visible ONLY to themselves + group members (who see them faded,
         // form 5); everyone else sees nothing at all. `this` is the viewer, `other` the subject — so a non-group
         // viewer gets a despawn instead of a draw (idempotent; also covers a rogue who was visible then vanished).
@@ -112,13 +124,19 @@ public sealed partial class Session
             // waiting on the map to change. The flag belongs with the write that creates the obligation.
             if (banded) MarkSweepPending();
         }
-        if (s.MorphLook != 0) { SendCreatureList(new[] { (s.Id, (ushort)(0x8000 | s.MorphLook), s.X, s.Y, s.MorphColor, s.Dir) }); return; }
+        if (s.MorphLook != 0)
+        {
+            SendCreatureList(new[] { (s.Id, (ushort)(0x8000 | s.MorphLook), s.X, s.Y, s.MorphColor, s.Dir) });
+            if (other._char.Map != OnMap && !self) DespawnEntity(s.Id);   // we left as it went out: see above
+            return;
+        }
         var app = new byte[] { s.Sex, (byte)(s.Dead ? 1 : s.Faded ? 5 : s.Mounted ? 3 : 0), s.Face, s.Armor, s.ArmorColor, s.Weapon, s.Shield };   // [1]=form (5=invisible-spell/faded), [4]=war-paint dye
         // The nameplate is drawn straight off this string, so an empty name is the whole "hide nameplates"
         // mechanism — server-side, no client patch (see Content.ShowNameplates).
         string plate = Content.ShowNameplates ? s.Name : "";
         // hairColor from the SUBJECT's snapshot — `this` is the viewer, so AppearanceFor must NOT read our own.
         SendLook(s.Id, s.X, s.Y, s.Dir, app, renderKind: 1, plate, $"peer(0x33) id={s.Id} '{s.Name}'", hairColor: s.HairColor);
+        if (other._char.Map != OnMap && !self) DespawnEntity(s.Id);   // we left as it went out: see above
     }
 
     /// <summary>Do the viewer (this) and <paramref name="other"/> share a party? (Used to gate who can see a
@@ -126,8 +144,32 @@ public sealed partial class Session
     private bool SharesGroup(Session other) => _party is not null && ReferenceEquals(_party, other._party);
 
     /// <summary>Draw shared mob <paramref name="m"/> on our client (0x07 Monster.epf spawn).</summary>
-    private void ShowMob(Mob m) =>
+    private void ShowMob(Mob m)
+    {
         SendCreatureList(new[] { (m.Id, (ushort)(0x8000 | m.Sprite), m.X, m.Y, m.Color, m.Dir) });
+        TakeBackIfGone(m.Id, OursAfterADraw(), m.OnMap);
+    }
+
+    /// <summary>The map whose roster we are on, <see cref="Mob.OffMap"/> between two: written by the world with the roster,
+    /// under its lock. Not <c>_char.Map</c>, which names the new map before we are on it: whoever goes in that gap is taken
+    /// off the roster's screens, and we are not on the roster.</summary>
+    internal volatile int OnMap = Mob.OffMap;
+
+    /// <summary>Takes back a creature or an item we have just drawn if its roster is not ours any more: it was picked up,
+    /// killed or taken off after the sweep read that roster, or we have left the map. Its own removal, or our 0x15, can have
+    /// gone out ahead of the draw, and nothing would take it off again. Asked after the draw, with <paramref name="ours"/>
+    /// read before <paramref name="its"/>: if the two are one map, we were on the roster first and it was still there after, so its
+    /// removal is still to come and will reach us.</summary>
+    private void TakeBackIfGone(uint id, int ours, int its)
+    {
+        if (its != Mob.AnyMap && (its != ours || its == Mob.OffMap)) DespawnEntity(id);   // both off is not one map
+    }
+
+    private int OursAfterADraw() { RosterReadProbeForTest?.Invoke(); return OnMap; }
+
+    /// <summary>Null but under test: runs just ahead of the viewer's half of that question, so a fact can hold that it is
+    /// asked first (<c>Tests/GateFigureTests.cs</c>).</summary>
+    internal static Action? RosterReadProbeForTest;
 
     // The map rect currently on screen: viewport is 17 wide x 15 tall, self drawn at the camera anchor, so
     // the top-left visible tile is (X - vx, Y - vy). ViewAnchor() is the SAME anchor the 0x04 camera uses
@@ -1080,7 +1122,7 @@ public sealed partial class Session
         return false;
     }
 
-    /// <summary>Reset the drawn-mob set (before a full 0x15 map rebuild, which drops all foreign entities
+    /// <summary>Reset the drawn-mob set (after a full 0x15 map rebuild, which drops all foreign entities
     /// client-side). The next SyncMobs/SyncPeers then re-streams everything currently in view.
     ///
     /// <para><c>_trapMarkers</c> goes with them: a revealed trap is a marker on THIS map, and the client just
@@ -1094,7 +1136,16 @@ public sealed partial class Session
     // that, and with it the one input to a viewer's rect that is not its tile — realm-center (F4) and the
     // Ctrl+R refresh both re-anchor ViewAnchor() with no position write at all, and both come through
     // RedrawWorld, which comes through here.
-    private void ForgetShownMobs() { using (EnterView()) { _drawnMobs.Clear(); _shownItems.Clear(); _drawnPeers.Clear(); _sendStamp.Clear(); _trapMarkers.Clear(); _warpMarkers.Clear(); } MarkSweepPending(); }
+    private void ForgetShownMobs()
+    {
+        using (EnterView())
+        {
+            foreach (var m in _trapMarkers.Values) m.OnMap = Mob.OffMap;   // a sweep may be about to draw one: see
+            foreach (var m in _warpMarkers) m.OnMap = Mob.OffMap;          // TakeBackIfGone
+            _drawnMobs.Clear(); _shownItems.Clear(); _drawnPeers.Clear(); _sendStamp.Clear(); _trapMarkers.Clear(); _warpMarkers.Clear();
+        }
+        MarkSweepPending();
+    }
 
     /// <summary>Rub out the spot-traps marker for one trap, if this client ever revealed it — RTK
     /// <c>removeTrapItem(npc)</c>, which every trap NPC calls right before deleting itself. Broadcast to the
@@ -1105,6 +1156,7 @@ public sealed partial class Session
         using (EnterView())
         {
             if (!_trapMarkers.Remove(trapId, out marker)) return;
+            marker.OnMap = Mob.OffMap;   // a sweep may be about to draw it: see TakeBackIfGone
             if (!_shownItems.Remove(marker.Id)) return;   // never made it past the viewport gate — nothing drawn to erase
         }
         SendDespawn(marker.Id);
@@ -1318,7 +1370,10 @@ public sealed partial class Session
     // stealth, death and pickup broadcasts, and ShowPlayer's own hidden-peer path, all reach here — and the
     // sweep after it is what draws the entity again if it is still in view. Without the flag a stealthed or
     // just-morphed peer standing still would be drawn once and never re-asserted. See MarkSweepPending.
-    public void DespawnEntity(uint id) { using (EnterView()) { _drawnMobs.Remove(id); _shownItems.Remove(id); _drawnPeers.Remove(id); _sendStamp.Remove(id); } MarkSweepPending(); SendDespawn(id); }  // 0x0E
+    // The 0x0E goes first and the forgetting second. The other way round, our own arrival could list and draw the entity in
+    // between, and the 0x0E then took off something the list says is there: unseen, and no sweep repairs that. This way a
+    // draw in between is at worst forgotten, and the sweep asked for here makes it again.
+    public void DespawnEntity(uint id) { SendDespawn(id); using (EnterView()) { _drawnMobs.Remove(id); _shownItems.Remove(id); _drawnPeers.Remove(id); _sendStamp.Remove(id); } MarkSweepPending(); }  // 0x0E
 
     // The one funnel every outbound packet in the server goes through, and the top half of the test seam:
     // it hands the frame to _out and does nothing transport-specific itself. TcpOutbound is a non-blocking
