@@ -397,8 +397,9 @@ public sealed class SpellContext
         _s.LuaApplyBuff(stats, amounts, (int)durMs, _sp, category);
     /// <summary>Apply a damage-reduction multiplier (Sanctuary &amp;c) to the resolved target — its own slot, not
     /// a stat delta, and PLAYERS ONLY. <paramref name="mult"/> is the incoming-damage multiplier (0.5 = take
-    /// half). False (nothing applied, nothing spent) if the cast resolved to a mob.</summary>
-    public bool applyDeduction(double mult, double durMs) => _s.LuaApplyDeduction(mult, (int)durMs, _sp);
+    /// half). <c>"landed"</c>, or with nothing applied <c>"creature"</c> (the cast resolved to a mob) or <c>"held"</c>
+    /// (they are already in a sanctuary).</summary>
+    public string applyDeduction(double mult, double durMs) => _s.LuaApplyDeduction(mult, (int)durMs, _sp);
 
     /// <summary>Play this spell's cast anim/sound on the caster.</summary>
     public void fxSelf()                => _s.LuaFxSelf(_sp);

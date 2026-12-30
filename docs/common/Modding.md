@@ -56,7 +56,8 @@ Two layers, use whichever fits:
    (`spellTables.lua`: `mights`, `blessings`, `potency`, `shadowFigures`, …). While a slot is running, every
    spell in it is **refused**, not refreshed — so Might can't be spammed and Might + Spirit Strength can't be
    stacked. The slot comes from `spell_verbs.lua`'s `BUFF_CATEGORY` table (edit + `@reload`), falling back to
-   `spell_effects.csv`'s `cureCat` column. A buff named in neither keeps the old refresh behaviour.
+   `spell_effects.csv`'s `cureCat` column. A buff named in neither keeps the old refresh
+   behaviour, except the Sanctuary family, whose slot is the engine's own damage-reduction slot.
 
    **City-locked secrets.** A few spells are taught by exactly one kingdom's trainer — the rogue Remedies
    (Maro's = Kugnae, Maso's = Buya, Dagger's = Nagnang). That list is `Content.CityLockedSpells`, keyed by

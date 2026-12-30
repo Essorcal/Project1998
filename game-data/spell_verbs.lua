@@ -58,8 +58,9 @@ local function blockMsg(cat, already)
   return "Another spell of this type is in effect."
 end
 
--- The one line RTK gives the Dishearten family, the wards (Bolster, Harden Armor), the Valor family, the rogue's Might and
--- Tiger's might, whatever holds the slot and whoever cast it. The line is the refused spell's, not the holder's.
+-- The one line RTK gives the Dishearten family, the wards (Bolster, Harden Armor), the Valor family, the Sanctuary family,
+-- the rogue's Might and Tiger's might, whatever holds the slot and whoever cast it. The line is the refused spell's, not the
+-- holder's.
 local OF_THAT_TYPE = "Another spell of that type is already in effect."
 
 -- BUFF EXCLUSIVITY SLOTS -- RTK Spells/spellTables.lua, verbatim. Buffs were the ONE family that skipped the
@@ -136,12 +137,16 @@ local function apply_buff(ctx, mode, fallbackDur)
     return false
   end
   local dur = ctx.durationMs > 0 and ctx.durationMs or fallbackDur
-  -- Deduction is an incoming-damage MULTIPLIER in its own scalar slot, not a stat delta, and lands on players
-  -- only; applyDeduction refuses a mob without spending anything, so the debit comes after it commits.
+  -- Deduction (the Sanctuary family) is an incoming-damage MULTIPLIER in its own scalar slot, not a stat delta, and
+  -- lands on players only. That slot is the family's exclusivity slot too, so the engine asks it and fills it in one
+  -- step: a player already in a sanctuary, by one of these, a potion, a Muse's song or a Good earth trap, is refused
+  -- and keeps the one they have (the project owner, 2026-12-29, "Refuse, as RTK"; rtklua/Accepted/Spells/
+  -- mage/sanctuary.lua:24-25, poet/sanctuary.lua:24-25 and kin). Baekho's Cunning is no sanctuary. The debit comes
+  -- after it lands, so neither refusal spends anything.
   if ctx.buffStat == "deduction" then
-    if not ctx:applyDeduction(tonumber(ctx.buffAmt) or 1.0, dur) then
-      ctx:say(ctx.spellName .. " has no effect on that."); return false
-    end
+    local got = ctx:applyDeduction(tonumber(ctx.buffAmt) or 1.0, dur)
+    if got == "creature" then ctx:say(ctx.spellName .. " has no effect on that."); return false end
+    if got == "held" then ctx:say(OF_THAT_TYPE); return false end
     ctx:debitMana(ctx.mana)
     return true
   end

@@ -18,6 +18,7 @@ namespace Tests;
 /// <c>LuaApplyBuff</c> to the target's <c>ReceiveTimedBuff</c>, which opens with the guarded <c>BuffRemoveAll</c>.
 /// In a Debug build the <c>_buffs</c> guard fired inside the verb with the mana already spent.</item>
 /// <item>The Sanctuary family (Sanctuary, Protect Soul, Guard Life, Magic Shield): <c>ApplySanctuaryDeduction</c>
+/// (now behind <c>TakeSanctuary</c>, which also refuses a player already in a sanctuary, inside the same monitor)
 /// wrote <c>_sancDeduct*</c>. No guard covers those fields.</item>
 /// <item>Mana Gift and Mana Steal: <c>LuaSetTargetMana</c> wrote the target's <c>_char.Mp</c>. No guard.</item>
 /// <item>Breaking off an engagement and a divorce at the Chapel: the partner's legend, engagement, spouse and
@@ -372,10 +373,60 @@ public sealed class PeerWritesLockTests
         }
     }
 
+    /// <summary>"Already in a sanctuary" is decided inside the target's own monitor: a third thread holds a player's
+    /// monitor and, inside it, a Protect Soul lands on them while a Sanctuary waits; once the monitor is free the
+    /// Sanctuary finds it and is refused, free, and that Protect Soul runs on, in both <c>StateRank</c> orders. Red with
+    /// <c>TakeSanctuary</c>'s test made before its <c>EnterState</c>: both land, the second over the first.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ASanctuaryDecidesTheSlotInsideTheTargetsMonitor(bool casterRanksFirst)
+    {
+        var sp = Content.SpellByKey("sanctuary_poet")!;
+        Session c, v;
+        RecordingOutbound cOut, vOut;
+        Character cc;
+        if (casterRanksFirst)
+        {
+            (c, cOut, cc) = Poet(SancHeldMap, 30, 40, new[] { sp });
+            (v, vOut, _) = Plain("SancHeldV", SancHeldMap, 32, 40);
+        }
+        else
+        {
+            (v, vOut, _) = Plain("SancHeldV", SancHeldMap, 32, 40);
+            (c, cOut, cc) = Poet(SancHeldMap, 30, 40, new[] { sp });
+        }
+        Assert.Equal(casterRanksFirst, c.StateRank < v.StateRank);
+
+        var run = new HeldRun();
+        long until = 0;
+        try
+        {
+            WhileAnotherThreadHolds(run, v, () => c.Receive(SpellCastSupport.CastFrame(0, v.PlayerId)),
+                                    untouched: () =>
+                                    {
+                                        bool free = !v.SancDeductActive;
+                                        v.ApplySanctuaryDeduction(0.5, 600_000, "Protect Soul");
+                                        until = v.SancDeductUntil;
+                                        return free;
+                                    });
+            AssertWaited(run, "the Sanctuary", "the target's deduction was written while another thread held its monitor");
+
+            Assert.Equal(new[] { "Another spell of that type is already in effect." }, SpellCastSupport.MiniTexts(cOut));
+            Assert.Equal((Mana, until, "Protect Soul"), (cc.Mp, v.SancDeductUntil, v.SancDeductName));
+            Assert.Empty(SpellCastSupport.MiniTexts(vOut));
+        }
+        finally
+        {
+            if (run.Settled) Leave(SancHeldMap, v, c);
+        }
+    }
+
     /// <summary>Two Poets cast Sanctuary and Protect Soul at each other in turn (so each landing changes the
-    /// target's deduction name as well as its deadline) while each sends the other a party line, steps at the other's
-    /// tile and the world ticks. Nothing may stall; every cast lands (the family has no slot, so a recast refreshes)
-    /// and its target is told; no write lands in a Poet's deduction while it holds its own monitor.
+    /// target's deduction name as well as its deadline), then Dispell, which ends the last one unless its roll loses,
+    /// while each sends the other a party line, steps at the other's tile and the world ticks. Nothing may stall; every
+    /// Sanctuary either lands (its target is told) or is refused because the last still runs; no write lands
+    /// in a Poet's deduction while it holds its own monitor.
     /// <para>Red on 93b079c in both builds: the writes land inside the other Poet's own section. It stalls with the
     /// write under <c>World._lock</c> or under a plain <c>lock</c>, the two cycles the Valor race names.</para></summary>
     [Fact]
@@ -383,12 +434,13 @@ public sealed class PeerWritesLockTests
     {
         var sanctuary = Content.SpellByKey("sanctuary_poet")!;
         var soul = Content.SpellByKey("protect_soul_poet")!;
-        var (a, aOut, _) = Poet(SancRaceMap, 10, 10, new[] { sanctuary, soul }, mp: 10_000_000);
-        var (b, bOut, _) = Poet(SancRaceMap, 11, 10, new[] { sanctuary, soul }, mp: 10_000_000);
+        var dispell = Content.SpellByKey("dispell_poet")!;
+        var (a, aOut, _) = Poet(SancRaceMap, 10, 10, new[] { sanctuary, soul, dispell }, mp: 10_000_000, will: 255);
+        var (b, bOut, _) = Poet(SancRaceMap, 11, 10, new[] { sanctuary, soul, dispell }, mp: 10_000_000, will: 255);
         var race = new Race();
-        int torn = 0, castsA = 0, castsB = 0;
+        int torn = 0, landedA = 0, landedB = 0;
 
-        void Caster(Session self, Session other, Action cast)
+        void Caster(Session self, Session other, Action landed)
         {
             for (int i = 0; i < Rounds; i++)
             {
@@ -401,7 +453,8 @@ public sealed class PeerWritesLockTests
                 var sp = i % 2 == 0 ? sanctuary : soul;
                 bool ok = false;
                 self.WithState(() => ok = Cast(self, sp, other.PlayerId));
-                if (ok) cast();
+                if (ok) landed();
+                self.WithState(() => Cast(self, dispell, other.PlayerId));
                 self.WithState(() => other.NotifyGroup(Ping));
                 Step(self, other, SancRaceMap);
                 race.Progress.Bump();
@@ -411,19 +464,19 @@ public sealed class PeerWritesLockTests
         try
         {
             RunRace(race, "the two Poets casting Sanctuary at each other", tick: true,
-                    () => Caster(a, b, () => castsA++), () => Caster(b, a, () => castsB++));
+                    () => Caster(a, b, () => landedA++), () => Caster(b, a, () => landedB++));
 
             Assert.Null(race.Fault);
             Assert.Equal(0, torn);
-            Assert.Equal((Rounds, Rounds), (castsA, castsB));
             var aLines = SpellCastSupport.MiniTexts(aOut);
             var bLines = SpellCastSupport.MiniTexts(bOut);
             int toldA = bLines.Count(l => l == TargetLine(sanctuary, a) || l == TargetLine(soul, a));
             int toldB = aLines.Count(l => l == TargetLine(sanctuary, b) || l == TargetLine(soul, b));
-            Assert.Equal((Rounds, Rounds), (toldA, toldB));
+            const string refused = "Another spell of that type is already in effect.";
+            Assert.Equal((landedA, landedB), (toldA, toldB));
+            Assert.Equal((Rounds, Rounds), (toldA + aLines.Count(l => l == refused), toldB + bLines.Count(l => l == refused)));
+            Assert.True(toldA > 1 && toldB > 1, $"the Sanctuaries hardly landed ({toldA}, {toldB})");
             Assert.Equal((Rounds, Rounds), (aLines.Count(l => l == Ping), bLines.Count(l => l == Ping)));
-            AssertDeduction(a, soul.Name);   // the last of an even number of rounds is Protect Soul
-            AssertDeduction(b, soul.Name);
             Assert.Equal(((ushort)10, (ushort)11), (a.PlayerX, b.PlayerX));
         }
         finally
