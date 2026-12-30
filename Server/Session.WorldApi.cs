@@ -42,10 +42,18 @@ public sealed partial class Session
     /// real mob uses — the confirmed client wall is 0x33-specific (every renderKind hardcodes the player
     /// archive), so this is the one packet shape that can actually show peers an animal sprite for us. The
     /// target id is still our real player id (never added to World's mob list), so clicking it keeps
-    /// resolving through Online.ById, not the mob no-op path. Tradeoff: a 0x07 entity carries no name field.</summary>
+    /// resolving through Online.ById, not the mob no-op path. Tradeoff: a 0x07 entity carries no name field.
+    /// <para><b>A player who is logging out is not drawn.</b> The teardown sets <c>_leaving</c> before it takes the
+    /// figure off everyone's screen (<c>World.LeaveMap</c>), and nothing takes off one drawn after that: the sweep only
+    /// visits players still on the map. Their own redraw can come later (a blow queued before the logout still lands, and
+    /// kills), and so can a sweep walking a roster read before it. The subject's monitor is held from the test to the
+    /// last send, so a teardown is either finished with the flag or has not begun, and then its removal follows this
+    /// draw.</para></summary>
     public void ShowPlayer(Session other)
     {
+        using var _ = other.EnterState();
         var s = other.Snapshot();
+        if (other._leaving && !ReferenceEquals(other, this)) { DespawnEntity(s.Id); return; }
         // Stealth (RTK PC_INVIS): the caster is visible ONLY to themselves + group members (who see them faded,
         // form 5); everyone else sees nothing at all. `this` is the viewer, `other` the subject — so a non-group
         // viewer gets a despawn instead of a draw (idempotent; also covers a rogue who was visible then vanished).

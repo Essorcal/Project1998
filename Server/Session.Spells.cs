@@ -6610,10 +6610,13 @@ public sealed partial class Session
     /// invisible.", RTK blend.lua's uncast): at its time, a landed hit, a pickup and a won Dispell, every way RTK runs
     /// that uncast with the player alive. Death and <c>@dispel</c> pass false: RTK's death sets the player dead before
     /// the uncast, whose own check (<c>state ~= 1</c>) then says nothing, and <c>@dispel</c> shares that path here. The
-    /// rogue's four have no fade line and say nothing, as before.</para></summary>
+    /// rogue's four have no fade line and say nothing, as before.</para>
+    /// <para>Nothing for a player who is gone by then, as <see cref="RevertLapsedLooks"/>. A lapsed stealth is not saved
+    /// (<see cref="CaptureTimedEffects"/>).</para></summary>
     public void RevertStealth(bool tell = true)
     {
         using var _ = EnterState();   // #29: World.Tick calls this on the stealth timer lapsing
+        if (_leaving || IsReplaced) return;
         if (!_stealthShown) return;
         _stealthShown = false;
         RefreshAppearance();
@@ -6900,7 +6903,8 @@ public sealed partial class Session
     /// <para>Not for a player who is gone by then: a logout's teardown sets <c>_leaving</c> first, under this monitor, and
     /// can run to its end between the phase and this call, and a player a second login has replaced
     /// (<see cref="IsReplaced"/>) stays on the map only until their own teardown. A redraw would put the figure back for the
-    /// others after that teardown took it off, or take the new login's figure, which has the same id, off their screens.
+    /// others after that teardown took it off, or redraw one that is about to go, with a sound or graphic over it. (The new
+    /// login's figure is not at stake: every login has an entity id of its own.)
     /// The lapsed look stays on the departed session and is not saved: <see cref="CaptureTimedEffects"/> skips a form whose
     /// time has passed, and a copied look is never saved.</para></summary>
     public void RevertLapsedLooks()

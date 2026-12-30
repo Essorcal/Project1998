@@ -329,9 +329,11 @@ public sealed partial class Session
         if (terms.DeductsDurability) foreach (var worn in _char.Equipment.ToArray()) DeductDura(worn);
         SendStats();
 
+        // A blow queued before a logout still lands after it, at its full cost (the project owner, 2026-12-29: "A blow
+        // thrown before you left still lands and can still kill you"), but there is nobody left to show it over.
         byte hpPct = PlayerHpPercent();   // same for every peer — compute once, not inside the per-peer lambda
-        _world.BroadcastWideArea(_char.Map, _char.X, _char.Y, p => p.DamageOver(_char.Id, hpPct, critByte));
-        if (intake.HitSound != 0)
+        if (!_leaving) _world.BroadcastWideArea(_char.Map, _char.X, _char.Y, p => p.DamageOver(_char.Id, hpPct, critByte));
+        if (intake.HitSound != 0 && !_leaving)
         {
             int sound = intake.HitSound;
             // 001.wav: layered on the 009 swing sfx World.Tick already played (RTK binds a landed hit to the
