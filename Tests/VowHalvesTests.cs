@@ -119,6 +119,11 @@ public sealed class VowHalvesTests : IClassFixture<SessionFixture>
     private const int ArrivalRaceRounds = 60;
     private const int CeremonyRaceRounds = 64;
 
+    /// <summary>The rounds after a ceremony race's 64 whose order is not raced but made
+    /// (<see cref="CeremonyTurn"/>): each order twice, once in each <c>StateRank</c> order.</summary>
+    private const int CeremonyForcedRounds = 4;
+    private const int CeremonyRounds = CeremonyRaceRounds + CeremonyForcedRounds;
+
     private static readonly TimeSpan Bound = TimeSpan.FromSeconds(30);
 
     private readonly SessionFixture _fx;
@@ -2217,6 +2222,87 @@ public sealed class VowHalvesTests : IClassFixture<SessionFixture>
         }
     }
 
+    /// <summary>
+    /// <b>The "I do" reads the bride's break-off inside the wedding's section.</b> The window the break-off race below
+    /// is about (<see cref="AnIDoRacingTheBridesBreakOffNeverMarriesWhatTheBreakEnded"/>), opened on purpose. A, the
+    /// proposee, and B are engaged beside Crystal, the wait over; the ceremony has asked B, and A has Break Off
+    /// Engagement open at its question. A third thread takes A's monitor, as A's answer does; B's "I do", on a thread of
+    /// its own, then waits for that monitor at the wedding's section. Still inside A's monitor, the third thread
+    /// delivers A's "Yes", which pays and ends both halves, and lets go. Nobody is married, in memory or in either row: A
+    /// paid the price once, B read "Your engagement to A has ended." once, and each reads the "has already ended." line
+    /// once. Both <c>StateRank</c> orders. Deterministic, and bounded by the held-monitor run's waits.
+    /// <para>Red, Debug and Release, both orders, with the re-check moved out of the section to just before it (the same
+    /// reads, on B's thread): B reads both halves intact before it waits for A's monitor, and marries A once the break
+    /// has run.</para>
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TheIDoReadsTheBridesBreakOffInsideTheWeddingsSection(bool brideRanksFirst)
+    {
+        using var db = new IsolatedDatabase();
+        var (npc, def) = ChapelNpc();
+        string a = Name("A"), b = Name("B");
+        Seed(db, EngagedForTheCeremony(a, b, def, proposee: true), EngagedForTheCeremony(b, a, def, proposee: false));
+
+        Session aS, bS;
+        RecordingOutbound aOut, bOut;
+        if (brideRanksFirst) { (aS, aOut) = Arrive(db.Store, a); (bS, bOut) = Arrive(db.Store, b); }
+        else { (bS, bOut) = Arrive(db.Store, b); (aS, aOut) = Arrive(db.Store, a); }
+        Assert.Equal(brideRanksFirst, aS.StateRank < bS.StateRank);
+
+        var run = new HeldRun();
+        try
+        {
+            OnOwnThread(() =>
+            {
+                AskTheFiance(aS, aOut, npc, def);
+                OpenVowEntry(aS, aOut, npc, def, divorce: false);
+            });
+            Assert.True(bS.DialogBusy, "the ceremony did not ask B");
+            uint aExp = aS.CharExp, bExp = bS.CharExp;
+            aOut.Clear();
+            bOut.Clear();
+
+            WhileAnotherThreadHolds(run, aS, () => bS.Receive(MenuFrame(1)),   // "I do.": waits for A's monitor
+                untouched: () =>
+                {
+                    // Inside A's monitor, once B's answer is seen waiting for it.
+                    bool unwed = VowGone(aS, married: true);
+                    aS.Receive(MenuFrame(1));   // "Yes, it is necessary"
+                    return unwed;
+                });
+            var aLines = SpellCastSupport.MiniTexts(aOut);
+            var bLines = SpellCastSupport.MiniTexts(bOut);
+            _out.WriteLine($"[A ranks first {brideRanksFirst}] B's answer waited for A: {!run.FinishedWhileHeld}; after: A " +
+                           $"{VowState(aS)}, B {VowState(bS)}; rows A {RowVowState(db.Store, a)}, B {RowVowState(db.Store, b)}; A paid " +
+                           $"{aExp - aS.CharExp}; A's lines [{string.Join(" | ", aLines)}]; B's lines [{string.Join(" | ", bLines)}]");
+
+            AssertWaited(run, "B's \"I do\"", "A was married while B's answer waited");
+            Assert.True(VowGone(aS, married: false) && VowGone(aS, married: true), $"A: {VowState(aS)}");
+            Assert.True(VowGone(bS, married: false) && VowGone(bS, married: true), $"B: {VowState(bS)}");
+            Assert.True(RowVowGone(db.Store, a, married: false, keepsakes: 0) && RowVowGone(db.Store, a, married: true, keepsakes: 0),
+                $"A's row: {RowVowState(db.Store, a)}");
+            Assert.True(RowVowGone(db.Store, b, married: false, keepsakes: 0) && RowVowGone(db.Store, b, married: true, keepsakes: 0),
+                $"B's row: {RowVowState(db.Store, b)}");
+            Assert.Equal(aExp - Price(married: false), aS.CharExp);
+            Assert.Equal(bExp, bS.CharExp);
+            Assert.Equal(1, Shown(aOut, DonePage(married: false)));
+            // B's two lines come in either order: a break from the higher rank drops A's monitor to take B's, and the
+            // "I do" then runs between A's half ending and B's.
+            Assert.Equal(new[] { AlreadyLine(married: false, b) }, aLines);
+            Assert.Equal(new[] { AlreadyLine(married: false, a), Line(married: false, a) }.Order(), bLines.Order());
+        }
+        finally
+        {
+            if (run.Settled)
+            {
+                Release(a, aS);
+                Release(b, bS);
+            }
+        }
+    }
+
     // ===== the proposal: the decline's line to the proposer ==================================================
 
     /// <summary>
@@ -2536,12 +2622,15 @@ public sealed class VowHalvesTests : IClassFixture<SessionFixture>
     /// "Your engagement to A has ended." once; each read the "has already ended." status line once; nobody was
     /// pronounced married.</item>
     /// </list>
-    /// B never pays. Both kinds of round must occur.
+    /// B never pays. The race may fall one way in all 64 rounds on a busy machine, so nothing is asked of its split
+    /// (it is logged). Four more rounds make the order instead (<see cref="CeremonyTurn"/>): one side answers only once
+    /// the other's answer has returned, and the round must end the way of the side that went first.
     /// <para>Red on 7d21d8c, Debug and Release: a round the break wins marries both anyway, after A has paid to end the
     /// engagement. Red, Debug and Release, with the re-check moved out of the wedding's section to just before it (the
     /// same reads, of both halves, on B's thread): B's answer reads both halves intact while A's break holds A's
     /// monitor and has not yet ended A's half, then waits for that monitor, and once the break has ended both halves
-    /// marries them anyway.</para>
+    /// marries them anyway. The race meets that window only when the timing is right;
+    /// <see cref="TheIDoReadsTheBridesBreakOffInsideTheWeddingsSection"/> opens it every time.</para>
     /// </summary>
     [Fact]
     public void AnIDoRacingTheBridesBreakOffNeverMarriesWhatTheBreakEnded()
@@ -2563,7 +2652,7 @@ public sealed class VowHalvesTests : IClassFixture<SessionFixture>
 
             void ASide()
             {
-                for (int i = 0; i < CeremonyRaceRounds; i++)
+                for (int i = 0; i < CeremonyRounds; i++)
                 {
                     Seed(db, EngagedForTheCeremony(a, b, def, proposee: true), EngagedForTheCeremony(b, a, def, proposee: false));
                     if (ARanksFirst(i)) { (aS, aOut) = Arrive(db.Store, a); (bS, bOut) = Arrive(db.Store, b); }
@@ -2577,10 +2666,7 @@ public sealed class VowHalvesTests : IClassFixture<SessionFixture>
                     selfOut.Clear();
                     bOut.Clear();
 
-                    barrier.SignalAndWait(race.Cancel.Token);
-                    if (AWaits(i)) Spin(CeremonyStagger(i));
-                    self.Receive(MenuFrame(1));   // "Yes, it is necessary"
-                    barrier.SignalAndWait(race.Cancel.Token);
+                    CeremonyTurn(barrier, race, i, isA: true, () => self.Receive(MenuFrame(1)));   // "Yes, it is necessary"
 
                     var aLines = SpellCastSupport.MiniTexts(selfOut);
                     var bLines = SpellCastSupport.MiniTexts(bOut);
@@ -2608,12 +2694,10 @@ public sealed class VowHalvesTests : IClassFixture<SessionFixture>
                                       && Count(aLines, Pronounced) == 0 && Count(bLines, Pronounced) == 0;
                     if (weddingFirst) wed++;
                     if (breakFirst) broken++;
-                    bool right = bPaid == 0 && (weddingFirst || breakFirst);
-                    if (!right)
-                        wrongRounds.Add($"{i} ({(ARanksFirst(i) ? "A" : "B")} ranks first, {(AWaits(i) ? "A" : "B")} waits " +
-                                        $"{CeremonyStagger(i).TotalMilliseconds} ms)");
+                    bool right = bPaid == 0 && EndedAsOrdered(i, bFirst: weddingFirst, aFirst: breakFirst);
+                    if (!right) wrongRounds.Add(CeremonyRound(i));
                     if (!right && Interlocked.Increment(ref wrong) == 1)
-                        firstWrong = $"round {i} (A ranks first {self.StateRank < bS.StateRank}): A {VowState(self)}, B {VowState(bS)}, " +
+                        firstWrong = $"round {CeremonyRound(i)}: A {VowState(self)}, B {VowState(bS)}, " +
                                      $"A paid {aPaid} of {price}, B paid {bPaid}, A read done {done}; A's lines " +
                                      $"[{string.Join(" | ", aLines)}]; B's lines [{string.Join(" | ", bLines)}]";
 
@@ -2629,14 +2713,8 @@ public sealed class VowHalvesTests : IClassFixture<SessionFixture>
 
             void BSide()
             {
-                for (int i = 0; i < CeremonyRaceRounds; i++)
-                {
-                    barrier.SignalAndWait(race.Cancel.Token);
-                    var fiance = bS!;
-                    if (!AWaits(i)) Spin(CeremonyStagger(i));
-                    fiance.Receive(MenuFrame(1));   // "I do."
-                    barrier.SignalAndWait(race.Cancel.Token);
-                }
+                for (int i = 0; i < CeremonyRounds; i++)
+                    CeremonyTurn(barrier, race, i, isA: false, () => bS!.Receive(MenuFrame(1)));   // "I do."
             }
 
             RunRace(race, "the fiance's \"I do\" racing the bride's break-off", ASide, BSide);
@@ -2644,9 +2722,8 @@ public sealed class VowHalvesTests : IClassFixture<SessionFixture>
                            $"[{string.Join(", ", wrongRounds)}]; first: {firstWrong ?? "none"}");
 
             Assert.Null(race.Fault);
-            Assert.Equal(CeremonyRaceRounds, race.Progress.Rounds);
+            Assert.Equal(CeremonyRounds, race.Progress.Rounds);
             Assert.True(wrong == 0, $"{wrong} rounds ended wrong; the first: {firstWrong}");
-            Assert.True(wed > 0 && broken > 0, $"the answers never crossed both ways: the wedding first {wed}, the break first {broken}");
         }
         finally
         {
@@ -2673,7 +2750,7 @@ public sealed class VowHalvesTests : IClassFixture<SessionFixture>
     /// <item>The teardown first: both still engaged to each other, married to nobody, no keepsake; B read "Both parties
     /// must be present for the ceremony to commence" once, and nobody was pronounced married.</item>
     /// </list>
-    /// Both kinds of round must occur.
+    /// Nothing is asked of how the 64 raced rounds split; four more make each order, as there.
     /// <para>Red on e1d95c3, Debug and Release: a round whose teardown runs first still marries both, and A, whose
     /// connection is closed by then, is never told.</para>
     /// <para>On 1ba65ae one window was left: the wedding's "I now pronounce you (married)" went to A after the section,
@@ -2703,7 +2780,7 @@ public sealed class VowHalvesTests : IClassFixture<SessionFixture>
 
             void ASide()
             {
-                for (int i = 0; i < CeremonyRaceRounds; i++)
+                for (int i = 0; i < CeremonyRounds; i++)
                 {
                     Seed(db, EngagedForTheCeremony(a, b, def, proposee: true), EngagedForTheCeremony(b, a, def, proposee: false));
                     if (ARanksFirst(i)) { (aS, aOut) = Arrive(db.Store, a); (bS, bOut) = Arrive(db.Store, b); }
@@ -2715,10 +2792,7 @@ public sealed class VowHalvesTests : IClassFixture<SessionFixture>
                     selfOut.Clear();
                     bOut.Clear();
 
-                    barrier.SignalAndWait(race.Cancel.Token);
-                    if (AWaits(i)) Spin(CeremonyStagger(i));
-                    Logout(self);
-                    barrier.SignalAndWait(race.Cancel.Token);
+                    CeremonyTurn(barrier, race, i, isA: true, () => Logout(self));
 
                     // The vow lines only: the world's tick also streams its advice hints into the same channel.
                     var aLines = SpellCastSupport.MiniTexts(selfOut);
@@ -2741,12 +2815,11 @@ public sealed class VowHalvesTests : IClassFixture<SessionFixture>
                                          && Count(aLines, Pronounced) + Count(bLines, Pronounced) == 0;
                     if (weddingFirst) wed++;
                     if (teardownFirst) refused++;
-                    if (!(weddingFirst || teardownFirst))
+                    if (!EndedAsOrdered(i, bFirst: weddingFirst, aFirst: teardownFirst))
                     {
-                        wrongRounds.Add($"{i} ({(ARanksFirst(i) ? "A" : "B")} ranks first, {(AWaits(i) ? "A" : "B")} waits " +
-                                        $"{CeremonyStagger(i).TotalMilliseconds} ms)");
+                        wrongRounds.Add(CeremonyRound(i));
                         if (Interlocked.Increment(ref wrong) == 1)
-                            firstWrong = $"round {i} (A ranks first {self.StateRank < bS.StateRank}): A {VowState(self)}, B {VowState(bS)}; " +
+                            firstWrong = $"round {CeremonyRound(i)}: A {VowState(self)}, B {VowState(bS)}; " +
                                          $"rows A {RowVowState(db.Store, a)}, B {RowVowState(db.Store, b)}; A's lines " +
                                          $"[{string.Join(" | ", aLines)}]; B's lines [{string.Join(" | ", bLines)}]";
                     }
@@ -2761,14 +2834,8 @@ public sealed class VowHalvesTests : IClassFixture<SessionFixture>
 
             void BSide()
             {
-                for (int i = 0; i < CeremonyRaceRounds; i++)
-                {
-                    barrier.SignalAndWait(race.Cancel.Token);
-                    var fiance = bS!;
-                    if (!AWaits(i)) Spin(CeremonyStagger(i));
-                    fiance.Receive(MenuFrame(1));   // "I do."
-                    barrier.SignalAndWait(race.Cancel.Token);
-                }
+                for (int i = 0; i < CeremonyRounds; i++)
+                    CeremonyTurn(barrier, race, i, isA: false, () => bS!.Receive(MenuFrame(1)));   // "I do."
             }
 
             RunRace(race, "the fiance's \"I do\" racing the bride's logout", ASide, BSide);
@@ -2776,9 +2843,8 @@ public sealed class VowHalvesTests : IClassFixture<SessionFixture>
                            $"[{string.Join(", ", wrongRounds)}]; first: {firstWrong ?? "none"}");
 
             Assert.Null(race.Fault);
-            Assert.Equal(CeremonyRaceRounds, race.Progress.Rounds);
+            Assert.Equal(CeremonyRounds, race.Progress.Rounds);
             Assert.True(wrong == 0, $"{wrong} rounds ended wrong; the first: {firstWrong}");
-            Assert.True(wed > 0 && refused > 0, $"the two never crossed both ways: the wedding first {wed}, the teardown first {refused}");
         }
         finally
         {
@@ -3425,6 +3491,43 @@ public sealed class VowHalvesTests : IClassFixture<SessionFixture>
     private static bool ARanksFirst(int round) => round % 2 == 0;
     private static bool AWaits(int round) => round / 2 % 2 == 0;
     private static TimeSpan CeremonyStagger(int round) => TimeSpan.FromMilliseconds(round / 4 % 8 * 0.1);
+
+    /// <summary>Which side goes first in a round whose order is made: A (true), B (false), or null in a raced
+    /// round.</summary>
+    private static bool? AGoesFirst(int round) =>
+        round < CeremonyRaceRounds ? null : (round - CeremonyRaceRounds) / 2 % 2 == 0;
+
+    /// <summary>One side's part of a ceremony round, both sides starting and ending it together. In a raced round the
+    /// side that waits starts late by the stagger. In a round whose order is made, the second side starts only once
+    /// <paramref name="answer"/> has returned on the first: each of these answers runs to its end on the thread that
+    /// gives it, so the order holds however busy the machine is.</summary>
+    private static void CeremonyTurn(Barrier barrier, Race race, int round, bool isA, Action answer)
+    {
+        barrier.SignalAndWait(race.Cancel.Token);
+        if (AGoesFirst(round) is bool aFirst)
+        {
+            if (aFirst != isA) barrier.SignalAndWait(race.Cancel.Token);
+            answer();
+            if (aFirst == isA) barrier.SignalAndWait(race.Cancel.Token);
+        }
+        else
+        {
+            if (AWaits(round) == isA) Spin(CeremonyStagger(round));
+            answer();
+        }
+        barrier.SignalAndWait(race.Cancel.Token);
+    }
+
+    /// <summary>Whether a round ended as it may: either way when it was raced, and the way of the side that went first
+    /// when its order was made.</summary>
+    private static bool EndedAsOrdered(int round, bool bFirst, bool aFirst) =>
+        AGoesFirst(round) switch { null => bFirst || aFirst, true => aFirst, false => bFirst };
+
+    private static string CeremonyRound(int round) =>
+        $"{round} ({(ARanksFirst(round) ? "A" : "B")} ranks first, " +
+        (AGoesFirst(round) is bool aFirst
+            ? $"{(aFirst ? "A" : "B")} made to go first)"
+            : $"{(AWaits(round) ? "A" : "B")} waits {CeremonyStagger(round).TotalMilliseconds} ms)");
 
     /// <summary>Busy-wait <paramref name="span"/> on the calling thread, holding whatever it holds.</summary>
     private static void Spin(TimeSpan span)
