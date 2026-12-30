@@ -17,7 +17,7 @@ namespace Tests;
 ///
 /// <para>The holds are put on through the World calls their verbs use (<c>ApplyMobStatus</c> for a cast hold or a
 /// barrier, <c>HoldMob</c> for the viper stick's proc, <c>PoisonMob</c> for a venom), with the sleep's graphic as the
-/// sleep verb lays it (animation 2 every 1.5 s under the spell's key). The sleeps here run longer than a boss's 2 s cap,
+/// sleep verb lays it (animation 2 every 1.5 s under the spell's key). The sleeps here run longer than a boss's 3 s cap,
 /// which lives in the cast path (<c>Session.LuaHoldTarget</c>), so a busy machine cannot let one lapse before the hit.
 /// Content-free maps 63810-63813.</para>
 /// </summary>

@@ -4217,7 +4217,7 @@ lives in `Server/Combat.cs` so both attack directions use one verified implement
     tick that wakes the creature ends that bonus with the sleep, as in RTK (`World.ApplyPoisonTick`, `Mob.Wake`). The tick
     that leaves 1 vita is no hit (RTK's `health = 1`): the sleep and its bonus run on, on a player as well. Any other
     tick wakes a player and ends their bonus the same way (`Session.TickPoison`), and a sleep that runs out takes its
-    bonus with it, a boss's after 2 s (`World.ArmSleepAmp`).
+    bonus with it, a boss's after 3 s, two beats of RTK's creature timer (`World.ArmSleepAmp`).
     On a player: the four strikes the same way (armor held to -80), "You stepped on a trap!" first; Snare's 20 armor for
     75s, refused over a curse, a protection or a Snare; Sleep a sleep of up to 38s that the first hit ends, landing 1.3
     times; Flash the blinds slot for 10s, the view not darkened; Poison 1% of base vita (at most 1,000) every 1.5s for

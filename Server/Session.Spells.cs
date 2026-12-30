@@ -2052,9 +2052,9 @@ public sealed partial class Session
         var fx = Content.FxFor(sp);
         int anim = fx is not null ? Content.EffectAnim(fx, sp.PathId) : 0;
         int snd  = fx is not null ? Content.EffectSound(fx, sp.PathId) : 0;
-        // RTK shortens a hold on a boss to a token 2s (doze/sleep both do `if target.isBoss ~= 0 then
+        // RTK shortens a hold on a boss to a token figure of 2,000 (doze/sleep both do `if target.isBoss ~= 0 then
         // duration = 2000`) — you can interrupt one, you can't lock it down.
-        if (mob!.IsBoss && durMs > BossHoldMs) durMs = BossHoldMs;
+        if (mob!.IsBoss) durMs = Math.Min(durMs, category == Mob.SleepSlot ? BossSleepMs : BossHoldMs);
         // The slot is asked again here, under the world lock, because HoldRefused's read of it is not: another
         // caster's hold may have filled it since.
         if (!_world.ApplyMobStatus(mob, category, durMs, hold, blind, anim, repeatFxMs, sp.Key))
@@ -2118,8 +2118,15 @@ public sealed partial class Session
         Log.Info($"      -x {sp.Name}: mob {mob.Id} already carries a [{category}]");
     }
 
-    /// <summary>RTK's boss cap on a hold, shared by doze and sleep (<c>duration = 2000</c>).</summary>
+    /// <summary>The boss cap on a hold: RTK's figure for doze and sleep (<c>duration = 2000</c>), kept as 2 s of the clock
+    /// for a paralysis, a blind and a slow, whose RTK scripts have no boss cap at all.</summary>
     private const int BossHoldMs = 2000;
+
+    /// <summary>What a boss sleeps, under Sleep, Doze and their versions: two creature beats, 3 s (the project owner,
+    /// 2026-12-29, as RTK). The figure is 2,000 (<c>rtklua/Accepted/Spells/mage/sleep.lua:23-24</c>, <c>doze.lua:30-31</c>),
+    /// and RTK's creature timer takes 1,000 off it every 1.5 s (<c>rtk/src/map/mob.c:479</c>, <c>:653-655</c>).
+    /// The bonus and the graphic end with it. A Sleep trap has no cap (<see cref="World.SleepTrapMs"/>).</summary>
+    private static readonly int BossSleepMs = World.CreatureTimerMs(BossHoldMs);
 
     // ---- CURSE / categorized-status primitives (the `curse` verb + arch_cure category removal) ---------------
     // A curse is a mutually-exclusive categorized status (RTK spellTables.lua): applying one is blocked if the

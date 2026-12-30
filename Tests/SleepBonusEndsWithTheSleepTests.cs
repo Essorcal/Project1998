@@ -8,7 +8,7 @@ namespace Tests;
 
 /// <summary>
 /// The harder next hit a Sleep or Doze arms ends with that sleep (the project owner, 2026-12-29, as RTK). It outlasted it in two
-/// places, and nothing complained: a boss sleeps 2 s and kept the bonus for the spell's 8 or 10 s, and a player woken by a poison
+/// places, and nothing complained: a boss sleeps 3 s and kept the bonus for the spell's 8 or 10 s, and a player woken by a poison
 /// tick kept it for the rest of the Doze. In RTK the bonus is the sleep: a boss's one duration is cut
 /// (<c>rtklua/Accepted/Spells/mage/sleep.lua:23-24</c>, <c>mage/doze.lua:30-31</c>), a tick's loss ends it
 /// (<c>rtk/src/map/clif.c:1313-1318</c>, <c>mage/doze.lua:61-63</c>), and either way the <c>uncast</c> sets <c>sleep = 1</c>
@@ -49,10 +49,12 @@ public sealed class SleepBonusEndsWithTheSleepTests
         }
     }
 
-    /// <summary>All eight spells, on a boss and on an ordinary creature: the bonus ends when the sleep does, 2 s after the cast on
+    /// <summary>All eight spells, on a boss and on an ordinary creature: the bonus ends when the sleep does, 3 s after the cast on
     /// a boss and the spell's own 8 or 10 s on any other. While the sleep holds, the next hit takes it, once; once it has run
     /// out, a hit lands its own figure. The same whether the caster, another player or no player hits. Red on the boss rows with
-    /// <c>Session.LuaAmplify</c> arming the uncut length (<c>World.ArmDamageAmp</c>).</summary>
+    /// <c>Session.LuaAmplify</c> arming the uncut length (<c>World.ArmDamageAmp</c>), and with a boss's sleep back at 2 s.
+    /// The 3 s are two beats of RTK's creature timer: a figure of 2,000 (<c>mage/sleep.lua:23-24</c>, <c>doze.lua:30-31</c>)
+    /// that loses 1,000 every 1.5 s (<c>rtk/src/map/mob.c:479, :653-655</c>).</summary>
     [Theory]
     [MemberData(nameof(Sleeps))]
     public void ACreaturesBonusEndsWithItsSleep(string key, bool boss)
@@ -61,7 +63,7 @@ public sealed class SleepBonusEndsWithTheSleepTests
         var sp = Content.SpellByKey(key)!;
         int length = Content.FxFor(sp)!.DurationMs;
         Assert.True(length > 2_000);
-        if (boss) length = 2_000;
+        if (boss) length = 3_000;
         int amplified = key is "sleep_mage" or "sweet_musings_mage" or "essence_of_poppies_mage" or "stillness_mage" ? 499 : 432;
         var caster = Player("Caster", map, X, Y, key);
         var other = Player("Other", map, X, Y + 2);
@@ -81,11 +83,12 @@ public sealed class SleepBonusEndsWithTheSleepTests
                             before = Environment.TickCount64;
                             Cast(caster.S, key, mob.Id);
                             after = Environment.TickCount64;
-                            if (after - before > 1_000)   // a stall could outlast a boss's 2 s inside the cast: cast again
+                            if (after - before > 1_000)   // a stall could outlast a boss's 3 s inside the cast: cast again
                                 _fx.World.UnderWorldLockForTest(() => mob.Wake(after));
                         }
                         Assert.InRange(SlotEnd(mob), before + length, after + length);
                         Assert.Equal(SlotEnd(mob), mob.DamageAmpUntil);
+                        Assert.Equal((SlotEnd(mob), SlotEnd(mob)), (mob.FrozenUntil, Assert.Single(mob.FxRepeats!).Until));
 
                         Move(mob, ranOut ? Environment.TickCount64 - SlotEnd(mob) : TenMinutes);
                         Assert.Equal(!ranOut, _fx.World.MobHasStatus(mob, Mob.SleepSlot));
@@ -98,6 +101,29 @@ public sealed class SleepBonusEndsWithTheSleepTests
                 }
         }
         finally { _fx.World.LeaveMap(other.S, map); _fx.World.LeaveMap(caster.S, map); }
+    }
+
+    /// <summary>Only the sleeps got the longer time: a paralysis, a blind or a slow on a boss still ends 2 s after it is laid
+    /// (the hold's own primitive, asked for 20 s). Red with <c>Session.LuaHoldTarget</c> giving every hold on a boss the
+    /// sleeps' 3 s.</summary>
+    [Theory]
+    [InlineData("paralyze_mage", "paras", false)]
+    [InlineData("blind_mage", "blinds", true)]
+    [InlineData("paralyze_mage", "slows", false)]
+    public void AnyOtherHoldOnABossIsStillTwoSeconds(string key, string slot, bool blind)
+    {
+        ushort map = SessionFixture.FreshMap();
+        var caster = Player("Caster", map, X, Y);
+        var mob = new Mob(_fx.World.AllocateMobId(), 1, X + 1, Y, "Held", 1_000_000) { IsBoss = true };
+        _fx.World.AddMob(map, mob);
+        try
+        {
+            var ctx = new SpellContext(caster.S, Content.SpellByKey(key)!, mob.Id, null);
+            long before = Environment.TickCount64;
+            Assert.True(caster.S.WithState(() => ctx.holdTarget(slot, 20_000, !blind, blind, 0)));
+            Assert.InRange(mob.Statuses![slot].Until, before + 2_000, Environment.TickCount64 + 2_000);
+        }
+        finally { _fx.World.DespawnMob(map, mob); _fx.World.LeaveMap(caster.S, map); }
     }
 
     /// <summary>The hold and the arming are two steps, and a hit or a poison tick on another thread can wake the target between
