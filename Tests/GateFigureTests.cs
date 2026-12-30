@@ -124,8 +124,8 @@ public sealed class GateFigureTests
 
     /// <summary>An old-roster sweep reaches the traveller at any point of the move: before each frame they are sent, one
     /// run a frame. A friend who went ahead is on their screen and in their list at the end, one who stayed is on neither.
-    /// Red with the drawn list forgotten ahead of the 0x15, at the frames up to it: the friend was drawn, wiped by the 0x15
-    /// and never drawn again.</summary>
+    /// Red with the drawn list forgotten ahead of the 0x15 and nothing asked about the roster: the friend was drawn, wiped by
+    /// the 0x15 and never drawn again.</summary>
     [Fact]
     public void ATravellerSweptAtAnyPointOfTheMoveSeesWhoIsThereAndNobodyElse()
     {
@@ -153,6 +153,46 @@ public sealed class GateFigureTests
         }
         Assert.True(frames > 4, $"the move sent {frames} frames");
         Assert.Empty(wrong);
+    }
+
+    /// <summary>A sweep's draw goes out just ahead of the 0x15 of a jump within one map, and the sweep is held there until
+    /// the traveller has arrived: it then finds them on the roster and takes nothing back. The creature is still on their
+    /// screen, because the arrival draws it. Red with the drawn list forgotten ahead of the 0x15: the arrival takes the
+    /// creature for drawn, and it stays unseen.</summary>
+    [Fact]
+    public void ADrawTheMapChangeWipedIsMadeAgain()
+    {
+        var (v, _, _) = Player(From, X, Y);
+        var mob = new Mob(_fx.World.AllocateMobId(), 1, X + 2, Y, "Stayer", 100);
+        _fx.World.AddMob(From, mob);
+        var limit = TimeSpan.FromSeconds(60);
+        using var drawn = new ManualResetEventSlim();
+        using var arrived = new ManualResetEventSlim();
+        Thread? sweep = null;
+        try
+        {
+            var mobs = _fx.World.View(v, From).mobs;
+            var sees = Tap(v, f =>
+            {
+                if (f[3] != ServerOp.MapInfo) return;
+                sweep = new Thread(() => v.SyncMobs(mobs)) { IsBackground = true };
+                sweep.Start();
+                Assert.True(drawn.Wait(limit), "the sweep never drew it");
+            }, _ =>
+            {
+                if (Thread.CurrentThread != sweep) return;
+                drawn.Set();
+                arrived.Wait(limit);
+            });
+            // Forgotten here too, so the sweep draws it whichever side of the 0x15 the move forgets on.
+            v.DespawnEntity(mob.Id);
+            Move(v, From, X, Y);
+            arrived.Set();
+            Assert.True(sweep!.Join(limit), "the sweep never finished");
+            Assert.Contains(mob.Id, OnScreen(sees));
+            Assert.True(Listed(v, mob.Id));
+        }
+        finally { arrived.Set(); LeaveAll(); _fx.World.DespawnMob(From, mob); }
     }
 
     /// <summary>A jump within one map, swept at any point of it, with everyone and everything that sweep draws gone before
@@ -369,21 +409,21 @@ public sealed class GateFigureTests
     }
 
     /// <summary>What <paramref name="s"/>'s client is sent from here on, with <paramref name="before"/> run ahead of each
-    /// frame.</summary>
-    internal static RecordingOutbound Tap(Session s, Action<byte[]> before)
+    /// frame and <paramref name="after"/> behind it.</summary>
+    internal static RecordingOutbound Tap(Session s, Action<byte[]> before, Action<byte[]>? after = null)
     {
-        var tap = new TapOutbound(before);
+        var tap = new TapOutbound(before, after);
         Out.SetValue(s, tap);
         return tap.Rec;
     }
 
-    private sealed class TapOutbound(Action<byte[]> before) : IOutbound
+    private sealed class TapOutbound(Action<byte[]> before, Action<byte[]>? after) : IOutbound
     {
         public readonly RecordingOutbound Rec = new();
         public string Remote => Rec.Remote;
         public int Capacity => int.MaxValue;
         public int QueueDepth => 0;
-        public bool Send(byte[] frame) { before(frame); return Rec.Send(frame); }
+        public bool Send(byte[] frame) { before(frame); Rec.Send(frame); after?.Invoke(frame); return true; }
         public void Close() => Rec.Close();
     }
 
