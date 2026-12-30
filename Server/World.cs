@@ -1256,8 +1256,8 @@ public sealed partial class World
 
     // Caller holds _lock (called mid-movement-loop, mob has just stepped onto the trap's tile). Damage
     // kinds are queued for World.Tick's deferred pass (needs Session-facing broadcasts, which mustn't run
-    // under the lock); status kinds (snare/sleep/flash — all simplified to the same "can't act" mechanic as
-    // a cast Debuff, since this server has no separate armor-debuff/blind stat) and poison (a real DOT,
+    // under the lock); status kinds (snare/flash — simplified to the same "can't act" mechanic as
+    // a cast Debuff, since this server has no separate armor-debuff/blind stat), sleep and poison (a real DOT,
     // ticked every 1500ms by the poison check above) mutate the mob directly since that's lock-only state.
     private void TriggerTrapLocked(ushort mapId, Mob mob, Trap trap, List<(ushort map, Mob mob, int dmg, uint ownerId)> damageQueue)
     {
@@ -1280,10 +1280,11 @@ public sealed partial class World
                 damageQueue.Add((mapId, mob, TrapDamage[trap.Kind], trap.OwnerId));
                 break;
             case "snare": mob.Hold(now + 75000); break;      // RTK: armor+20 debuff, simplified to a hold
-            // A sleep, so a hit that wakes a cast sleep ends this one with it, as before (RTK sleep_trap.lua's own
-            // on_takedamage_while_cast ends it too, NPCs/trap/rogue_traps/sleep_trap.lua:48-50). It fills no slot, so
-            // a hit alone still does not end it here.
-            case "sleep": mob.Hold(now + 38000, sleep: true); break;
+            // A sleep like a cast one (the project owner, 2026-12-29, "As RTK"): RTK NPCs/trap/rogue_traps/sleep_trap.lua
+            // sets sleep = 1.3 (:38), draws graphic 2 on each beat (:45) and ends on the first damage (:48-50). The first
+            // graphic comes a beat after the spring, as there: its cast draws none. Its sound 739 is past the 4.95
+            // client's last (docs/4.x/Protocol.md), so none plays. No boss test, as there.
+            case "sleep": mob.SleepInTrap(now + SleepTrapMs, now, SleepTrapBeatAnim, CreatureBeatMs); break;
             case "flash": mob.Hold(now + 10000); break;       // RTK: blind.cast, simplified to a hold
             case "poison":
                 // A creature with any poison running, another dart's included, keeps it whole; the trap is used up all the
@@ -1322,6 +1323,9 @@ public sealed partial class World
         }
     }
 
+    // Nexus Atlas's rogue page (2002-12-30): "Sleep trap casts a 38 second sleep on whoever walks on it."
+    private const int SleepTrapMs = 38_000;
+    private const int SleepTrapBeatAnim = 2;                    // sleep_trap.lua:45, block:sendAnimation(2)
     internal const int PoisonDartAnim = 11;                     // poison_dart_trap.lua:49, block:sendAnimation(11, 5)
     private const int PoisonDartBeatAnim = 1;                   // poison_dart_trap.lua:60, block:sendAnimation(1, 5)
     private const int PoisonDartTickCap = 1000;                 // poison_dart_trap.lua:54-56
@@ -1592,7 +1596,8 @@ public sealed partial class World
         if (!attacker.Alive || !victim.Alive) return;
         BroadcastSameArea(mapId, attacker.X, attacker.Y, p => p.ActionOver(attacker.Id, GmOverrides.MobSwingActionType, GmOverrides.MobSwingActionTime, 0));  // visibly swing
         BroadcastSameArea(mapId, attacker.X, attacker.Y, p => p.SoundAt(Session.MobSwingSfx, attacker.Id));   // 009.wav on the swing itself, SAMEAREA like RTK's clif_playsound
-        if (!TryDamage(mapId, victim, dmg, out bool died)) return;
+        // A swing in RTK too: a creature's blow at a creature is swingDamage (rtk/src/map/mob.c:2030).
+        if (!TryDamage(mapId, victim, dmg, out bool died, swing: true)) return;
         // The ONLY 0x13 that carries a hitSound byte, so this one is range-gated: 001.wav would otherwise ring
         // map-wide every time a pet landed a swing. RTK sends 0x13 over AREA everywhere (clif.c ~1305), but the
         // sound half belongs in the tighter SAMEAREA box, so the two go out separately.
@@ -2100,12 +2105,14 @@ public sealed partial class World
     /// 10 s (the project owner, 2026-12-29, as RTK). RTK cuts the one duration that is both, whose <c>uncast</c> sets
     /// <c>sleep = 1</c> (<c>rtklua/Accepted/Spells/mage/sleep.lua:23-24</c>, <c>:54-58</c>; <c>doze.lua:30-31</c>,
     /// <c>:65-67</c>). The sleep and this are two sections of <c>_lock</c>, so the end is read off the sleep's own slot; a
-    /// creature already woken in between gets no bonus.</summary>
+    /// creature already woken in between gets no bonus, one that then walked onto a Sleep trap included: that sleep is not
+    /// the cast's.</summary>
     public void ArmSleepAmp(Mob mob, double mult, int durMs)
     {
         lock (_lock)
         {
-            if (!mob.HasStatus(Mob.SleepSlot, Environment.TickCount64)) return;
+            long now = Environment.TickCount64;
+            if (!mob.HasStatus(Mob.SleepSlot, now) || mob.InSleepTrap(now)) return;
             ArmDamageAmp(mob, mult, durMs);
             mob.DamageAmpUntil = Math.Min(mob.DamageAmpUntil, mob.Statuses![Mob.SleepSlot].Until);
         }
@@ -2881,16 +2888,20 @@ public sealed partial class World
     /// multiplied by the amplifier (the project owner, 2026-12-29, as RTK). RTK's ticks pass sleep 0 to removeHealthExtend
     /// (rtklua/Accepted/Spells/mage/venom.lua:65, Spells/NPCs/venom.lua:74, Spells/NPCs/burn.lua:59 and
     /// NPCs/trap/rogue_traps/Spy/toxic_spray.lua:77), whose calculateNetDamage (Mobs/mob.lua:149) then does not multiply; its
-    /// poison dart trap sends the figure as it is (poison_dart_trap.lua, while_cast_1500).</para></summary>
+    /// poison dart trap sends the figure as it is (poison_dart_trap.lua, while_cast_1500).</para>
+    /// <para><paramref name="swing"/>: the hit is a swing, a player's or a pet's, which RTK works out in swingDamage.lua. On a
+    /// creature asleep in a Sleep trap a swing takes the trap's 1.3 twice: inside the floor as every hit does (:92), and
+    /// again after it, rounded up, before the rear x2 (:143-145, <c>math.ceil(finalDamage * 1.3)</c>). Any other hit takes it
+    /// once: magicDamage.lua:95, calculateDamage and calculateNetDamage have no line for the trap.</para></summary>
     public bool TryDamage(ushort mapId, Mob mob, double raw, out bool died, uint attackerId = 0, bool fromBehind = false,
-                          int minDamage = 0, bool poisonTick = false)
+                          int minDamage = 0, bool poisonTick = false, bool swing = false)
     {
         died = false;
         List<GroundItem>? drops = null;
         lock (_lock)
         {
             if (!mob.Alive || mob.IsNpc) return false;   // NPCs are indestructible (a click talks to them, not fights)
-            // Sleep-family amplifier: "the NEXT attack upon the target" lands harder (Doze 1.3x, Sleep 1.5x).
+            // Sleep-family amplifier: "the NEXT attack upon the target" lands harder (Doze 1.3x, Sleep 1.5x, a Sleep trap 1.3x).
             // Consumed here, atomically with the HP change below, so it applies to exactly one hit, and applied
             // before the HP subtraction so the over-head bar and any kill it causes both reflect the amplified number.
             //
@@ -2905,9 +2916,12 @@ public sealed partial class World
             // ruling kept it there. Arithmetic only under the lock: no allocation, no I/O, no other lock.
             // A poison tick does not take it: one that wakes the creature ends it below (Mob.Wake), one at a creature that is
             // awake leaves it to the next hit.
-            double amp = poisonTick ? 1.0 : mob.TakeDamageAmp(Environment.TickCount64);
+            long hitNow = Environment.TickCount64;
+            bool swungInTrap = swing && mob.InSleepTrap(hitNow);
+            double amp = poisonTick ? 1.0 : mob.TakeDamageAmp(hitNow);
             if (amp > 1.0) raw *= amp;
             int dmg = Combat.FloorOnce(raw);
+            if (swungInTrap) dmg = (int)Math.Ceiling(dmg * Mob.SleepTrapAmp);   // swingDamage.lua:143-145
             if (dmg < minDamage) dmg = minDamage;
             if (fromBehind) dmg *= 2;
             // A mythic boss does not simply die (RTK mob_ai_mythic.on_attacked). Its lethal-blow ladder, in
@@ -2968,7 +2982,8 @@ public sealed partial class World
             // stuck-mob retarget in Tick — so zapping something always drags its aggro onto you, wall or no
             // wall, however unreachable you are.
             if (!died && attackerId != 0) { mob.TargetId = attackerId; mob.TargetMobId = 0; }
-            // Being hit wakes a sleeping creature (RTK sleep.lua on_takedamage_while_cast). It ends the sleep and
+            // Being hit wakes a sleeping creature, a cast's or a Sleep trap's (RTK sleep.lua and sleep_trap.lua,
+            // on_takedamage_while_cast). It ends the sleep and
             // only the sleep (Mob.Wake, #445): a paralysis, a slow, a barrier or the Last Stand this same blow may
             // have just begun stays held to its own end, and only the sleep's own repeating graphic stops. It used to
             // zero the whole hold and whatever graphic was running, which let a boss slept and then hit into Last

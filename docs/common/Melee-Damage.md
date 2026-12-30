@@ -15,7 +15,8 @@ s          = random integer in [minSDam, maxSDam] summed over all equipment
 swing      = (s / 2) * enchant  +  Dam * 2.5  +  mightTerm(Might)  +  classFactor(class, level)
 swing     *= rage * invisible * critical            (5x stealth, 3x crit — unchanged from RTK)
 damage     = max(1, floor(swing * (1 + targetAC / 100) * reach * amplifier))   reach 0.5 for backstab/flank reach tiles
-                                                     amplifier 1.3 dozed / 1.5 slept target, else 1
+                                                     amplifier 1.3 dozed or in a Sleep trap / 1.5 slept target, else 1
+damage     = ceil(damage * 1.3)                      only on a creature asleep in a Sleep trap (RTK swingDamage.lua:143-145)
 damage    *= 2                                       if attacking from behind (Combat.IsBehindTarget)
 ```
 

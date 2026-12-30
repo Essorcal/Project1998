@@ -4197,7 +4197,9 @@ lives in `Server/Combat.cs` so both attack directions use one verified implement
     name, byte-for-byte the same single-hit script as Dart in the real Lua) go through a new deferred
     `trapDamage` queue processed after `Tick`'s lock releases (`World.ApplyTrapDamage`, mirroring the
     pre-existing mob-swing `hits` queue — a kill still credits the trap's owner with exp via the existing
-    `Session.AwardExp`). Snare/Sleep/Flash are simplified to a `Mob.FrozenUntil` hold (75s/38s/10s) — RTK's
+    `Session.AwardExp`). Sleep is a sleep like a cast one, for 38s, a boss's too: graphic 2 every 1.5s, and the
+    first hit wakes the creature and lands 1.3 times, a swing 1.3 times again after its floor (`Mob.SleepInTrap`,
+    `World.TryDamage`). Snare/Flash are simplified to a `Mob.FrozenUntil` hold (75s/10s) — RTK's
     real snare is a +20 armor debuff and flash is a `blind.cast`, neither of which this server models as a
     distinct mechanic, a deliberate simplification rather than an oversight. Poison is a REAL
     damage-over-time (`Mob.PoisonUntil`/`PoisonNextTick`/`PoisonTickDam`/`PoisonOwnerId`, new fields on
