@@ -22,12 +22,14 @@ namespace Tests;
 /// player's Dispell, the wearer's own, or Reveal fate's dispel outcome (<c>Session.LuaDispelTarget</c>, as its verb calls
 /// it). What each client is sent about the wearer is read off the wire (<see cref="Trail"/>). Content-free maps no other
 /// class uses.</para>
+///
+/// <para>Also here: a look that runs out on a player who is gone by then, and a look ended by death or <c>@dispel</c>.</para>
 /// </summary>
 [Collection("world")]
 public sealed class DispellFormTests
 {
     private const ushort EndMap = 63860, EveryMap = 63861, LevelMap = 63862, LostMap = 63863, MountMap = 63864,
-                         StealthMap = 63865, ClearMap = 63866, KeepMap = 63867, GoneMap = 63868;
+                         StealthMap = 63865, ClearMap = 63866, KeepMap = 63867, GoneMap = 63868, LapseMap = 63869;
     private const ushort CX = 30, CY = 30;
     private const uint Mana = 600_000, Hp = 10_000;
     private const int TenMinutes = 600_000;
@@ -48,7 +50,8 @@ public sealed class DispellFormTests
     private static MethodInfo Method(string name) => typeof(Session).GetMethod(name, Private)!;
     private static readonly FieldInfo MorphLook = Field("_morphLook"), MorphColor = Field("_morphColor"),
         MorphUntil = Field("_morphUntil"), DisguiseRun = Field("_disguiseRun"), NextActionTick = Field("_nextActionTick"),
-        ActionCount = Field("_actionCount");
+        ActionCount = Field("_actionCount"), Leaving = Field("_leaving"), Buffs = Field("_buffs"),
+        MorphKey = Field("_morphKey");
     private static readonly MethodInfo Capture = Method("CaptureTimedEffects"), Restore = Method("RestoreTimedEffects"),
         BuffBox = Method("BuffBoxText"), DieMethod = Method("Die"), TearDown = Method("TearDownWorldState");
 
@@ -234,6 +237,95 @@ public sealed class DispellFormTests
         finally { Leave(GoneMap, v, caster, watcher, model); }
     }
 
+    /// <summary>The same when the look runs out by itself. The world's heartbeat has found it lapsed, and the player is gone
+    /// before the heartbeat ends it: logged out (the real teardown, run to its end inside that beat, so nothing here waits on a
+    /// clock), part-way through a teardown that has let go of its monitor (<c>_leaving</c> set, still on the map), or replaced
+    /// by a second login and still on the map. The watcher is sent the figure going, once, and nothing else: no redraw, no
+    /// graphic, no sound, on that beat or the next. With the look ended first and the logout after it, the watcher is sent the
+    /// look's end as always and then the figure going, once. The row holds no lapsed form and no copied look; a form still
+    /// running over a lapsed copied look is in it. Red without <c>RevertLapsedLooks</c>' test, each way of being gone with its
+    /// own half of it left out; the "lapse first" rows are green without it.</summary>
+    [Theory]
+    [InlineData("form", "logout")]
+    [InlineData("form", "part-way")]
+    [InlineData("form", "second login")]
+    [InlineData("form", "lapse first")]
+    [InlineData("copied", "logout")]
+    [InlineData("copied", "part-way")]
+    [InlineData("copied", "second login")]
+    [InlineData("copied", "lapse first")]
+    [InlineData("both", "logout")]
+    [InlineData("both", "part-way")]
+    [InlineData("both", "second login")]
+    [InlineData("both", "lapse first")]
+    [InlineData("copied, the form runs on", "logout")]
+    [InlineData("copied, the form runs on", "part-way")]
+    [InlineData("copied, the form runs on", "second login")]
+    [InlineData("copied, the form runs on", "lapse first")]
+    public void ALookThatRunsOutOnAPlayerWhoIsGoneIsNotDrawnAgain(string lapsed, string how)
+    {
+        bool form = lapsed != "copied", copied = lapsed != "form", runsOn = lapsed.EndsWith("runs on", StringComparison.Ordinal);
+        var (model, _, _) = Player(LapseMap, CX + 1, CY);
+        model.WithState(() => { var c = CharacterOf(model); c.Sex = 1; c.Face = 12; });
+        var (watcher, wOut, _) = Player(LapseMap, CX - 2, CY);
+        var (v, _, _) = Player(LapseMap, CX, CY);
+        try
+        {
+            string real = Real(v);
+            if (form) Wear(v, "beast_mage", 29);
+            if (copied) v.WithState(() => v.LuaDisguise(Content.SpellByKey("costume")!, TenMinutes));
+            Assert.Equal((form, copied), (v.IsMorphed, HasRun(v)));
+            _fx.World.TickOnceForTest();   // the sweep's one re-assert of the look just put on goes out first
+            LapseNow(v, form: form && !runsOn, copied: copied);
+            wOut.Clear();
+
+            if (how == "lapse first") _fx.World.TickOnceForTest();
+            else
+                TickWith(() =>
+                {
+                    Assert.True(v.IsMorphExpired || v.IsDisguiseExpired);   // so this beat has it on its list
+                    if (how == "logout") v.WithState(() => TearDown.Invoke(v, null));
+                    else if (how == "part-way") v.WithState(() => Leaving.SetValue(v, true));
+                    else Assert.True(v.KickForReplacement());
+                });
+
+            string[] atTheLapse = (how, lapsed) switch
+            {
+                ("logout", _) => new[] { "gone" },
+                ("part-way" or "second login", _) => Array.Empty<string>(),
+                (_, "form") => new[] { "sound 411", "gone", real },
+                (_, "copied") => new[] { real, "graphic 16" },
+                (_, "both") => new[] { "gone", "creature 29 0", "graphic 16", "sound 411", "gone", real },
+                _ => new[] { "gone", "creature 29 0", "graphic 16" },
+            };
+            Assert.Equal(atTheLapse, Trail(wOut, v));
+            if (how != "lapse first")
+            {
+                _fx.World.TickOnceForTest();
+                Assert.Equal(atTheLapse, Trail(wOut, v));
+            }
+
+            if (how != "logout") v.WithState(() => TearDown.Invoke(v, null));
+            _fx.World.TickOnceForTest();
+            Assert.Equal(how == "logout" ? atTheLapse : atTheLapse.Append("gone"), Trail(wOut, v));
+
+            var row = _fx.Store.Load(v.CharName);
+            Assert.Equal(CharacterLoadStatus.Ok, row.Status);
+            var e = row.Character!.Effects;
+            string kept = runsOn ? "beast_mage" : "";
+            Assert.Equal((kept, runsOn, runsOn), (e.MorphKey, e.MorphLook != 0, e.Buffs.Any(b => b.Key == "beast_mage")));
+            var (next, _, nc) = Player(LapseMap, CX, CY);   // the next login's restore of that row
+            try
+            {
+                next.WithState(() => { nc.Effects = e; Restore.Invoke(next, null); });
+                Assert.Equal((runsOn, false), (next.IsMorphed, HasRun(next)));
+                Assert.Equal(kept, next.LuaMorphSpell);
+            }
+            finally { Leave(LapseMap, next); }
+        }
+        finally { Leave(LapseMap, v, watcher, model); }
+    }
+
     /// <summary>Every form Morphs.csv lists, not only the ones cast above: each spell's level is 0, as RTK's, and a Dispell
     /// ends the form. A form added to the file later is held to the same rule. Red on 800835e.</summary>
     [Fact]
@@ -399,6 +491,76 @@ public sealed class DispellFormTests
         finally { Leave(ClearMap, v, watcher); }
     }
 
+    /// <summary>What a watcher and the wearer are sent, frame for frame, when death or <c>@dispel</c> clears a creature's form
+    /// (Beast), a copied look (Costume at a player), a Costume run with no look (at an NPC), two of them at once, or none. With
+    /// a form over a copied look nobody is sent the copied player's look: it ends first, under the creature, then the form, and
+    /// each still plays its own end (graphic 16, sound 411). RTK has no order of its own: its death runs the uncasts in
+    /// timer-slot order (<c>rtk/src/map/pc.c:2639</c>). The rows with a form and a copied look are red with the form ended
+    /// first; the others are green either way.</summary>
+    [Theory]
+    [InlineData("form then copied", "death")]
+    [InlineData("form then copied", "dispel")]
+    [InlineData("copied then form", "death")]
+    [InlineData("copied then form", "dispel")]
+    [InlineData("form over a run with no look", "death")]
+    [InlineData("form over a run with no look", "dispel")]
+    [InlineData("form", "death")]
+    [InlineData("form", "dispel")]
+    [InlineData("copied", "death")]
+    [InlineData("copied", "dispel")]
+    [InlineData("a run with no look", "death")]
+    [InlineData("a run with no look", "dispel")]
+    [InlineData("none", "death")]
+    [InlineData("none", "dispel")]
+    public void TheFullClearSendsNobodyTheCopiedLook(string worn, string how)
+    {
+        bool noLook = worn.EndsWith("no look", StringComparison.Ordinal);
+        var (model, _, _) = Player(ClearMap, CX + (noLook ? 5 : 1), CY);
+        model.WithState(() => { var c = CharacterOf(model); c.Sex = 1; c.Face = 12; });
+        var npc = noLook ? AddCreature(ClearMap, CX + 1, CY, npc: true) : null;
+        var (watcher, wOut, _) = Player(ClearMap, CX - 2, CY);
+        var (v, vOut, vc) = Player(ClearMap, CX, CY);
+        try
+        {
+            void Copy() => v.WithState(() => v.LuaDisguise(Content.SpellByKey("costume")!, TenMinutes));
+            if (worn == "copied then form") Copy();
+            if (worn.Contains("form", StringComparison.Ordinal)) Wear(v, "beast_mage", 29);
+            if (noLook || worn is "form then copied" or "copied") Copy();
+            Assert.Equal((worn.Contains("form", StringComparison.Ordinal), worn is not ("form" or "none")), (v.IsMorphed, HasRun(v)));
+            wOut.Clear(); vOut.Clear();
+
+            v.WithState(() =>
+            {
+                if (how == "dispel") { v.DispelSelf(); return; }
+                vc.Hp = 0;
+                DieMethod.Invoke(v, null);
+            });
+
+            Assert.Equal((false, false), (v.IsMorphed, HasRun(v)));
+            string real = Real(v);   // a ghost's after a death
+            Assert.StartsWith(how == "dispel" ? "human 0,0,3," : "human 0,1,3,", real);
+            var (watched, own) = Cleared[worn];
+            Assert.Equal(watched.Select(t => t == "real" ? real : t), Trail(wOut, v));
+            Assert.Equal(own.Select(t => t == "real" ? real : t), Trail(vOut, v));
+        }
+        finally { Leave(ClearMap, v, watcher, model); if (npc is not null) _fx.World.DespawnMob(ClearMap, npc); }
+    }
+
+    /// <summary>What the watcher and the wearer are sent by the full clear, "real" for the wearer's own look.</summary>
+    private static readonly Dictionary<string, (string[] Watched, string[] Own)> Cleared = new()
+    {
+        ["form then copied"] = (new[] { "gone", "creature 29 0", "graphic 16", "sound 411", "gone", "real", "gone", "real" },
+                                new[] { "creature 29 0", "graphic 16", "sound 411", "real" }),
+        ["copied then form"] = (new[] { "gone", "creature 29 0", "graphic 16", "sound 411", "gone", "real", "gone", "real" },
+                                new[] { "creature 29 0", "graphic 16", "sound 411", "real" }),
+        ["form over a run with no look"] = (new[] { "sound 411", "gone", "real", "graphic 16", "gone", "real" },
+                                            new[] { "sound 411", "real", "graphic 16", "real" }),
+        ["form"]               = (new[] { "sound 411", "gone", "real", "gone", "real" }, new[] { "sound 411", "real" }),
+        ["copied"]             = (new[] { "real", "graphic 16", "real" }, new[] { "real", "graphic 16", "real" }),
+        ["a run with no look"] = (new[] { "graphic 16", "gone", "real" }, new[] { "graphic 16", "real" }),
+        ["none"]               = (new[] { "gone", "real" }, new[] { "real" }),
+    };
+
     /// <summary>With no Dispell, a relog keeps a form for the time it had left, under its own key. Green before and
     /// after.</summary>
     [Fact]
@@ -486,16 +648,43 @@ public sealed class DispellFormTests
                 return "";
             default:
                 _fx.World.TickOnceForTest();   // the sweep's one re-assert of the form just put on goes out first
-                v.WithState(() =>
-                {
-                    long past = Environment.TickCount64 - 1;
-                    if ((ushort)MorphLook.GetValue(v)! != 0) MorphUntil.SetValue(v, past);
-                    if (DisguiseRun.GetValue(v) is { } run) run.GetType().GetProperty("Until")!.SetValue(run, past);
-                });
+                LapseNow(v, form: true, copied: true);
                 clear();
                 _fx.World.TickOnceForTest();
                 return "";
         }
+    }
+
+    /// <summary>Put the end of what <paramref name="v"/> wears in the past: the creature's form and its buff box line, the
+    /// copied look (or run with no look), or both.</summary>
+    private static void LapseNow(Session v, bool form, bool copied) => v.WithState(() =>
+    {
+        long past = Environment.TickCount64 - 1;
+        if (form && (ushort)MorphLook.GetValue(v)! != 0)
+        {
+            MorphUntil.SetValue(v, past);
+            foreach (var line in (System.Collections.IEnumerable)Buffs.GetValue(v)!)
+                if (line.GetType().GetField("Key")!.GetValue(line) is string key && key == (string)MorphKey.GetValue(v)!)
+                    line.GetType().GetField("Expires")!.SetValue(line, past);
+        }
+        if (copied && DisguiseRun.GetValue(v) is { } run) run.GetType().GetProperty("Until")!.SetValue(run, past);
+    });
+
+    /// <summary>One beat of the world with <paramref name="between"/> run inside it, after the beat has listed the lapsed looks
+    /// and before it ends them (<c>World.PhaseProbeForTest</c>). Only on this thread: the seam is static, and another world's
+    /// beat may pass it.</summary>
+    private void TickWith(Action between)
+    {
+        int thread = Environment.CurrentManagedThreadId, ran = 0;
+        World.PhaseProbeForTest = () =>
+        {
+            if (Environment.CurrentManagedThreadId != thread) return;
+            ran++;
+            between();
+        };
+        try { _fx.World.TickOnceForTest(); }
+        finally { World.PhaseProbeForTest = null; }
+        Assert.Equal(1, ran);
     }
 
     /// <summary>A poet's won Dispell on <paramref name="v"/> through the real 0x0F frame, and the poet's name. A lost roll,
@@ -627,10 +816,10 @@ public sealed class DispellFormTests
         Assert.Null(fault);
     }
 
-    private Mob AddCreature(ushort map, int x, int y)
+    private Mob AddCreature(ushort map, int x, int y, bool npc = false)
     {
         var mob = new Mob(_fx.World.AllocateMobId(), CreatureLook, (ushort)x, (ushort)y,
-                          $"Form model {Interlocked.Increment(ref _serial)}", 50_000) { Color = CreatureColor };
+                          $"Form model {Interlocked.Increment(ref _serial)}", 50_000) { Color = CreatureColor, IsNpc = npc };
         _fx.World.AddMob(map, mob);
         return mob;
     }

@@ -6757,10 +6757,17 @@ public sealed partial class Session
     }
 
     /// <summary>World.FlushTick's deferred call for a player its morph phase found with a lapsed morph or disguise run,
-    /// made outside the world lock: each one that has lapsed is ended.</summary>
+    /// made outside the world lock: each one that has lapsed is ended.
+    /// <para>Not for a player who is gone by then: a logout's teardown sets <c>_leaving</c> first, under this monitor, and
+    /// can run to its end between the phase and this call, and a player a second login has replaced
+    /// (<see cref="IsReplaced"/>) stays on the map only until their own teardown. A redraw would put the figure back for the
+    /// others after that teardown took it off, or take the new login's figure, which has the same id, off their screens.
+    /// The lapsed look stays on the departed session and is not saved: <see cref="CaptureTimedEffects"/> skips a form whose
+    /// time has passed, and a copied look is never saved.</para></summary>
     public void RevertLapsedLooks()
     {
         using var _ = EnterState();   // #29: cross-thread entry into this session's state
+        if (_leaving || IsReplaced) return;
         if (IsDisguiseExpired) EndDisguiseRun();
         if (IsMorphExpired) RevertMorph();
     }
@@ -7063,8 +7070,11 @@ public sealed partial class Session
     /// read here, unlike <see cref="FlushDurations"/>: it ends the climbing furies and Baekho's Cunning too.</summary>
     private void ClearAllTimedEffects()
     {
+        // A copied look first, while a creature worn over it still hides it, so nobody is sent it on the way out
+        // (EndFlushedForm's order). RTK has none of its own: pc_diescript runs the uncasts in timer-slot order (pc.c:2639).
+        if (DisguisedAs is not null) EndDisguiseRun();
         RevertMorph();      // restore the real look before we wipe the buff that named the disguise
-        EndDisguiseRun();   // a player-look or NPC disguise run (Costume): RTK's pc_diescript runs its uncast (SplDispel 0)
+        EndDisguiseRun();   // a run with no look (Costume at an NPC), after the form as before: RTK's pc_diescript runs its uncast (SplDispel 0)
         Interlocked.Increment(ref _durationsEnded);   // a Song of the Goddess run another player holds on us ends
         BreakStealth(tell: false);   // clears _stealthUntil + the faded (form-5) sprite; no fade line (see RevertStealth)
 
