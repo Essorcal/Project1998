@@ -48,12 +48,20 @@ public sealed partial class Session
     /// visits players still on the map. Their own redraw can come later (a blow queued before the logout still lands, and
     /// kills), and so can a sweep walking a roster read before it. The subject's monitor is held from the test to the
     /// last send, so a teardown is either finished with the flag or has not begun, and then its removal follows this
-    /// draw.</para></summary>
+    /// draw.</para>
+    /// <para><b>Nor is a player who has left for another map.</b> The same late sweep drew them after their one removal:
+    /// their figure stayed if their new tile fell on this screen, and <c>_drawnPeers</c> kept their id, so when they came
+    /// back nothing drew them. Their map is written under the monitor held here, after that removal
+    /// (<c>Session.EnterMap</c>), so it is exact. Ours is read bare, since the heartbeat holds no monitor of the viewer's.
+    /// It is never older than the roster that led here: a viewer's map is written before they join its roster. It can be
+    /// newer, when we have just left, and then a refusal is right. One overtaken by our own arrival beside them heals on
+    /// the next sweep, because <see cref="DespawnEntity"/> takes the id out of the store and asks for that sweep.</para></summary>
     public void ShowPlayer(Session other)
     {
         using var _ = other.EnterState();
         var s = other.Snapshot();
         if (other._leaving && !ReferenceEquals(other, this)) { DespawnEntity(s.Id); return; }
+        if (other._char.Map != _char.Map) { DespawnEntity(s.Id); return; }   // never true of ourselves
         // Stealth (RTK PC_INVIS): the caster is visible ONLY to themselves + group members (who see them faded,
         // form 5); everyone else sees nothing at all. `this` is the viewer, `other` the subject — so a non-group
         // viewer gets a despawn instead of a draw (idempotent; also covers a rogue who was visible then vanished).

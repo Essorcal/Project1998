@@ -282,7 +282,7 @@ public sealed class LogoutFigureTests
     /// <summary>What <paramref name="outbound"/>'s client was sent about <paramref name="who"/>, frame by frame: "gone"
     /// (0x0E), "drawn" (0x33, or the creature's 0x07), "patched" (0x1d, which only changes a figure that is there) and "bar"
     /// (0x13).</summary>
-    private static List<string> About(RecordingOutbound outbound, Session who)
+    internal static List<string> About(RecordingOutbound outbound, Session who)
     {
         uint id = who.PlayerId;
         var said = new List<string>();

@@ -225,7 +225,7 @@ public class TickSweepSkipTests
         ushort away = (ushort)(map + 100);
         var (viewer, outbound, _) = _fx.PlayerWith($"{tag}Viewer", Wide, map, ViewerX, ViewerY);
         var (walker, _, _) = _fx.PlayerWith($"{tag}Walker", Wide, map, StartFar, EntityRow);
-        var (visitor, _, _) = _fx.PlayerWith($"{tag}Visitor", Wide, away, InStrict, EntityRow);
+        var (visitor, _, visitorChar) = _fx.PlayerWith($"{tag}Visitor", Wide, away, InStrict, EntityRow);
         var mob = Parked(map, StartFar, EntityRow, $"{tag}Mob");
         try
         {
@@ -251,7 +251,9 @@ public class TickSweepSkipTests
             _fx.World.TickOnceForTest();
 
             // 5. a peer joins the map and leaves it — the roster change, with the newcomer standing inside
-            //    the viewer's strict rect so it is a draw and not a no-op.
+            //    the viewer's strict rect so it is a draw and not a no-op. The map is written first, as
+            //    Session.EnterMap does: nobody on another map is drawn.
+            visitorChar.Map = map;
             _fx.World.EnterMap(visitor, map);
             _fx.World.TickOnceForTest();
             _fx.World.LeaveMap(visitor, map);
@@ -419,7 +421,7 @@ public class TickSweepSkipTests
         bool saved = Session.TickSweepSkipForTest;
         var (viewer, _, _) = _fx.PlayerWith("ChangeViewer", Wide, ChangeMap, ViewerX, ViewerY);
         var (peer, _, _) = _fx.PlayerWith("ChangePeer", Wide, ChangeMap, InStrict, EntityRow);
-        var (joiner, _, _) = _fx.PlayerWith("ChangeJoiner", Wide, ChangeAwayMap, InStrict, EntityRow);
+        var (joiner, _, joinerChar) = _fx.PlayerWith("ChangeJoiner", Wide, ChangeAwayMap, InStrict, EntityRow);
         try
         {
             Session.TickSweepSkipForTest = true;
@@ -431,7 +433,7 @@ public class TickSweepSkipTests
             var cases = new (string Name, Action Change)[]
             {
                 ("player moved",         () => Put(peer, (ushort)(peer.PlayerX + 1), EntityRow)),
-                ("player joined",        () => _fx.World.EnterMap(joiner, ChangeMap)),
+                ("player joined",        () => { joinerChar.Map = ChangeMap; _fx.World.EnterMap(joiner, ChangeMap); }),
                 ("player left",          () => _fx.World.LeaveMap(joiner, ChangeMap)),
                 ("mob added",            () => standing = Parked(ChangeMap, InStrict, (ushort)(EntityRow + 1), "Stander")),
                 ("mob moved",            () => StepMob(ChangeMap, standing!, InStrict + 1, EntityRow + 1)),
@@ -474,7 +476,7 @@ public class TickSweepSkipTests
     public void AViewerArrivingOnAnotherMapSweepsEvenAtTheSameGeneration()
     {
         bool saved = Session.TickSweepSkipForTest;
-        var (viewer, _, _) = _fx.PlayerWith("HopViewer", Wide, HopFromMap, ViewerX, ViewerY);
+        var (viewer, _, viewerChar) = _fx.PlayerWith("HopViewer", Wide, HopFromMap, ViewerX, ViewerY);
         var (here, _, _) = _fx.PlayerWith("HopHere", Wide, HopFromMap, InStrict, EntityRow);
         var (there, _, _) = _fx.PlayerWith("HopThere", Wide, HopToMap, InStrict, EntityRow);
         try
@@ -489,6 +491,7 @@ public class TickSweepSkipTests
             while (_fx.World.ViewGenForTest(HopToMap) < g - 1) _fx.World.BumpViewGenForTest(HopToMap);
 
             _fx.World.LeaveMap(viewer, HopFromMap);
+            viewerChar.Map = HopToMap;
             _fx.World.EnterMap(viewer, HopToMap);
 
             Assert.Equal(g, _fx.World.ViewGenForTest(HopToMap));  // the same number the viewer has recorded
