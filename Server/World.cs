@@ -59,7 +59,8 @@ public sealed class Trap
                                // kit's "toxic_spray"/"tripwire"/"smoke_screen" (World.IsSpyTrap), or Ranger's "pit_trap"
                                // (World.PitTrap; the four are World.IsSubpathTrap), or Geomancer's "good_earth"
                                // (World.GoodEarthTrap, unowned, and it stays when sprung)
-    public uint   OwnerId;     // caster's player id — credited with any exp from a trap kill
+    public uint   OwnerId;     // caster's player id — credited with any exp from a trap kill (a bladestorm's or a Pit trap's: Set
+                               // Trap's damage kinds never kill)
     public long   ExpiresAt;   // 0 = never (the 8-kind hazard family); "bladestorm" auto-clears if untriggered
 }
 
@@ -550,14 +551,14 @@ public sealed partial class World
     // removeTrapItem, called by every trap NPC right before it deletes itself). Filled from inside the tick's
     // _lock by TriggerTrapLocked, flushed with _deferredFx once the lock is released — the clear is socket I/O.
     private readonly List<(ushort map, uint trapId)> _deferredTrapClears = new();
-    // Pit trap strikes sprung by a creature: for a beat's trap-damage list, the index of each strike in it and the strike's
-    // figure as it sprang (the owner's half max vita plus half max mana, the creature's armour and sleep amplifier), before
-    // the last-vita rule. Filled from inside the tick's _lock by SpringPitTrapLocked, which queues the strike at its own
-    // place in that list; read by FlushTick, which lands that entry through ApplyPitStrike, so the rule reads the vita the
-    // creature has when the strike lands (#423's review, F2; its re-check, R1 and R2). Weak on the list: a list nothing
-    // flushes (a test's) takes its entry with it.
+    // Strikes sprung by a creature, a Pit trap's and Set Trap's four damage kinds': for a beat's trap-damage list, the index
+    // of each strike in it, the strike's figure as it sprang (the creature's armour and sleep amplifier in it) before the
+    // last-vita rule, and which form of that rule it has. Filled from inside the tick's _lock by QueueTrapStrikeLocked,
+    // which queues the strike at its own place in that list; read by FlushTick, which lands that entry through
+    // ApplyTrapStrike, so the rule reads the vita the creature has when the strike lands (#423's review, F2; its re-check,
+    // R1 and R2). Weak on the list: a list nothing flushes (a test's) takes its entry with it.
     private readonly System.Runtime.CompilerServices.ConditionalWeakTable<List<(ushort map, Mob mob, int dmg, uint ownerId)>,
-                                                                          Dictionary<int, double>> _pitStrikeFigures = new();
+                                                                          Dictionary<int, (double Figure, bool LeavesOne)>> _trapStrikes = new();
 
     // Lua mob hooks raised from inside the lock, run by the next Tick OUTSIDE it. This queue is the whole
     // reason MobScript is safe: a hook is free to speak, heal, vanish or touch a player's quest registry,
@@ -1312,7 +1313,9 @@ public sealed partial class World
         switch (trap.Kind)
         {
             case "dart" or "repeating" or "spear" or "death":
-                damageQueue.Add((mapId, mob, TrapDamage[trap.Kind], trap.OwnerId));
+                // Its armour counts and the last vita stays (the project owner, 2026-12-29, "As RTK"; the block below), so
+                // these alone neither kill nor pay. RTK's script marks the owner as the attacker, as the strike does here.
+                QueueTrapStrikeLocked(mapId, mob, trap.OwnerId, SetTrapStrike(trap.Kind), SetTrapStrikeAnim(trap.Kind), leavesOne: true, damageQueue);
                 break;
             // Armour 20 worse and nothing else: a snared creature walks, chases and hits as before (the project owner,
             // 2026-12-29, "Both as RTK"; snare_trap.lua:20-28, :35-62). Nothing on one already snared or cursed (:21, :38), a
@@ -1455,49 +1458,62 @@ public sealed partial class World
     /// <paramref name="floor"/> (-95 a creature, -80 a player): RTK calculateDamage's clamp and <c>1 + armour / 100</c>.</summary>
     internal static double PitTrapArmorFactor(int armor, int floor) => Combat.ArmorFactor(Math.Min(armor, PitTrapArmorCap), floor);
 
-    /// <summary>A creature springs the Pit trap (caller holds <c>_lock</c>, mid-step; its owner is online, checked above):
-    /// the strike is queued with the tick's other trap damage, at its place in <paramref name="damageQueue"/>, credited to
-    /// the owner, and graphic 44 goes with the tick's deferred effects. The owner's max vita and mana are a peer read
-    /// (<see cref="Session.PeerMaxVitaMana"/>: one published snapshot, no monitor of theirs taken, which would be the wrong
-    /// order inside <c>_lock</c>). The figure, with the creature's armour and its sleep amplifier (spent here, so the hit
-    /// that lands it finds none), is kept for that entry (<see cref="_pitStrikeFigures"/>), and <see cref="FlushTick"/>
-    /// lands it through <see cref="ApplyPitStrike"/>, capped against the vita left then. The queued figure is the strike
-    /// capped against the vita now, which is what a list not flushed by FlushTick lands. At 1 vita the strike is 0 and
-    /// nothing is queued (RTK's removeHealth(0) takes nothing).</summary>
+    /// <summary>A creature springs the Pit trap (caller holds <c>_lock</c>, mid-step; its owner is online, checked above).
+    /// The owner's max vita and mana are a peer read (<see cref="Session.PeerMaxVitaMana"/>: one published snapshot, no
+    /// monitor of theirs taken, which would be the wrong order inside <c>_lock</c>).</summary>
     private void SpringPitTrapLocked(ushort mapId, Mob mob, Trap trap, List<(ushort map, Mob mob, int dmg, uint ownerId)> damageQueue)
     {
         Debug.Assert(Monitor.IsEntered(_lock));
         if (Online.ByIdLocked(trap.OwnerId) is not { } owner) return;
         var (vita, mana) = owner.PeerMaxVitaMana;
+        QueueTrapStrikeLocked(mapId, mob, trap.OwnerId, vita * 0.5 + mana * 0.5, PitTrapAnim, leavesOne: false, damageQueue);
+    }
+
+    /// <summary>A trap's strike of <paramref name="raw"/> on the creature that sprang it, the Pit trap's and Set Trap's four
+    /// damage kinds' (caller holds <c>_lock</c>, mid-step): it is queued with the tick's other trap damage, at its place in
+    /// <paramref name="damageQueue"/>, credited to the owner, and graphic <paramref name="anim"/> goes with the tick's
+    /// deferred effects. The figure, with the creature's armour and its sleep amplifier (spent here, so the hit
+    /// that lands it finds none), is kept for that entry (<see cref="_trapStrikes"/>), and <see cref="FlushTick"/>
+    /// lands it through <see cref="ApplyTrapStrike"/>, capped against the vita left then. The queued figure is the strike
+    /// capped against the vita now, which is what a list not flushed by FlushTick lands. At 1 vita the strike is 0 and
+    /// nothing is queued (RTK's removeHealth(0) takes nothing). <paramref name="leavesOne"/>: a strike exactly equal to the
+    /// vita left leaves 1 as well, which the Pit trap's does not (the project owner, 2026-12-29: Set Trap's kinds always
+    /// leave a creature at least 1 vita).</summary>
+    private void QueueTrapStrikeLocked(ushort mapId, Mob mob, uint ownerId, double raw, int anim, bool leavesOne,
+                                       List<(ushort map, Mob mob, int dmg, uint ownerId)> damageQueue)
+    {
+        Debug.Assert(Monitor.IsEntered(_lock));
         int hp = mob.Hp;
         if (hp != 1)
         {
-            double raw = vita * 0.5 + mana * 0.5, armor = PitTrapArmorFactor(mob.Ac, -95);
+            double armor = PitTrapArmorFactor(mob.Ac, -95);
             double amp = mob.TakeDamageAmp(Environment.TickCount64);
             int dmg = PitTrapDamage(raw, armor, amp, 1.0, hp);
+            if (leavesOne) dmg = Math.Min(dmg, hp - 1);
             if (dmg > 0)
             {
                 // PitTrapDamage's own product, so the cap at landing (every factor 1) compares the very same figure.
-                _pitStrikeFigures.GetOrCreateValue(damageQueue)[damageQueue.Count] = raw * armor * (amp > 1.0 ? amp : 1.0) * 1.0;
-                damageQueue.Add((mapId, mob, dmg, trap.OwnerId));
+                _trapStrikes.GetOrCreateValue(damageQueue)[damageQueue.Count] = (raw * armor * (amp > 1.0 ? amp : 1.0) * 1.0, leavesOne);
+                damageQueue.Add((mapId, mob, dmg, ownerId));
             }
         }
-        _deferredFx.Add((mapId, mob.Id, mob.X, mob.Y, PitTrapAnim, 0));
+        _deferredFx.Add((mapId, mob.Id, mob.X, mob.Y, anim, 0));
     }
 
-    /// <summary>A creature's Pit trap strike lands (the tick's trap-damage pass, at the strike's own place in it; #423's
+    /// <summary>A creature's trap strike lands (the tick's trap-damage pass, at the strike's own place in it; #423's
     /// review, F2, and its re-check, R1). <paramref name="figure"/> is the strike as it sprang, armour and sleep amplifier
-    /// in (<see cref="SpringPitTrapLocked"/>). Under <c>_lock</c>, against the vita the creature has now
+    /// in (<see cref="QueueTrapStrikeLocked"/>). Under <c>_lock</c>, against the vita the creature has now
     /// (<see cref="PitTrapDamage"/>), so the strike never takes the last vita whatever landed on it first in the beat. An
     /// amplifier armed on the creature since the spring (a Sleep or Doze cast between the tick's step and this pass) is the
     /// one <see cref="TryDamage"/> would multiply the hit by: it is spent here, into the figure the cap reads, so the cap
     /// holds against the blow that really lands and <see cref="TryDamage"/> finds none (#423's second re-check, S1). A
     /// strike that leaves the creature standing lands inside that same hold of the lock, so no other blow can come between
     /// the cap and the hit; with nothing left to multiply it, that hit cannot kill and sends nothing from inside the lock (no
-    /// drops). Then the over-head bar. Only a strike exactly equal to the vita left kills (RTK's strict test); it lands
+    /// drops). Then the over-head bar. Only a Pit strike exactly equal to the vita left kills (RTK's strict test), never
+    /// one that <paramref name="leavesOne"/>; it lands
     /// outside the lock through <see cref="ApplyTrapDamage"/>, as every killing trap hit does, since a kill sends its drops,
     /// and is credited to the owner.</summary>
-    private void ApplyPitStrike(ushort mapId, Mob mob, double figure, uint ownerId)
+    private void ApplyTrapStrike(ushort mapId, Mob mob, double figure, bool leavesOne, uint ownerId)
     {
         int dmg;
         bool landed = false, died = false;
@@ -1506,11 +1522,12 @@ public sealed partial class World
             if (!mob.Alive || mob.IsNpc) return;
             int hp = mob.Hp;
             dmg = hp == 1 ? 0 : PitTrapDamage(figure, 1.0, mob.TakeDamageAmp(Environment.TickCount64), 1.0, hp);
+            if (leavesOne) dmg = Math.Min(dmg, hp - 1);
             if (dmg <= 0) return;
             if (dmg < hp)
             {
                 if (!TryDamage(mapId, mob, dmg, out died, ownerId)) return;
-                Debug.Assert(!died, "a Pit strike capped below the vita left killed inside the world lock");
+                Debug.Assert(!died, "a trap strike capped below the vita left killed inside the world lock");
                 landed = true;
             }
         }
@@ -1599,7 +1616,7 @@ public sealed partial class World
     /// <summary>A creature's poison tick lands (the tick's trap-damage pass, at the tick's own place in it), of every poison.
     /// It never kills: <see cref="MobAiTick.StepStatusBeats"/> cut <paramref name="dmg"/> to leave 1 vita when it queued it,
     /// and it is cut again here, in the same hold of <c>_lock</c> that subtracts it, because a player's blow, a pet's swing
-    /// or a trap can land in between (<see cref="ApplyPitStrike"/> caps its strike the same way). At 1 vita nothing lands.
+    /// or a trap can land in between (<see cref="ApplyTrapStrike"/> caps its strike the same way). At 1 vita nothing lands.
     /// RTK's ticks read the vita as they take it (<c>rtklua/Accepted/Spells/mage/venom.lua:64-68</c>). An armed Sleep or Doze
     /// bonus never multiplies it (<see cref="TryDamage"/>, poisonTick); the tick wakes the creature as any hit does, and the
     /// bonus ends with the sleep (<see cref="Mob.Wake"/>). A blow that cannot kill sends nothing from inside the lock.</summary>
@@ -1616,7 +1633,7 @@ public sealed partial class World
 
     /// <summary>What a trap hit that landed shows, outside <c>_lock</c>: the over-head bar, and on a kill the delayed corpse
     /// despawn and the trap owner's exp. <see cref="ApplyTrapDamage"/>'s own steps, shared with
-    /// <see cref="ApplyPoisonTick"/> and with <see cref="ApplyPitStrike"/>, which no longer drops its hit's
+    /// <see cref="ApplyPoisonTick"/> and with <see cref="ApplyTrapStrike"/>, which no longer drops its hit's
     /// <paramref name="died"/>.</summary>
     private void ShowTrapHit(ushort mapId, Mob mob, bool died, uint ownerId)
     {
@@ -3817,16 +3834,16 @@ public sealed partial class World
         List<(ushort map, uint id, ushort x, ushort y, int anim, int sound)> deferred;
         List<(string key, string hook, ushort map, Mob mob, Session? actor)> hooks;
         List<(ushort map, uint trapId)> trapClears;
-        Dictionary<int, double>? pitFigures = null;
+        Dictionary<int, (double Figure, bool LeavesOne)>? trapStrikes = null;
         lock (_lock)
         {
             deferred = new List<(ushort, uint, ushort, ushort, int, int)>(_deferredFx); _deferredFx.Clear();
             hooks = new List<(string, string, ushort, Mob, Session?)>(_hooks); _hooks.Clear();
             trapClears = new List<(ushort, uint)>(_deferredTrapClears); _deferredTrapClears.Clear();
-            if (_pitStrikeFigures.TryGetValue(q.TrapDamage, out var figures))
+            if (_trapStrikes.TryGetValue(q.TrapDamage, out var strikes))
             {
-                pitFigures = figures;
-                _pitStrikeFigures.Remove(q.TrapDamage);
+                trapStrikes = strikes;
+                _trapStrikes.Remove(q.TrapDamage);
             }
         }
         // Traps that went off this tick: rub out their revealed marker on everyone who had spotted them.
@@ -3906,7 +3923,7 @@ public sealed partial class World
 
         // Trap hits + poison ticks queued above (same reasoning as the mob-swing pass: Session-facing
         // broadcasts/exp can't run under the lock).
-        // A Pit trap's strike and a poison tick each land at their own place in the list, capped against the vita their
+        // A trap's strike and a poison tick each land at their own place in the list, capped against the vita their
         // creature has then.
         int nextTick = 0;
         for (int i = 0; i < q.TrapDamage.Count; i++)
@@ -3917,8 +3934,8 @@ public sealed partial class World
                 nextTick++;
                 Try(() => ApplyPoisonTick(td.map, td.mob, td.dmg, td.ownerId), "ApplyPoisonTick (tick)");
             }
-            else if (pitFigures is not null && pitFigures.TryGetValue(i, out double figure))
-                Try(() => ApplyPitStrike(td.map, td.mob, figure, td.ownerId), "ApplyPitStrike (tick)");
+            else if (trapStrikes is not null && trapStrikes.TryGetValue(i, out var strike))
+                Try(() => ApplyTrapStrike(td.map, td.mob, strike.Figure, strike.LeavesOne, td.ownerId), "ApplyTrapStrike (tick)");
             else
                 Try(() => ApplyTrapDamage(td.map, td.mob, td.dmg, td.ownerId), "ApplyTrapDamage (tick)");
         }
