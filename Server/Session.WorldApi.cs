@@ -143,8 +143,20 @@ public sealed partial class Session
     private bool SharesGroup(Session other) => _party is not null && ReferenceEquals(_party, other._party);
 
     /// <summary>Draw shared mob <paramref name="m"/> on our client (0x07 Monster.epf spawn).</summary>
-    private void ShowMob(Mob m) =>
+    private void ShowMob(Mob m)
+    {
         SendCreatureList(new[] { (m.Id, (ushort)(0x8000 | m.Sprite), m.X, m.Y, m.Color, m.Dir) });
+        TakeBackIfGone(m.Id, m.OnMap);
+    }
+
+    /// <summary>A creature or an item we have just drawn, whose roster is no longer ours: it was picked up, killed or taken
+    /// off after the sweep read that roster, or we have left the map. Its own removal, or our 0x15, can have gone out ahead
+    /// of the draw, and nothing would take it off again. Asked after the draw, never only before it: whichever comes last,
+    /// the draw or the removal, then sees the other. Our map is written before our 0x15, as in <see cref="ShowPlayer"/>.</summary>
+    private void TakeBackIfGone(uint id, int onMap)
+    {
+        if (onMap != Mob.AnyMap && onMap != _char.Map) DespawnEntity(id);
+    }
 
     // The map rect currently on screen: viewport is 17 wide x 15 tall, self drawn at the camera anchor, so
     // the top-left visible tile is (X - vx, Y - vy). ViewAnchor() is the SAME anchor the 0x04 camera uses
@@ -1122,6 +1134,7 @@ public sealed partial class Session
         using (EnterView())
         {
             if (!_trapMarkers.Remove(trapId, out marker)) return;
+            marker.OnMap = Mob.OffMap;   // a sweep may be about to draw it: see TakeBackIfGone
             if (!_shownItems.Remove(marker.Id)) return;   // never made it past the viewport gate — nothing drawn to erase
         }
         SendDespawn(marker.Id);

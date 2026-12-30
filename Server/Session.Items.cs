@@ -137,6 +137,7 @@ public sealed partial class Session
         var def = gi.ItemId >= 0 ? Content.ItemById(gi.ItemId) : null;
         SendCreatureList(new[] { (gi.Id, IconWire(def is null ? gi.Graphic : IconOf(def)), gi.X, gi.Y, (byte)0, (byte)0) });
         using (EnterView()) _shownItems.Add(gi.Id);
+        TakeBackIfGone(gi.Id, gi.OnMap);
     }
 
     // The 4.95 type-0 form has three gear-driven look bytes: weapon [5], armor [3] and shield [6]. Weapon/

@@ -19,6 +19,7 @@ public sealed class GroundItem
     public uint   Id;
     public int    ItemId;
     public ushort X, Y;
+    internal volatile int OnMap = Mob.AnyMap;   // the map whose floor this lies on: see Mob.OnMap
     public int    Amount = 1;
     public ushort Dura;
     public ushort Graphic;       // Item.epf frame (item's Icon) — the 0x16 graphic id
@@ -230,9 +231,18 @@ public sealed partial class World
     // cannot be of a private one. Still a World-only type by convention; nothing outside World constructs it.
     internal sealed class MapState
     {
+        public MapState(ushort id) => _id = id;
+        private readonly ushort _id;
         public readonly List<Session> Players = new();
         public readonly List<Mob> Mobs = new();
         public readonly List<GroundItem> Items = new();
+        /// <summary>The one way a creature or an item joins or leaves this map's roster. Each writes <see cref="Mob.OnMap"/>
+        /// with it, before the removal is broadcast, so a draw that the removal overtook takes itself back
+        /// (<c>Session.TakeBackIfGone</c>).</summary>
+        public void Put(Mob mob) { mob.OnMap = _id; Mobs.Add(mob); }
+        public void Put(GroundItem gi) { gi.OnMap = _id; Items.Add(gi); }
+        public void Take(Mob mob) { if (Mobs.Remove(mob)) mob.OnMap = Mob.OffMap; }
+        public void TakeItemAt(int i) { Items[i].OnMap = Mob.OffMap; Items.RemoveAt(i); }
         public readonly List<Trap> Traps = new();
         /// <summary>The Barrier and Human Barrier casts on this map (#334), written by <see cref="RaiseBarrier"/>
         /// and read by the tick's collision index (<c>MobTickContext</c>) and <see cref="TryMovePlayer"/>, all under
@@ -768,7 +778,7 @@ public sealed partial class World
             Wander = paces, MoveTime = paces ? n.MoveTime : 2500, Leash = n.ReturnDistance,
         };
         var nm = Map(n.Map);
-        nm.Mobs.Add(npc);
+        nm.Put(npc);
         nm.ViewGen++;                       // a mob roster change — the mob sweep reads this list
     }
 
@@ -784,7 +794,7 @@ public sealed partial class World
             foreach (var (mapId, m) in _maps)
             {
                 var gone = m.Mobs.Where(x => x.IsNpc && x.NpcDefId == npcId).ToList();
-                foreach (var g in gone) { m.Mobs.Remove(g); removed.Add((mapId, g.Id)); }
+                foreach (var g in gone) { m.Take(g); removed.Add((mapId, g.Id)); }
                 if (gone.Count > 0) m.ViewGen++;   // a mob roster change
             }
             _npcPlaced.Remove(npcId);
@@ -873,7 +883,7 @@ public sealed partial class World
             }
         }
         var bm = Map(mapId);
-        bm.Mobs.Add(mob);
+        bm.Put(mob);
         bm.ViewGen++;                       // a mob roster change
         QueueHook(MobScript.OnSpawn, mapId, mob, null);
         return mob;
@@ -964,7 +974,7 @@ public sealed partial class World
                     Id = _nextItemId++, ItemId = def.Id, X = (ushort)tx, Y = (ushort)ty,
                     Amount = Random.Shared.Next(area.MinQty, area.MaxQty + 1), Graphic = def.Icon,
                 };
-                m.Items.Add(gi);
+                m.Put(gi);
                 m.ViewGen++;                // a floor-item roster change — the item sweep reads this list
                 (drops ??= new()).Add((area.Map, gi));
             }
@@ -1786,7 +1796,7 @@ public sealed partial class World
 
     private MapState Map(ushort id)
     {
-        if (!_maps.TryGetValue(id, out var m)) { m = new MapState(); _maps[id] = m; }
+        if (!_maps.TryGetValue(id, out var m)) { m = new MapState(id); _maps[id] = m; }
         return m;
     }
 
@@ -2112,7 +2122,7 @@ public sealed partial class World
             foreach (var (mapId, m) in _maps)
             {
                 if (m.Players.Count > 0) populated.Add(mapId);
-                foreach (var g in m.Mobs) despawn.Add((mapId, g.Id));
+                foreach (var g in m.Mobs) { g.OnMap = Mob.OffMap; despawn.Add((mapId, g.Id)); }
                 m.Mobs.Clear();
                 m.ViewGen++;                // a mob roster change
             }
@@ -2142,7 +2152,7 @@ public sealed partial class World
     /// out of range receive it later, as they approach, via <see cref="Tick"/>'s per-player sync).</summary>
     public void AddMob(ushort mapId, Mob mob)
     {
-        lock (_lock) { var m = Map(mapId); m.Mobs.Add(mob); m.ViewGen++; }   // a mob roster change
+        lock (_lock) { var m = Map(mapId); m.Put(mob); m.ViewGen++; }   // a mob roster change
         var one = new[] { mob };
         Broadcast(mapId, p => p.SyncMobs(one));
     }
@@ -2696,7 +2706,7 @@ public sealed partial class World
         {
             if (!mob.Alive || mob.IsNpc) return false;
             if (!_maps.TryGetValue(mapId, out var m)) return false;
-            m.Mobs.Remove(mob);
+            m.Take(mob);
             m.ViewGen++;                    // a mob roster change
             _spawnDirector.ReleasePoint(mob);
         }
@@ -3111,7 +3121,7 @@ public sealed partial class World
             if (!died && mob.Key == SuteAi.MobKey) SuteAi.OnDamaged(mob, Environment.TickCount64);
             if (died && _maps.TryGetValue(mapId, out var m))
             {
-                m.Mobs.Remove(mob);
+                m.Take(mob);
                 // One bump for this whole acquisition: the mob leaving the roster, the drops RollDropsLocked
                 // adds to m.Items below, and the handed items after it are all one change as far as a viewer
                 // is concerned — the generation counts CHANGES, and any increment makes every viewer of this
@@ -3137,7 +3147,7 @@ public sealed partial class World
                         if (hdef is null) continue;
                         var gi = new GroundItem { Id = _nextItemId++, ItemId = h.ItemId, X = mob.X, Y = mob.Y,
                             Amount = h.Amount, Dura = h.Dura, Graphic = hdef.Icon, CustomName = h.CustomName, Owner = h.Owner };
-                        m.Items.Add(gi);
+                        m.Put(gi);
                         drops.Add(gi);
                     }
                 }
@@ -3168,7 +3178,7 @@ public sealed partial class World
                 gi = new GroundItem { Id = _nextItemId++, ItemId = roll.Item!.Id, X = mob.X, Y = mob.Y,
                     Amount = roll.Amount, Graphic = roll.Item.Icon, Dura = roll.Item.Durability };
             }
-            m.Items.Add(gi);
+            m.Put(gi);
             drops.Add(gi);
         }
         return drops;
@@ -3179,7 +3189,7 @@ public sealed partial class World
     /// <summary>Drop <paramref name="gi"/> onto <paramref name="mapId"/> and draw it for everyone there.</summary>
     public void DropItem(ushort mapId, GroundItem gi)
     {
-        lock (_lock) { var m = Map(mapId); m.Items.Add(gi); m.ViewGen++; }   // a floor-item roster change
+        lock (_lock) { var m = Map(mapId); m.Put(gi); m.ViewGen++; }   // a floor-item roster change
         Broadcast(mapId, p => p.ShowGroundItem(gi));
     }
 
@@ -3217,7 +3227,7 @@ public sealed partial class World
                     if (it.X != x || it.Y != y) continue;
                     if (ownOnly) { if (!it.BelongsTo(picker)) continue; }
                     else if (picker.Length > 0 && it.LockedAgainst(picker)) { blocked = true; continue; }
-                    gi = it; m.Items.RemoveAt(i); m.ViewGen++; break;   // a floor-item roster change
+                    gi = it; m.TakeItemAt(i); m.ViewGen++; break;   // a floor-item roster change
                 }
             }
         }
@@ -3262,7 +3272,7 @@ public sealed partial class World
             if (taken.Count == 0) return 0;
             m.Mobs.RemoveAll(Takes);
             m.ViewGen++;                    // a mob roster change
-            foreach (var mo in taken) _spawnDirector.ReleasePoint(mo);   // a spawn point's creature frees its point
+            foreach (var mo in taken) { mo.OnMap = Mob.OffMap; _spawnDirector.ReleasePoint(mo); }   // a spawn point's creature frees its point
             ids = taken.Select(mo => mo.Id).ToArray();
         }
         foreach (var id in ids) Broadcast(mapId, p => p.DespawnEntity(id));

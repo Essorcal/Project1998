@@ -29,6 +29,11 @@ public sealed class Mob
     public byte   Extra;       // the trailing appearance byte (state/variant; 0 = default)
     public byte   Color;       // 0x07 palette/recolor byte (world mobs carry their registry colour)
     public ushort X, Y;
+    /// <summary>The map whose roster this is on. The world writes it with the roster and under the same lock
+    /// (<c>World.MapState.Put</c> and <c>Take</c>), so whoever has just drawn it can see that it is gone.
+    /// <see cref="OffMap"/> once taken off; <see cref="AnyMap"/> for one that was never on a roster.</summary>
+    internal volatile int OnMap = AnyMap;
+    internal const int AnyMap = -1, OffMap = -2;
     public byte   Dir;         // facing 0=N 1=E 2=S 3=W
     public int    Hp;
     public int    MaxHp;
