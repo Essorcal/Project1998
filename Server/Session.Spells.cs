@@ -3914,10 +3914,12 @@ public sealed partial class Session
     // set_trap dispatcher, else the spell itself), enforce its level gate, debit its per-kind mana, place it + fx.
     // Flash, Poison, Death and Sleep set on a PvP map start a 20 s wait before that kind can be set again, kept under the
     // kind's own spell so that the typed answer and the single spell share it; it is started nowhere else, and refuses
-    // wherever the caster is by then, before the mana is asked, as RTK's setAether and canCast do (Spells/rogue/
-    // flash_trap.lua:4-16, poison_dart_trap.lua, death_trap.lua, sleep_trap.lua). A Repeating dart is one at a time: its
-    // trap goes after 10 s, and setting another is refused in silence, after the mana is asked, while those 10 s run, even
-    // once it has sprung (repeating_dart_trap.lua:3-32). Both the project owner's, 2026-12-29.
+    // wherever the caster is by then, before the mana is asked. That a typed answer waits is the project owner's choice
+    // (2026-12-29), not RTK's rule: its scripts start the wait whichever way the trap is set (Spells/rogue/flash_trap.lua:4-16,
+    // poison_dart_trap.lua, death_trap.lua, sleep_trap.lua), but canCast tests none (player.lua:3710-3732) and the engine
+    // tests only the spell in the book (rtk/src/map/clif.c:8826), so there the single trap spells wait and Set Trap does not.
+    // A Repeating dart is one at a time: its trap goes after 10 s, and setting another is refused in silence, after the mana
+    // is asked, while those 10 s run, even once it has sprung (repeating_dart_trap.lua:3-32; the same day).
     private const int TrapWaitMs = 20_000, RepeatingDartMs = 10_000;
     internal bool LuaPlaceTrap(SpellDef sp, string? answer)
     {
@@ -4060,8 +4062,9 @@ public sealed partial class Session
     /// the sleep amplifier and the deduction, never the last vita, and graphic 12 (44 for a Death trap).</item>
     /// <item>snare (<c>snare_trap.lua</c>): refused while a protection, a curse (whatever sets the script's <c>cursed</c>, as for
     /// Tripwire) or another Snare holds; else armour 20 worse for 75 s and graphic 1.</item>
-    /// <item>flash (<c>flash_trap.lua</c>, <c>Spells/NPCs/blind.lua</c>): refused while a blind holds; else the blinds slot
-    /// for 10 s with the script's line. The view is not darkened, as for a Smoke screen (<see cref="SpringSpyTrap"/>). RTK's
+    /// <item>flash (<c>flash_trap.lua</c>, <c>Spells/NPCs/blind.lua</c>): refused while a blind holds, by the project owner's
+    /// decision (RTK's script asks that of a player's or a creature's cast alone, so its trap starts the 10 s anew); else the
+    /// blinds slot for 10 s with the script's line. The view is not darkened, as for a Smoke screen (<see cref="SpringSpyTrap"/>). RTK's
     /// line opens with the caster's name, which for its trap is the engine's "nothing", so it is the trap's name here.</item>
     /// <item>sleep (<c>sleep_trap.lua</c>): the sleep and the 1.3 next hit a Doze gives a player, for 38 s, graphic 2 each
     /// second. No protection stops it, and it takes the place of any sleep that is running.</item>
@@ -7293,7 +7296,7 @@ public sealed partial class Session
     //     cave mob-spawn traps; "Spots Ambushes on ground and marks them off as Steel daggers."
     //   * class 2 (Rogue)   — dog/spot_traps.lua       — reveals the rogue combat-trap family (dart/snare/
     //     repeating/flash/spear/poison/death/sleep).
-    // Neither reveals the cosmetic shiver echo (Session.TryMythicFallRoom), the tiger warp-traps, a bladestorm decoy,
+    // Neither reveals the cosmetic shiver echo (Session.TryMythicFallRoom), the tiger warp-traps, a Bladestorm trap,
     // Spy kit's three traps, Ranger's Pit trap or Geomancer's Good earth traps (RTK's rogue list names only the eight,
     // spotTraps.lua:20-27). A
     // non-warrior caster of either spell gets the rogue set (RTK only special-cases class 1).

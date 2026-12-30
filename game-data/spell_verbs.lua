@@ -4479,8 +4479,8 @@ end
 -- project owner's Insult ruling), whose graphic 34 is drawn again every 1.5 s while it holds (its while_cast); the spell's
 -- sound plays at the caster and its graphic over the target; then the mana goes and the caster reads "You cast <spell>."
 -- in the script's words ("Earths spite"). No wait. RTK's removal of the target's snare_trap duration is not
--- done here (Insult's kept departure): a Snare trap's armour stays under this one's (World.SnareTrapSlot). Row: mana 500, amount 35 (45), category
--- curses, stat armor, duration 425000, durationMax 637500.
+-- done here (Insult's kept departure): a Snare trap's armour stays under this one's (World.SnareTrapSlot). Row: mana 500,
+-- amount 35 (45), category curses, stat armor, duration 425000, durationMax 637500.
 local SOFTEN_WORDS = { soften_skin = "Soften skin", earths_spite = "Earths spite" }
 local SOFTEN_BEAT_ANIM, CREATURE_BEAT_MS = 34, 1500
 

@@ -1042,8 +1042,9 @@ public sealed partial class World
         // PvP map), leaving the trap where it is. Read on the stepper's own thread, before the lock.
         bool spySprings = !player.IsDead && Content.IsPvpMap(mapId);
         // Set Trap's eight kinds and Bladestorm the same (the project owner, 2026-12-29, "All seven, as RTK", "Poison, as the
-        // script says" and "Bladestorm"; each click's own block.state and canPK tests, NPCs/trap/rogue_traps/*.lua), and nothing for a player who is
-        // leaving or whose session a second login has replaced: the trap stays for the next one along.
+        // script says" and "Bladestorm"; each click's own block.state and canPK tests, NPCs/trap/rogue_traps/*.lua), and
+        // nothing for a player who is leaving or whose session a second login has replaced: the trap stays for the next one
+        // along.
         bool setTrapSprings = spySprings && !player.LeavingOrReplaced;
         lock (_lock)
         {
@@ -1364,8 +1365,10 @@ public sealed partial class World
             // client's last (docs/4.x/Protocol.md), so none plays. No boss test, as there.
             case "sleep": mob.SleepInTrap(now + SleepTrapMs, now, SleepTrapBeatAnim, CreatureBeatMs); break;
             // A creature's blind, as a Smoke screen's (the same day, "Both as RTK"; flash_trap.lua, Spells/NPCs/blind.lua): it
-            // forgets its target and stands still, and still hits whoever is beside it. Nothing on one already blind. 10 s,
-            // the figure the decision was made on, not RTK's creature timer's 15; no boss test, as there.
+            // forgets its target and stands still, and still hits whoever is beside it. Nothing on one already blind: that is
+            // the decision too, where RTK's trap starts the 10 s anew (blind.lua asks checkIfCast(blinds) of a player's or a
+            // creature's cast alone). 10 s, the figure the decision was made on, not RTK's creature timer's 15; no boss test,
+            // as there.
             case "flash":
                 ApplyMobStatus(mob, "blinds", FlashTrapMs, hold: false, blind: true, spellKey: FlashTrapKey);
                 break;
@@ -2996,8 +2999,8 @@ public sealed partial class World
     /// NPCs/trap/rogue_traps/Spy/toxic_spray.lua:77), whose calculateNetDamage (Mobs/mob.lua:149) then does not multiply; its
     /// poison dart trap sends the figure as it is (poison_dart_trap.lua, while_cast_1500). <paramref name="wakes"/> false is
     /// the tick that takes a creature to 1 vita: it ends no sleep and no bonus.</para>
-    /// <para><paramref name="swing"/>: the hit is a swing, a player's or any creature's blow at a creature (<see cref="ApplyMobOnMobHit"/>: a
-    /// pet's, or two creatures' at each other), which RTK works out in swingDamage.lua. On a
+    /// <para><paramref name="swing"/>: the hit is a swing, a player's or any creature's blow at a creature
+    /// (<see cref="ApplyMobOnMobHit"/>: a pet's, or two creatures' at each other), which RTK works out in swingDamage.lua. On a
     /// creature asleep in a Sleep trap a swing takes the trap's 1.3 twice: inside the floor as every hit does (:92), and
     /// again after it, rounded up, before the rear x2 (:143-145, <c>math.ceil(finalDamage * 1.3)</c>). Any other hit takes it
     /// once: magicDamage.lua:95, calculateDamage and calculateNetDamage have no line for the trap.</para></summary>

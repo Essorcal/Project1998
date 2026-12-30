@@ -21,7 +21,8 @@ namespace Tests;
 [Collection("world")]
 public sealed class SetTrapSettingTests
 {
-    /// <summary>Abandoned Castle, a PvP map that allows spells (Panjai, the other classes', does not) and no other class uses.</summary>
+    /// <summary>Abandoned Castle, a PvP map that allows spells (Panjai, the other classes', does not) and no
+    /// other class uses.</summary>
     private const ushort Pvp = 3050;
     private const uint Mana = 50_000;
     private const long SlackMs = 5_000;

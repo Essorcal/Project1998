@@ -5422,7 +5422,7 @@ hardcoded to match the Lua; the Rogue-side `spot_traps` already had a correct ex
 mana (100), used as-is. **The reveal is CLASS-BRANCHED, matching RTK's `seeSpotTraps`: base-class Warrior
 (`CharBasePathId == 1`) reveals hidden `ambush` tiles (RTK's `MobSpawnNpc` — see below); everyone else
 (Rogue's `spot_traps`) reveals the rogue combat-trap family (dart/snare/repeating/flash/spear/poison/death/
-sleep). Neither reveals the cosmetic `shiver` fall-echo, the tiger warp-traps, or a `bladestorm` decoy.**
+sleep). Neither reveals the cosmetic `shiver` fall-echo, the tiger warp-traps, or a `bladestorm` trap.**
 
 **Ambush traps (`Content.AmbushMapDef`/`AmbushBursts`, `World.FireAmbushLocked`/`RefillAmbushLocked`;
 `game-data/AmbushConfig.csv` + `AmbushBursts.csv`).** RTK's mythic caves populate via hidden `MobSpawnNpc`

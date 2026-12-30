@@ -590,8 +590,9 @@ public sealed class SpellContext
     /// <summary>Grab the item on the faced tile (coins -> purse, else -> pack; put back if the pack is full).</summary>
     public void filch()         => _s.LuaFilch();
     /// <summary>Place a hidden trap on the caster's own tile — resolves kind/level/mana from the spell (or the
-    /// typed answer for the set_trap dispatcher) and owns its own mana debit. False (with a notice) on a bad
-    /// answer or too-low level / not enough mana.</summary>
+    /// typed answer for the set_trap dispatcher) and owns its own mana debit. False, with a line, on a bad answer, a level too
+    /// low, that kind's wait still running (Flash, Poison, Death, Sleep) or too little mana; false in silence while the 10 s of
+    /// a Repeating dart run. A refusal costs nothing.</summary>
     public bool placeTrap()     => _s.LuaPlaceTrap(_sp, answer);
     /// <summary>Place a bladestorm trap on the caster's tile, auto-expiring in <paramref name="lifetimeMs"/> ms.</summary>
     public void placeBladestorm(double lifetimeMs) => _s.LuaPlaceBladestorm((int)lifetimeMs);
