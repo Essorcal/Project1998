@@ -398,6 +398,19 @@ public sealed partial class Session : QuestState.ISessionStore
     /// World's online-session registry for the duplicate-login guard. Only meaningful once _enteredWorld.</summary>
     internal string UserKey => CharacterStore.Key(_char.Name);
 
+    /// <summary>When this character's account was made, in unix seconds: <see cref="Accounts.CreatedUtc"/>, read once
+    /// at arrival. 0 for a session that never arrived.</summary>
+    private long _accountMade;
+
+    /// <summary>Who a death pile belongs to (<see cref="GroundItem.Looter"/>): this character, over any number of
+    /// logins. RTK locks a pile to <c>player.ID</c> (<c>rtklua/Accepted/player.lua:4195</c>), which is the character's
+    /// own id from its row (<c>rtk/src/map/intif.c:180</c>). Our <c>_char.Id</c> is a new one at each login, so a pile
+    /// locked to it was nobody's once its owner had logged out.
+    /// <para>The name alone, which marriages and mail go by, is not enough: a character can be deleted and another made
+    /// under the same name while the pile still lies there. The two accounts were made at different times, so the second
+    /// has another key.</para></summary>
+    internal string PileKey => $"{UserKey}@{_accountMade}";
+
     /// <summary>Force this session out because the same account just logged in elsewhere
     /// (<c>World.Online.Register</c> handed it to the new session's <c>HandleArrival</c>, live or departed).
     /// Writes our row FIRST, unconditionally, so the new session's upcoming <c>_store.Load</c> sees our latest

@@ -62,6 +62,22 @@ public static class Accounts
         catch { return false; }
     }
 
+    /// <summary>When the account was made, in unix seconds. Written once, by the first <see cref="SetPassword"/>; a new
+    /// password leaves it, and deleting the character takes the row away, so a later one of the same name has its own.
+    /// 0 when there is no row or it cannot be read.</summary>
+    public static long CreatedUtc(string username)
+    {
+        try
+        {
+            using var cn = Db.Open();
+            using var cmd = cn.CreateCommand();
+            cmd.CommandText = "SELECT created_utc FROM accounts WHERE username=$u LIMIT 1;";
+            cmd.Parameters.AddWithValue("$u", Auth.Key(username));
+            return cmd.ExecuteScalar() as long? ?? 0;   // null if no row OR created_utc is NULL
+        }
+        catch { return 0; }
+    }
+
     /// <summary>Create the account or set/replace its password hash (used by registration and TOFU).</summary>
     public static void SetPassword(string username, string passHash)
     {

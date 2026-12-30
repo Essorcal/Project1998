@@ -180,8 +180,8 @@ public sealed partial class Session
 
         do
         {
-            // Pass our id so someone else's death pile is passed over rather than pocketed (RTK canLoot).
-            var gi = _world.PickUp(_char.Map, _char.X, _char.Y, _char.Id, ownOnly: false, out bool locked);
+            // Pass our key so someone else's death pile is passed over rather than pocketed (RTK canLoot).
+            var gi = _world.PickUp(_char.Map, _char.X, _char.Y, PileKey, ownOnly: false, out bool locked);
             if (gi is null)
             {
                 if (locked) SendMiniText("That item does not belong to you.");   // RTK canLoot's own refusal
@@ -1682,7 +1682,8 @@ public sealed partial class Session
     /// stays with you — RTK's <c>if not item.droppable</c>. Every stack is LOOTER-LOCKED to the dead player for
     /// <see cref="DeathPileLockMs"/> (RTK's <c>groundItemsToCurse[i].looters = {player.ID}</c>), which is what
     /// makes F1 "Recover Death Pile" worth having: nobody else can take it, and the owner can pull it back from
-    /// two tiles off even with someone parked on top.
+    /// two tiles off even with someone parked on top. The lock names the character (<see cref="PileKey"/>), so it
+    /// is still theirs if they log out and in again within that time.
     /// <para>One deliberate narrowing: RTK curses every BL_ITEM already lying in the cell, so dying on top of a
     /// stranger's dropped loot silently reserves theirs too. Only what actually fell off this corpse is locked
     /// here.</para></summary>
@@ -1699,7 +1700,7 @@ public sealed partial class Session
             _world.DropItem(_char.Map, new GroundItem { Id = _world.AllocateItemId(), ItemId = def.Id,
                 X = _char.X, Y = _char.Y, Amount = it.Amount, Dura = it.Dura, Graphic = def.Icon, CustomName = it.CustomName,
                 Owner = it.Owner,   // a bound item stays bound through a death pile (survives the looter-lock expiring)
-                LooterId = _char.Id, LockedUntil = Environment.TickCount64 + DeathPileLockMs });
+                Looter = PileKey, LockedUntil = Environment.TickCount64 + DeathPileLockMs });
             dropped = true;
         }
         if (dropped) SendMiniText("Your items are ripped from your body.");
@@ -1718,7 +1719,7 @@ public sealed partial class Session
         ushort gfx = amt < 2 ? (ushort)22 : amt < 100 ? (ushort)73 : (ushort)72;
         _world.DropItem(_char.Map, new GroundItem { Id = _world.AllocateItemId(), ItemId = -1,
             X = _char.X, Y = _char.Y, Amount = (int)amt, Graphic = gfx,
-            LooterId = _char.Id, LockedUntil = Environment.TickCount64 + DeathPileLockMs });
+            Looter = PileKey, LockedUntil = Environment.TickCount64 + DeathPileLockMs });
         SendMiniText($"You dropped {amt:N0} coins.");
         MarkDirty();
     }
@@ -1742,7 +1743,7 @@ public sealed partial class Session
             if (tx < 0 || ty < 0 || tx >= _char.MapXs || ty >= _char.MapYs) break;
             while (true)
             {
-                var gi = _world.PickUp(_char.Map, tx, ty, _char.Id, ownOnly: true);
+                var gi = _world.PickUp(_char.Map, tx, ty, PileKey, ownOnly: true);
                 if (gi is null) break;                                  // nothing of ours left on this tile
                 if (gi.ItemId < 0) { _char.Coins += (uint)gi.Amount; SendStats(); taken++; continue; }
                 var def = Content.ItemById(gi.ItemId);
@@ -1769,7 +1770,7 @@ public sealed partial class Session
         int dx = _facing switch { 1 => 1, 3 => -1, _ => 0 };
         int dy = _facing switch { 0 => -1, 2 => 1, _ => 0 };
         foreach (var gi in _world.ItemsOn(_char.Map))
-            if (gi.BelongsTo(_char.Id))
+            if (gi.BelongsTo(PileKey))
                 for (int step = 0; step <= 2; step++)
                     if (gi.X == _char.X + dx * step && gi.Y == _char.Y + dy * step) return true;
         return false;

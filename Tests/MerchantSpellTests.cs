@@ -229,7 +229,7 @@ public sealed class MerchantSpellTests
         try
         {
             Lay(PilferRefuseMap, CX + 1, CY, acorn.Id, 3);
-            Lay(PilferRefuseMap, CX + 2, CY, acorn.Id, 4, looter: 999_999);
+            Lay(PilferRefuseMap, CX + 2, CY, acorn.Id, 4, looter: "somebody else");
             caster.Receive(SpellCastSupport.CastFrame(0));
             poor.Receive(SpellCastSupport.CastFrame(0));
             int floor = _fx.World.ItemsOn(PilferRefuseMap).Count(g => g.Y == CY);
@@ -1565,14 +1565,14 @@ public sealed class MerchantSpellTests
 
     /// <summary>A floor item at (<paramref name="x"/>, <paramref name="y"/>): <paramref name="itemId"/> -1 is coins.</summary>
     private void Lay(ushort map, int x, int y, int itemId, int amount, ushort dura = 0, string name = "", string owner = "",
-                     uint looter = 0)
+                     string looter = "")
     {
         ushort graphic = itemId < 0 ? (ushort)0 : Content.ItemById(itemId)!.Icon;
         _fx.World.DropItem(map, new GroundItem
         {
             Id = _fx.World.AllocateItemId(), ItemId = itemId, X = (ushort)x, Y = (ushort)y, Amount = amount, Dura = dura,
-            Graphic = graphic, CustomName = name, Owner = owner, LooterId = looter,
-            LockedUntil = looter == 0 ? 0 : Environment.TickCount64 + 300_000,
+            Graphic = graphic, CustomName = name, Owner = owner, Looter = looter,
+            LockedUntil = looter.Length == 0 ? 0 : Environment.TickCount64 + 300_000,
         });
     }
 
