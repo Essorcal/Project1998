@@ -2436,7 +2436,7 @@ public sealed partial class Session
                                 bool skipLast = false)
     {
         using var _ = EnterState();   // #29: cross-thread entry into this session's state
-        if (durMs <= 0 || IsDead) return;
+        if (durMs <= 0 || IsDead || _leaving || IsReplaced) return;   // one who has gone keeps what they left with
         _poisonPerTick = perTick > 0
             ? perTick
             : Math.Max(1, (int)Math.Round(dps * (World.PoisonTickMs / 1000.0)));
@@ -2451,6 +2451,7 @@ public sealed partial class Session
         _poisonNoLine   = !tickLine;
         _poisonSkipsLast = skipLast;
         ReceiveCurse("", 0, durMs, key, name, "venoms");   // the exclusivity slot + the profile duration line
+        MarkDirty();   // it goes on after a relog (CaptureHeld)
         if (!string.IsNullOrEmpty(openLine)) SendMiniText(openLine);
     }
 
@@ -2464,6 +2465,7 @@ public sealed partial class Session
         string end = _poisonEndLine;
         _poisonLineEven = false; _poisonEndLine = PoisonEndText;
         BuffRemoveAll(b => b.Category == "venoms");
+        MarkDirty();   // cured or run out: an older row must not bring it back after a crash
         if (was) { if (end.Length > 0) SendMiniText(end); SendStats(); }
     }
 
@@ -2498,14 +2500,16 @@ public sealed partial class Session
     /// due, so a venom of 160 s ticks 106 times and not 95 or 96, and Toxic spray's 40 s ticks 39 times and not 30
     /// (<see cref="Cadence.NextDue"/>, #446: at most one tick a call, and a whole gap from now after a stall). RTK's player
     /// timers re-arm the same way (<c>rtk/src/map/pc.c:192-195</c>). A gap drawn from a band runs from the beat that fired
-    /// this tick, as before.</para></summary>
+    /// this tick, as before.</para>
+    /// <para><b>Over a relog</b> the poison goes on for the time it had left at the logout (<see cref="CaptureHeld"/>). Only a
+    /// player on a map is ticked, so no beat lands before the arrival has put them on one.</para></summary>
     /// <param name="clock">A test's own reading of the clock; null, as the heartbeat calls it, reads
     /// <c>Environment.TickCount64</c> once the monitor is held.</param>
     internal void TickPoison(long? clock = null)
     {
         if (Volatile.Read(ref _poisonUntil) == 0) return;   // the common case: no monitor entered at all
         using var _ = EnterState();   // #29: cross-thread entry into this session's state
-        if (_poisonUntil == 0) return;
+        if (_poisonUntil == 0 || _leaving || IsReplaced) return;   // none on one who has gone: what is left stands (CaptureHeld)
         long now = clock ?? Environment.TickCount64;
         if (now >= _poisonUntil) { CurePoison(); return; }
         if (IsDead) { CurePoison(); return; }

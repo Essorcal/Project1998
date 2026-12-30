@@ -72,8 +72,8 @@ public sealed class DozeRelogTests
         finally { _fx.World.LeaveMap(back.S, Arena); }
     });
 
-    /// <summary>The hold ends at its own time after the relog, and the slot and the bonus with it. One whose time was up at the logout,
-    /// and one woken before it, are not in the row and hold nobody.</summary>
+    /// <summary>The hold ends at its own time after the relog, and the slot and the bonus with it. One whose time was up at the
+    /// logout, and one woken before it, are not in the row and hold nobody.</summary>
     [Fact]
     public void ItEndsAtItsTimeAndOneThatIsOverDoesNotComeBack()
     {
@@ -102,8 +102,8 @@ public sealed class DozeRelogTests
             });
     }
 
-    /// <summary>No relog makes it longer: the next login's kick of the parked session, ten minutes later, writes what the logout wrote,
-    /// and a second login while the first is on carries what is left then. Red with the capture counting from now for a session that
+    /// <summary>No relog makes it longer: the next login's kick of the parked session, ten minutes later, writes what the logout
+    /// wrote, and a second login while the first is on carries what is left then. Red with the capture counting from now for a session that
     /// has ended.</summary>
     [Theory]
     [InlineData(true)]
@@ -145,8 +145,8 @@ public sealed class DozeRelogTests
         Assert.Empty(v.Out.Frames);
     });
 
-    /// <summary>Not a Sleep trap's sleep: its slot comes back by the clock, as it did, and it holds nobody after a relog. RTK's does not
-    /// either (its <c>recast</c> is looked up by the spell's name, <c>sleep_trap</c>, and its table has another). Red with
+    /// <summary>Not a Sleep trap's sleep: its slot comes back by the clock, as it did, and it holds nobody after a relog. RTK's does
+    /// not either (its <c>recast</c> is looked up by the spell's name, <c>sleep_trap</c>, and its table has another). Red with
     /// <c>DozeSlot</c> taking any sleep.</summary>
     [Fact]
     public void ASleepTrapsSleepIsNotHeldOver()
@@ -174,7 +174,11 @@ public sealed class DozeRelogTests
         v.S.WithState(() => v.S.FlushNow());
         Assert.InRange(Row(_fx, v.C.Name).StatusFlags["held.doze.left"], 1, TenMinutes);
 
-        EditRow(_fx, v.C.Name, e => { foreach (string k in e.StatusFlags.Keys.Where(k => k.StartsWith("held.")).ToList()) e.StatusFlags.Remove(k); });
+        EditRow(_fx, v.C.Name, e =>
+        {
+            foreach (string k in e.StatusFlags.Keys.Where(k => k.StartsWith("held.", StringComparison.Ordinal)).ToList())
+                e.StatusFlags.Remove(k);
+        });
         var old = Load(_fx, v.C.Name);
         Assert.Equal((false, "doze_mage"), (old.S.Asleep, Slot(old.S, Mob.SleepSlot).Key));
 

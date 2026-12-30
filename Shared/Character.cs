@@ -294,7 +294,7 @@ public sealed class Character
 /// back free duration after every crash restart.
 ///
 /// Spell waits are the exception and are not kept here: Character.SpellWaits stores each as time left. So is what was left of a
-/// Doze, whose clock stops at the logout as well (the project owner, "as RTK"): its slot is in Buffs like
+/// poison and of a Doze, whose clock stops at the logout as well (the project owner, "as RTK"): their slots are in Buffs like
 /// any other, and StatusFlags holds the rest under names that start with "held." (Server/Session.TimedEffects.cs).
 ///
 /// Mirrors the session's live fields (Server/Session.Spells.cs, Session.Items.cs), which stay on
@@ -308,7 +308,7 @@ public sealed class TimedEffects
 
     /// <summary>Ward-style presence markers with no stat delta (item_verbs "ward"/"hardenbody"):
     /// key -> absolute unix-ms expiry. A key that starts with "held." is no flag: it is a small number, such as the milliseconds
-    /// a Doze had left, which any reader that takes it for an expiry drops as long past.</summary>
+    /// a poison had left, which any reader that takes it for an expiry drops as long past.</summary>
     public Dictionary<string, long> StatusFlags = new();
 
     // Rage / fury tier (player.rage): a whole-swing multiplier. CrRageTier is Chung Ryong's Rage's climb
