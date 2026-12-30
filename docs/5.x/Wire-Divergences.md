@@ -483,11 +483,11 @@ Magic also flipped Weather/Wisdom/Sound. Fix: `SendOptions()` early-returns for 
 own radio state client-side, so sending nothing keeps server and client in phase. If 5.33's real seed
 opcode/format is found later, seed through that instead.
 
-**Likely tie-in to spell FX.** "Believe in magic" (`0x05`) and "Hear sounds" (`0x0D`) are CLIENT-side
-render gates — the client decides whether to draw the `0x29` effect / play the cast sound based on
-those radios, regardless of what the server sends. The intermingling made it impossible to reliably
-leave Magic/Sound ON, which plausibly explains "no spell animations or sounds." Re-test spell FX with
-those two boxes ON after this fix before assuming a separate `0x29`/sound divergence.
+**Likely tie-in to spell FX.** The server tests "Believe in magic" (`0x05`), for 5.33 too: with its bit off
+that viewer is sent no spell `0x29` and no cast sound (`Session.WantsMagicFx`). It never tests "Hear sounds"
+(`0x0D`). 5.33 gets no seed, so after a relog its Magic radio can disagree with the server's bit (see
+`@setting`). Whether 5.33 also tests either box is not known. Re-test spell FX with both boxes and the
+server's Magic bit ON before assuming a separate `0x29`/sound divergence.
 
 ---
 
