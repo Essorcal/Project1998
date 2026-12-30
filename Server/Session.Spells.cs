@@ -2579,8 +2579,15 @@ public sealed partial class Session
         string arg = text.Trim();
         // "@doze off" / "@doze 0" wakes you now. Needed, not a nicety: the only other way out is taking a
         // hit, so dozing yourself in an empty room would otherwise mean sitting out the whole timer. Chat
-        // isn't gated by the hold, so the command still reaches the server while you're under it.
-        if (arg is "off" or "0" or "wake") { WakeUp(byDamage: false); SendLog("Awake."); return; }
+        // isn't gated by the hold, so the command still reaches the server while you're under it. The harder next hit a
+        // real Doze armed ends with the sleep, as at its own time (WakeUp leaves it: a real hit reads it after waking).
+        if (arg is "off" or "0" or "wake")
+        {
+            WakeUp(byDamage: false);
+            _dmgAmp = 0; _dmgAmpUntil = 0;
+            SendLog("Awake.");
+            return;
+        }
         int secs = int.TryParse(arg, out var n) && n > 0 ? Math.Min(n, 300) : 10;
         // Borrow the real spell's row so the audition uses the same animation and cadence the cast would.
         var sp = Content.FindSpell("doze_mage");

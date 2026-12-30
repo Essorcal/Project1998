@@ -28,6 +28,8 @@ public sealed class SleepBonusEndsWithTheSleepTests
     private static readonly FieldInfo NextActionTick = Private("_nextActionTick"), ActionCount = Private("_actionCount"),
         Amp = Private("_dmgAmp"), AmpUntil = Private("_dmgAmpUntil"), SleepUntil = Private("_sleepUntil"),
         NextPoison = Private("_poisonNextTick"), PerTick = Private("_poisonPerTick"), FoeUntil = Private("_pvpFoeUntil");
+    private static readonly MethodInfo DozeCommand =
+        typeof(Session).GetMethod("DozeSelfCmd", BindingFlags.Instance | BindingFlags.NonPublic)!;
     private static FieldInfo Private(string name) =>
         typeof(Session).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!;
 
@@ -268,6 +270,21 @@ public sealed class SleepBonusEndsWithTheSleepTests
         Poison(v.S, caster.S.PlayerId);
         Assert.Equal(Vita - Figure, TickAt(v, Vita).Hp);
         Assert.Equal(432, Hit(v, () => v.S.ReceiveMobSpell(Raw, Creature(), "Ice ray")));
+    });
+
+    /// <summary><c>@doze off</c>, "0" and "wake" end a real Doze and its harder next hit together. Red with the command leaving
+    /// the bonus: the hit lands 432.</summary>
+    [Theory]
+    [InlineData("off")]
+    [InlineData("0")]
+    [InlineData("wake")]
+    public void TheWakeCommandEndsTheBonusToo(string word) => Dozed("doze_mage", (_, v) =>
+    {
+        v.Out.Clear();
+        v.S.WithState(() => DozeCommand.Invoke(v.S, new object[] { word }));
+        Assert.Equal((false, 0.0), (v.S.Asleep, Read<double>(v.S, Amp)));
+        Assert.Contains("You wake up.", SpellCastSupport.MiniTexts(v.Out));
+        Assert.Equal(Raw, Hit(v, () => v.S.ReceiveMobSpell(Raw, Creature(), "Ice ray")));
     });
 
     // ===== a player under a real hit =====================================================================
