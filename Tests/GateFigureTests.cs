@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Reflection;
 using System.Text;
 using Protocol.Tk495;
@@ -117,6 +118,39 @@ public sealed class GateFigureTests
             Assert.False(listed);
         }
         finally { LeaveAll(); }
+    }
+
+    /// <summary>An old-roster sweep reaches the traveller at any point of the move: before each frame they are sent, one
+    /// run a frame. A friend who went ahead is on their screen and in their list at the end, one who stayed is on neither.
+    /// Red with the drawn list forgotten ahead of the 0x15, at the frames up to it: the friend was drawn, wiped by the 0x15
+    /// and never drawn again.</summary>
+    [Fact]
+    public void ATravellerSweptAtAnyPointOfTheMoveSeesWhoIsThereAndNobodyElse()
+    {
+        var wrong = new List<string>();
+        int frames = 0;
+        for (int at = 0, sent = int.MaxValue; at < sent; at++)
+        {
+            var (ahead, _, _) = Player(From, X + 1, Y);
+            var (stayed, _, _) = Player(From, X + 2, Y);
+            var (v, _, _) = Player(From, X, Y);
+            try
+            {
+                var roster = _fx.World.View(v, From).peers;
+                Move(ahead, To, X + 1, Y);
+                int n = 0;
+                var sees = Tap(v, _ => { if (n++ == at) v.SyncPeers(roster); });
+                Move(v, To, X, Y);
+                frames = sent = n;
+
+                var screen = OnScreen(sees);
+                var got = (screen.Contains(ahead.PlayerId), Drawn(v, ahead), screen.Contains(stayed.PlayerId), Drawn(v, stayed));
+                if (got != (true, true, false, false)) wrong.Add($"before frame {at}: {got}");
+            }
+            finally { LeaveAll(); }
+        }
+        Assert.True(frames > 4, $"the move sent {frames} frames");
+        Assert.Empty(wrong);
     }
 
     /// <summary>A refusal made while the viewer was still elsewhere, overtaken by their arrival beside the subject: the
@@ -252,6 +286,49 @@ public sealed class GateFigureTests
         Assert.True(thrown is null, $"the change threw: {thrown}");
     }
 
+    /// <summary>What <paramref name="s"/>'s client is sent from here on, with <paramref name="before"/> run ahead of each
+    /// frame.</summary>
+    internal static RecordingOutbound Tap(Session s, Action<byte[]> before)
+    {
+        var tap = new TapOutbound(before);
+        Out.SetValue(s, tap);
+        return tap.Rec;
+    }
+
+    private sealed class TapOutbound(Action<byte[]> before) : IOutbound
+    {
+        public readonly RecordingOutbound Rec = new();
+        public string Remote => Rec.Remote;
+        public int Capacity => int.MaxValue;
+        public int QueueDepth => 0;
+        public bool Send(byte[] frame) { before(frame); return Rec.Send(frame); }
+        public void Close() => Rec.Close();
+    }
+
+    /// <summary>Who and what the client that was sent <paramref name="sees"/> has standing or lying on its map: a 0x33 or a
+    /// 0x07 puts one there, a 0x0E takes it off and a 0x15 wipes them all.</summary>
+    internal static HashSet<uint> OnScreen(RecordingOutbound sees)
+    {
+        var there = new HashSet<uint>();
+        foreach (var frame in sees.Frames)
+        {
+            if (!TkPacket.TryParse(frame, out var pkt, out _)) continue;
+            var b = TkCrypt.Crypt(pkt.Body, pkt.Increment, TkCrypt.LoginKey);
+            switch (pkt.Opcode)
+            {
+                case ServerOp.MapInfo: there.Clear(); break;
+                case ServerOp.PlayerLook: there.Add(BinaryPrimitives.ReadUInt32BigEndian(b.AsSpan(5))); break;
+                case ServerOp.CreatureList:
+                    for (int i = 0; i < BinaryPrimitives.ReadUInt16BigEndian(b); i++) there.Add(BinaryPrimitives.ReadUInt32BigEndian(b.AsSpan(6 + i * 12)));
+                    break;
+                case ServerOp.Despawn:
+                    for (int i = 0; i < b[0]; i++) there.Remove(BinaryPrimitives.ReadUInt32BigEndian(b.AsSpan(1 + i * 4)));
+                    break;
+            }
+        }
+        return there;
+    }
+
     private static List<string> About(RecordingOutbound sees, Session who) => LogoutFigureTests.About(sees, who);
 
     private static bool Drawn(Session viewer, Session who) =>
@@ -286,5 +363,6 @@ public sealed class GateFigureTests
             _fx.World.LeaveMap(s, c.Map);
             _fx.World.Online.Unregister(s.UserKey, s);
         }
+        _in.Clear();
     }
 }

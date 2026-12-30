@@ -1471,7 +1471,6 @@ public sealed partial class Session
             _shopReply = null;   // and a spell's item list (Engrave's) with it; an NPC shop's or bank's window stays
         _pickListReply = null;
         _worldMapPending = false;   // any open world-map screen is meaningless once we've already warped
-        ForgetShownMobs();   // new map -> the client wiped every foreign entity; re-stream from scratch
 
         _char.Map = mapId;
         _char.MapXs = xs;
@@ -1485,6 +1484,10 @@ public sealed partial class Session
         MarkDirty();   // map + position, same reasoning as HandleWalk
 
         SendMapInfo(mapId, xs, ys, mapName, 232, _gameInc++);   // 0x15 (light arg ignored; uses LightValue)
+        // The client has just wiped every foreign entity, so forget them: re-stream from scratch. After the 0x15, never
+        // before it: a heartbeat sweep still on the old map's roster can draw someone who is here already, and one drawn
+        // and listed ahead of the wipe is taken for drawn below and stays unseen.
+        ForgetShownMobs();
         SendXy();                                                // 0x04 coords + camera anchor
         SendSelfLook();                                          // 0x33 draw self on the new map
         PrimeViewport("warp");                                   // 0x06 fill the window before the client asks

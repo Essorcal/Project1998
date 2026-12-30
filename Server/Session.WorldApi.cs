@@ -1088,7 +1088,7 @@ public sealed partial class Session
         return false;
     }
 
-    /// <summary>Reset the drawn-mob set (before a full 0x15 map rebuild, which drops all foreign entities
+    /// <summary>Reset the drawn-mob set (after a full 0x15 map rebuild, which drops all foreign entities
     /// client-side). The next SyncMobs/SyncPeers then re-streams everything currently in view.
     ///
     /// <para><c>_trapMarkers</c> goes with them: a revealed trap is a marker on THIS map, and the client just
