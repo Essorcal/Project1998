@@ -117,7 +117,7 @@ public sealed class WakeEndsOnlyTheSleepTests
         }
     }
 
-    public enum OtherHold { ParalysisBefore, ParalysisAfter, LongerParalysis, Slow, Barrier, ViperProc, SnareTrap }
+    public enum OtherHold { ParalysisBefore, ParalysisAfter, LongerParalysis, Slow, Barrier, ViperProc }
 
     /// <summary>Spring a real trap of <paramref name="kind"/> under the creature: the trap goes on the tile east of it
     /// and the committed step onto it springs it (<c>World.TriggerTrapLocked</c>).</summary>
@@ -146,7 +146,6 @@ public sealed class WakeEndsOnlyTheSleepTests
     [InlineData(OtherHold.Slow)]
     [InlineData(OtherHold.Barrier)]
     [InlineData(OtherHold.ViperProc)]
-    [InlineData(OtherHold.SnareTrap)]
     public void AnotherHoldOutlivesTheWakingHit(OtherHold other)
     {
         var mob = AddMob(HoldMap, "", hp: 1_000_000);
@@ -172,9 +171,6 @@ public sealed class WakeEndsOnlyTheSleepTests
                     case OtherHold.ViperProc:
                         Assert.True(_fx.World.HoldMob(mob, 60_000));   // refuses a creature already held, so it goes first
                         otherEnd = mob.FrozenUntil; break;
-                    case OtherHold.SnareTrap:
-                        SpringTrap(HoldMap, mob, "snare");             // a held creature does not step, so it goes first
-                        otherEnd = mob.FrozenUntil; break;
                 }
             }
             if (other != OtherHold.ParalysisAfter) LayOther();
@@ -188,7 +184,7 @@ public sealed class WakeEndsOnlyTheSleepTests
                         $"after the hit asleep {after.Asleep}, held to {(after.Frozen == 0 ? "0" : $"{after.Frozen - after.Now} ms")} " +
                         $"(wanted {otherEnd - after.Now} ms)");
         }
-        finally { Remove(HoldMap, mob); if (other == OtherHold.SnareTrap) ClearTraps(HoldMap); }
+        finally { Remove(HoldMap, mob); }
     }
 
     /// <summary>Item 3. The waking hit stops the sleep's repeating graphic and no other: a venom on the same creature,

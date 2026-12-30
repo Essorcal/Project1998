@@ -1260,7 +1260,7 @@ public sealed partial class World
     internal static int SetTrapStrike(string kind) => TrapDamage.GetValueOrDefault(kind);
     internal static int SetTrapStrikeAnim(string kind) => kind == "death" ? 44 : 12;
 
-    // Set Trap's other four on a player, from their RTK scripts (NPCs/trap/rogue_traps/, Spells/NPCs/blind.lua:3).
+    // Set Trap's other four, from their RTK scripts (NPCs/trap/rogue_traps/, Spells/NPCs/blind.lua:3).
     internal const string SnareTrapKey = "snare_trap", SleepTrapKey = Mob.SleepTrapKey, FlashTrapKey = "blind";
     /// <summary>The slot a Snare trap's armour takes. RTK's <c>snares</c> table (Spells/spellTables.lua:287) is one of its
     /// own, not <c>curses</c>: a Vex or a Pestilence still lands over a Snare (their scripts ask <c>checkIfCast(curses)</c>
@@ -1292,9 +1292,8 @@ public sealed partial class World
 
     // Caller holds _lock (called mid-movement-loop, mob has just stepped onto the trap's tile). Damage
     // kinds are queued for World.Tick's deferred pass (needs Session-facing broadcasts, which mustn't run
-    // under the lock); status kinds (snare/flash — simplified to the same "can't act" mechanic as
-    // a cast Debuff, since this server has no separate armor-debuff/blind stat), sleep and poison (a real DOT,
-    // ticked every 1500ms by the poison check above) mutate the mob directly since that's lock-only state.
+    // under the lock); snare, flash, sleep and poison (a real DOT, ticked every 1500ms by the poison check above) write
+    // the creature's own statuses here, since that's lock-only state.
     private void TriggerTrapLocked(ushort mapId, Mob mob, Trap trap, List<(ushort map, Mob mob, int dmg, uint ownerId)> damageQueue)
     {
         Debug.Assert(Monitor.IsEntered(_lock));
@@ -1315,13 +1314,27 @@ public sealed partial class World
             case "dart" or "repeating" or "spear" or "death":
                 damageQueue.Add((mapId, mob, TrapDamage[trap.Kind], trap.OwnerId));
                 break;
-            case "snare": mob.Hold(now + 75000); break;      // RTK: armor+20 debuff, simplified to a hold
+            // Armour 20 worse and nothing else: a snared creature walks, chases and hits as before (the project owner,
+            // 2026-12-29, "Both as RTK"; snare_trap.lua:20-28, :35-62). Nothing on one already snared or cursed (:21, :38), a
+            // boss snared as any other, and the trap is used up either way. 75 s is the figure the decision was made on, not RTK's
+            // creature timer's 112.5. Its script's while_cast would draw graphic 34 on each beat; RTK's engine never runs
+            // it (it looks the duration's name up and the table is named SnareTrapNpc), and none is drawn.
+            case "snare":
+                if (MobHasStatus(mob, "curses") || MobHasStatus(mob, "minorcurses")
+                    || !ApplyMobCurse(mob, SnareTrapSlot, "armor", SnareTrapArmor, SnareTrapMs, SnareTrapKey)) break;
+                _deferredFx.Add((mapId, mob.Id, mob.X, mob.Y, SnareTrapAnim, 0));
+                break;
             // A sleep like a cast one (the project owner, 2026-12-29, "As RTK"): RTK NPCs/trap/rogue_traps/sleep_trap.lua
             // sets sleep = 1.3 (:38), draws graphic 2 on each beat (:45) and ends on the first damage (:48-50). The first
             // graphic comes a beat after the spring, as there: its cast draws none. Its sound 739 is past the 4.95
             // client's last (docs/4.x/Protocol.md), so none plays. No boss test, as there.
             case "sleep": mob.SleepInTrap(now + SleepTrapMs, now, SleepTrapBeatAnim, CreatureBeatMs); break;
-            case "flash": mob.Hold(now + 10000); break;       // RTK: blind.cast, simplified to a hold
+            // A creature's blind, as a Smoke screen's (the same day, "Both as RTK"; flash_trap.lua, Spells/NPCs/blind.lua): it
+            // forgets its target and stands still, and still hits whoever is beside it. Nothing on one already blind. 10 s,
+            // the figure the decision was made on, not RTK's creature timer's 15; no boss test, as there.
+            case "flash":
+                ApplyMobStatus(mob, "blinds", FlashTrapMs, hold: false, blind: true, spellKey: FlashTrapKey);
+                break;
             case "poison":
                 // A creature with any poison running, another dart's included, keeps it whole; the trap is used up all the
                 // same and nothing is drawn. RTK's click takes the trap away first and only then asks checkIfCast(venoms)
