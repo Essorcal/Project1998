@@ -62,14 +62,14 @@ public sealed class DispellFormTests
 
     // ===== a won Dispell ends the form ==========================================================================
 
-    /// <summary>Each kind of form, the look its cast puts on, and what its end plays (the project's own exit sound 411,
-    /// Marketer guise's 410, nothing for Chongun uniform and Elemental mastery, a disguise's graphic 16).</summary>
+    /// <summary>Each kind of form, the look its cast puts on, and what its end plays (nothing, but for Marketer
+    /// guise's 410 and a disguise's graphic 16).</summary>
     private static readonly (string Key, string Worn, string End)[] Forms =
     {
-        ("beast_mage",        "creature 29 0",  "sound 411"),
-        ("gangrel_rogue",     "creature 23 0",  "sound 411"),
-        ("dagger_uniform",    "creature 102 0", "sound 411"),
-        ("wilderness_guise",  "creature 23 0",  "sound 411"),
+        ("beast_mage",        "creature 29 0",  ""),
+        ("gangrel_rogue",     "creature 23 0",  ""),
+        ("dagger_uniform",    "creature 102 0", ""),
+        ("wilderness_guise",  "creature 23 0",  ""),
         ("marketer_guise",    "creature 52 7",  "sound 410"),
         ("chongun_uniform",   "creature 37 7",  ""),
         ("elemental_mastery", "creature 519 7", ""),
@@ -127,6 +127,57 @@ public sealed class DispellFormTests
         finally { Leave(EndMap, v, watcher); _fx.World.DespawnMob(EndMap, mob); }
     }
 
+    /// <summary>Every form of <c>game-data/Morphs.csv</c>, by each way a form ends: nobody hears a sound or sees a graphic, but
+    /// for Marketer guise's 410. Those are the forms' own scripts: none of the other uncasts plays anything
+    /// (<c>rtklua/Accepted/Spells/mage/beast.lua:37-42</c>, <c>mage/gangrel.lua</c>, <c>rogue/beast.lua</c>, <c>feral.lua</c>,
+    /// <c>gangrel.lua</c>, <c>rodent.lua</c>, <c>dagger_uniform.lua</c>, <c>Subpaths/Druid/druids_rodent.lua</c>,
+    /// <c>Chongun/chongun_uniform.lua</c>, <c>Geomancer/elemental_mastery.lua</c>; <c>Barbarian/wilderness_guise.lua</c> has
+    /// none), and Marketer guise's plays 410 (<c>Merchant/marketer_guise.lua</c>). The project owner, 2026-12-29, "as RTK".
+    /// Red with sound 411 back in <c>Session.RevertMorph</c>, for every form but those three.</summary>
+    [Theory]
+    [InlineData("time")]
+    [InlineData("a cast that ends it")]
+    [InlineData("a won Dispell")]
+    [InlineData("@dispel")]
+    [InlineData("death")]
+    public void EveryFormEndsAsItsScriptDoes(string how)
+    {
+        var keys = File.ReadLines(Path.Combine(RepoPaths.Root(), "game-data", "Morphs.csv")).Skip(1)
+            .Select(l => l.Split(',')[0]).Where(k => k.Length > 0).ToList();
+        Assert.True(keys.Count >= 29, $"{keys.Count} forms");
+        var (watcher, wOut, _) = Player(EndMap, CX - 2, CY);
+        try
+        {
+            foreach (string key in keys)
+            {
+                var (v, vOut, vc) = Player(EndMap, CX, CY);
+                try
+                {
+                    Wear(v, key);
+                    if (how == "time") End(v, how, EndMap, () => { wOut.Clear(); vOut.Clear(); });
+                    else
+                    {
+                        wOut.Clear(); vOut.Clear();
+                        if (how == "a won Dispell") v.ReceiveFlush(endHolds: true);
+                        else v.WithState(() =>
+                        {
+                            if (how == "@dispel") v.DispelSelf();
+                            else if (how == "death") { vc.Hp = 0; DieMethod.Invoke(v, null); }
+                            else Assert.True(v.LuaEndMorph());
+                        });
+                    }
+                    Assert.False(v.IsMorphed);
+                    var want = key == "marketer_guise" ? new[] { "sound 410" } : Array.Empty<string>();
+                    foreach (var to in new[] { wOut, vOut })
+                        Assert.Equal((key, string.Join(" ", want)), (key, string.Join(" ", Trail(to, v).Where(t =>
+                            t.StartsWith("sound", StringComparison.Ordinal) || t.StartsWith("graphic", StringComparison.Ordinal)))));
+                }
+                finally { Leave(EndMap, v); }
+            }
+        }
+        finally { Leave(EndMap, watcher); }
+    }
+
     /// <summary>Costume at a player (a copied look, not a creature's form) still ends, by all three casts and at its time:
     /// the real look, then graphic 16. Green on 800835e; red with that run left out of the flush.</summary>
     [Theory]
@@ -182,8 +233,8 @@ public sealed class DispellFormTests
             End(v, how, EndMap, () => { wOut.Clear(); vOut.Clear(); });
 
             Assert.Equal((false, false), (v.IsMorphed, HasRun(v)));
-            Assert.Equal(new[] { "gone", "creature 29 0", "graphic 16", "sound 411", "gone", real }, Trail(wOut, v));
-            Assert.Equal(new[] { "creature 29 0", "graphic 16", "sound 411", real }, Trail(vOut, v));
+            Assert.Equal(new[] { "gone", "creature 29 0", "graphic 16", "gone", real }, Trail(wOut, v));
+            Assert.Equal(new[] { "creature 29 0", "graphic 16", real }, Trail(vOut, v));
         }
         finally { Leave(EndMap, v, watcher, model); }
     }
@@ -293,9 +344,9 @@ public sealed class DispellFormTests
             {
                 ("logout", _) => new[] { "gone" },
                 ("part-way" or "second login", _) => Array.Empty<string>(),
-                (_, "form") => new[] { "sound 411", "gone", real },
+                (_, "form") => new[] { "gone", real },
                 (_, "copied") => new[] { real, "graphic 16" },
-                (_, "both") => new[] { "gone", "creature 29 0", "graphic 16", "sound 411", "gone", real },
+                (_, "both") => new[] { "gone", "creature 29 0", "graphic 16", "gone", real },
                 _ => new[] { "gone", "creature 29 0", "graphic 16" },
             };
             Assert.Equal(atTheLapse, Trail(wOut, v));
@@ -434,7 +485,7 @@ public sealed class DispellFormTests
             Assert.True(vc.Mounted);
             string riding = Real(v);
             Assert.StartsWith("human 0,3,", riding);
-            Assert.Equal(form ? new[] { "sound 411", "gone", riding } : Array.Empty<string>(), Trail(wOut, v));
+            Assert.Equal(form ? new[] { "gone", riding } : Array.Empty<string>(), Trail(wOut, v));
         }
         finally { Leave(MountMap, v, watcher); }
     }
@@ -465,7 +516,7 @@ public sealed class DispellFormTests
         finally { Leave(StealthMap, v, watcher); }
     }
 
-    /// <summary>Death and <c>@dispel</c> end an ordinary form as they did: exit sound 411, the creature taken off, and the
+    /// <summary>Death and <c>@dispel</c> end an ordinary form as they did: the creature taken off, and the
     /// wearer drawn (as a ghost after a death). Green before and after.</summary>
     [Theory]
     [InlineData("death")]
@@ -485,7 +536,7 @@ public sealed class DispellFormTests
                 DieMethod.Invoke(v, null);
             });
             Assert.False(v.IsMorphed);
-            Assert.Equal(new[] { "sound 411", "gone" }, Trail(wOut, v).Take(2));
+            Assert.Equal("gone", Trail(wOut, v)[0]);
             Assert.StartsWith(how == "dispel" ? "human 0,0," : "human 0,1,", LastLook(wOut, v));
         }
         finally { Leave(ClearMap, v, watcher); }
@@ -494,7 +545,7 @@ public sealed class DispellFormTests
     /// <summary>What a watcher and the wearer are sent, frame for frame, when death or <c>@dispel</c> clears a creature's form
     /// (Beast), a copied look (Costume at a player), a Costume run with no look (at an NPC), two of them at once, or none. With
     /// a form over a copied look nobody is sent the copied player's look: it ends first, under the creature, then the form, and
-    /// each still plays its own end (graphic 16, sound 411). RTK has no order of its own: its death runs the uncasts in
+    /// the copied look still plays its own end (graphic 16). RTK has no order of its own: its death runs the uncasts in
     /// timer-slot order (<c>rtk/src/map/pc.c:2639</c>). The rows with a form and a copied look are red with the form ended
     /// first; the others are green either way.</summary>
     [Theory]
@@ -549,13 +600,13 @@ public sealed class DispellFormTests
     /// <summary>What the watcher and the wearer are sent by the full clear, "real" for the wearer's own look.</summary>
     private static readonly Dictionary<string, (string[] Watched, string[] Own)> Cleared = new()
     {
-        ["form then copied"] = (new[] { "gone", "creature 29 0", "graphic 16", "sound 411", "gone", "real", "gone", "real" },
-                                new[] { "creature 29 0", "graphic 16", "sound 411", "real" }),
-        ["copied then form"] = (new[] { "gone", "creature 29 0", "graphic 16", "sound 411", "gone", "real", "gone", "real" },
-                                new[] { "creature 29 0", "graphic 16", "sound 411", "real" }),
-        ["form over a run with no look"] = (new[] { "sound 411", "gone", "real", "graphic 16", "gone", "real" },
-                                            new[] { "sound 411", "real", "graphic 16", "real" }),
-        ["form"]               = (new[] { "sound 411", "gone", "real", "gone", "real" }, new[] { "sound 411", "real" }),
+        ["form then copied"] = (new[] { "gone", "creature 29 0", "graphic 16", "gone", "real", "gone", "real" },
+                                new[] { "creature 29 0", "graphic 16", "real" }),
+        ["copied then form"] = (new[] { "gone", "creature 29 0", "graphic 16", "gone", "real", "gone", "real" },
+                                new[] { "creature 29 0", "graphic 16", "real" }),
+        ["form over a run with no look"] = (new[] { "gone", "real", "graphic 16", "gone", "real" },
+                                            new[] { "real", "graphic 16", "real" }),
+        ["form"]               = (new[] { "gone", "real", "gone", "real" }, new[] { "real" }),
         ["copied"]             = (new[] { "real", "graphic 16", "real" }, new[] { "real", "graphic 16", "real" }),
         ["a run with no look"] = (new[] { "graphic 16", "gone", "real" }, new[] { "graphic 16", "real" }),
         ["none"]               = (new[] { "gone", "real" }, new[] { "real" }),

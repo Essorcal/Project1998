@@ -4799,13 +4799,6 @@ public sealed partial class Session
     /// <summary>The key of the spell whose form the caster wears (<c>ctx.morphSpell</c>), "" with none.</summary>
     internal string LuaMorphSpell => IsMorphed ? _morphKey : "";
 
-    /// <summary>Is <paramref name="key"/> a form whose script's uncast plays nothing: one whose SpellParams.csv row binds the
-    /// <c>uniform</c> verb (Chongun uniform) or the <c>manifest</c> verb (Geomancer's Elemental mastery,
-    /// <c>Spells/Subpaths/Geomancer/elemental_mastery.lua:57-65</c>)? Its form then ends with nothing played
-    /// (<see cref="RevertMorph"/>).</summary>
-    private static bool IsUniformSpell(string key) =>
-        key.Length > 0 && Content.SpellParams.TryGetValue(key, out var row) && row.GetValueOrDefault("verb", "") is "uniform" or "manifest";
-
     /// <summary>Chongun uniform's look (<c>ctx:wearForm</c>; RTK <c>Spells/Subpaths/Chongun/chongun_uniform.lua:25-33</c>):
     /// the spell's own Morphs.csv look (37) for that row's time, by the morph family's two steps, so any other form ends
     /// first and the buff box lists it, with the spell's graphic; its colour is the caster's war paint
@@ -6736,12 +6729,12 @@ public sealed partial class Session
         string key = _morphKey;
         BuffRemoveAll(b => b.Key == _morphKey);
         _morphLook = 0; _morphColor = 0; _morphUntil = 0; _morphKey = "";
-        // A disguise as a creature (Costume) ends as its script's uncast ends it: the spell's own graphic over the
-        // player, no sound (Session.PlayDisguiseEnd). Every other morph keeps this server's exit "poof".
+        // Each form ends as its script's uncast ends it. A disguise as a creature (Costume, Mimic, Forest cover): the spell's
+        // own graphic over the player, no sound (Session.PlayDisguiseEnd). Marketer guise: its playSound(410). Every other
+        // form of game-data/Morphs.csv ends in silence, as RTK's do (Spells/mage/beast.lua:37-42 and its kin): sound 411 used
+        // to play over them to the whole map (the project owner, 2026-12-29, "as RTK").
         if (IsDisguiseSpell(key)) PlayDisguiseEnd(key);
-        else if (IsUniformSpell(key)) { }      // Chongun uniform, Elemental mastery: their scripts' uncasts play nothing
-        else if (GuiseEndSound(key) is int guiseEnd) BroadcastFx(_char.Id, -1, guiseEnd);   // Marketer guise: its uncast's playSound(410)
-        else BroadcastFx(_char.Id, -1, 411);   // morph-exit "poof" (anim skipped, sound only) — RTK is silent on exit; ours plays 411 to the whole map
+        else if (GuiseEndSound(key) is int guiseEnd) BroadcastFx(_char.Id, -1, guiseEnd);
         _world.Broadcast(_char.Map, p => p.DespawnEntity(_char.Id), except: this);   // force-clear the morphed entity (incl. its nameplate) on peers before restoring the real look
         _world.Broadcast(_char.Map, p => p.ShowPlayer(this), except: this);
         ShowPlayer(this);   // restore our own view too (same 0x07-self-id path we used to morph)
