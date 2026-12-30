@@ -1227,6 +1227,7 @@ public sealed partial class Session
         // prompt, and logins are case-insensitive, so assigning it here would rewrite "Snuggle" to "snuggle"
         // (and then broadcast that to every peer) on the first lowercase login.
         if (string.IsNullOrEmpty(_char.Name)) _char.Name = _user;
+        _accountMade = Accounts.CreatedUtc(_user);   // the half of PileKey the name does not give
         // The saved picks win. Nation, face, sex and totem all change in play and must survive a login, so the
         // creation blob is applied only by creation and the legacy import (CharacterFactory.ApplyAppearance). A
         // saved face, totem or nation that no client can use falls back to the creation pick, as the login always

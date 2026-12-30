@@ -28,23 +28,24 @@ public sealed class GroundItem
     // and can't equip it. Empty for ordinary loot. See ItemDef.Bonded / Session.GivePlaced.
     public string Owner = "";
 
-    // LOOTER LOCK (RTK flooritem_data.looters[] + .timer, gated by player.lua's canLoot/isYours). 0 = ordinary
-    // free-for-all floor loot, which is almost everything. Non-zero means this stack was torn off a corpse and
-    // belongs to that player id until LockedUntil passes — nobody else can pick it up, filch it, or grab it out
-    // from under them, and the owner can pull it back from two tiles away via F1 "Recover Death Pile" even with
-    // a would-be thief parked on top of it. RTK stores the drop time and adds 300s at every read; an absolute
-    // Environment.TickCount64 deadline is the same rule with the arithmetic done once.
-    public uint LooterId;
+    // LOOTER LOCK (RTK flooritem_data.looters[] + .timer, gated by player.lua's canLoot/isYours). Empty = ordinary
+    // free-for-all floor loot, which is almost everything. Anything else means this stack was torn off a corpse and
+    // belongs to that character (Session.PileKey, which a relog keeps) until LockedUntil passes — nobody else can
+    // pick it up, filch it, or grab it out from under them, and the owner can pull it back from two tiles away via
+    // F1 "Recover Death Pile" even with a would-be thief parked on top of it. RTK stores the drop time and adds 300s
+    // at every read; an absolute Environment.TickCount64 deadline is the same rule with the arithmetic done once.
+    public string Looter = "";
     public long LockedUntil;
 
-    /// <summary>True while this stack is still reserved for someone other than <paramref name="pickerId"/>.</summary>
-    public bool LockedAgainst(uint pickerId)
-        => LooterId != 0 && LooterId != pickerId && Environment.TickCount64 < LockedUntil;
+    /// <summary>True while this stack is still reserved for someone other than <paramref name="picker"/>
+    /// (their <see cref="Session.PileKey"/>).</summary>
+    public bool LockedAgainst(string picker)
+        => Looter.Length > 0 && Looter != picker && Environment.TickCount64 < LockedUntil;
 
-    /// <summary>True if this stack is <paramref name="pickerId"/>'s own death pile and the lock is still live —
+    /// <summary>True if this stack is <paramref name="picker"/>'s own death pile and the lock is still live —
     /// the only thing "Recover Death Pile" will pick up (RTK <c>isYours</c>, which tests <c>looters[1]</c>).</summary>
-    public bool BelongsTo(uint pickerId)
-        => LooterId != 0 && LooterId == pickerId && Environment.TickCount64 < LockedUntil;
+    public bool BelongsTo(string picker)
+        => Looter.Length > 0 && Looter == picker && Environment.TickCount64 < LockedUntil;
 }
 
 /// <summary>A hidden hazard placed by a Rogue trap spell (RTK NPCs/trap/rogue_traps/*): invisible — no
@@ -3178,16 +3179,17 @@ public sealed partial class World
 
     /// <summary>Remove the topmost (last-dropped) floor item on (x,y) under the lock — so two players
     /// grabbing the same tile can't both win — and despawn it for everyone. Null if the tile is empty.
-    /// <para><paramref name="pickerId"/> is who is grabbing (0 = an anonymous/system grab, which ignores locks).
+    /// <para><paramref name="picker"/> is who is grabbing: their <see cref="Session.PileKey"/> (empty = an
+    /// anonymous/system grab, which ignores locks).
     /// Death-pile stacks reserved for someone else are SKIPPED rather than taken, and
     /// <c>blocked</c> comes back true so the caller can say why nothing happened — RTK
     /// <c>canLoot</c>'s "That item does not belong to you." Set <paramref name="ownOnly"/> to take ONLY the
     /// picker's own still-locked pile and pass over everything else (RTK <c>isYours</c>, the F1 recovery).</para></summary>
-    public GroundItem? PickUp(ushort mapId, int x, int y, uint pickerId = 0, bool ownOnly = false)
-        => PickUp(mapId, x, y, pickerId, ownOnly, out _);
+    public GroundItem? PickUp(ushort mapId, int x, int y, string picker = "", bool ownOnly = false)
+        => PickUp(mapId, x, y, picker, ownOnly, out _);
 
-    /// <inheritdoc cref="PickUp(ushort, int, int, uint, bool)"/>
-    public GroundItem? PickUp(ushort mapId, int x, int y, uint pickerId, bool ownOnly, out bool blocked)
+    /// <inheritdoc cref="PickUp(ushort, int, int, string, bool)"/>
+    public GroundItem? PickUp(ushort mapId, int x, int y, string picker, bool ownOnly, out bool blocked)
     {
         GroundItem? gi = null;
         blocked = false;
@@ -3200,8 +3202,8 @@ public sealed partial class World
                 {
                     var it = m.Items[i];
                     if (it.X != x || it.Y != y) continue;
-                    if (ownOnly) { if (!it.BelongsTo(pickerId)) continue; }
-                    else if (pickerId != 0 && it.LockedAgainst(pickerId)) { blocked = true; continue; }
+                    if (ownOnly) { if (!it.BelongsTo(picker)) continue; }
+                    else if (picker.Length > 0 && it.LockedAgainst(picker)) { blocked = true; continue; }
                     gi = it; m.Items.RemoveAt(i); m.ViewGen++; break;   // a floor-item roster change
                 }
             }

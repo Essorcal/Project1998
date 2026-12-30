@@ -3867,7 +3867,7 @@ public sealed partial class Session
         // A thief does NOT get to filch a death pile: that lock is the whole point of "your items will be
         // recovered even if a would-be thief is standing on them" (RTK f1npc.lua). Silent, like every other
         // filch no-op — the spell simply comes up empty.
-        var gi = _world.PickUp(_char.Map, tx, ty, _char.Id);
+        var gi = _world.PickUp(_char.Map, tx, ty, PileKey);
         if (gi is null) return;
         if (gi.ItemId < 0) { _char.Coins += (uint)gi.Amount; SendStats(); MarkDirty(); return; }
         var def = Content.ItemById(gi.ItemId);
@@ -5655,13 +5655,13 @@ public sealed partial class Session
             foreach (var gi in lying)
             {
                 bool stacked = _world.PlayersAt(_char.Map, _char.X, _char.Y).Any(p => !ReferenceEquals(p, this));
-                if (stacked || gi.LockedAgainst(_char.Id))
+                if (stacked || gi.LockedAgainst(PileKey))
                 {
                     SendMiniText(stacked ? "You cannot pick up items while stacked." : "That item does not belong to you.");
                     SendMiniText(refusal ?? "");
                     continue;
                 }
-                if (_world.PickUp(_char.Map, x, y, _char.Id) is not { } got) continue;
+                if (_world.PickUp(_char.Map, x, y, PileKey) is not { } got) continue;
                 taken++;
                 if (got.ItemId < 0) { _char.Coins += (uint)Math.Max(0, got.Amount); MarkDirty(); continue; }
                 if (Content.ItemById(got.ItemId) is not { } def) continue;

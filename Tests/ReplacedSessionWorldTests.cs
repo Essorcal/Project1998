@@ -510,7 +510,7 @@ public class ReplacedSessionWorldTests
                 Assert.Equal(0u, ch.Hp);
                 Assert.True(ch.Coins < 1000u, "the death should have spilled coins");
                 var pile = Assert.Single(_fx.World.ItemsOn(map));
-                Assert.Equal((-1, (ushort)5, (ushort)5, ch.Id), (pile.ItemId, pile.X, pile.Y, pile.LooterId));
+                Assert.Equal((-1, (ushort)5, (ushort)5, victim.PileKey), (pile.ItemId, pile.X, pile.Y, pile.Looter));
                 Assert.Equal(1000u - ch.Coins, (uint)pile.Amount);
                 var saved = _fx.Store.Load(name).Character!;
                 Assert.Equal((0u, ch.Coins), (saved.Hp, saved.Coins));
