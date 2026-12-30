@@ -1755,9 +1755,8 @@ public sealed partial class Session
     }
 
     // ---- BUFF primitives (the single `apply_buff` body behind arch_buff AND arch_targetbuff) ------------------
-    // Deliberately shaped like the WARD set below (LuaWardTarget/LuaWardHasStatus/LuaWardAlreadyCast/
-    // LuaApplyWard), which has always covered its own self-cast and ally-cast halves through ONE resolved-target
-    // primitive set. The two buff archetypes differ only in WHO the buff lands on — the caster, or whatever the
+    // Deliberately shaped like the WARD set below (LuaWardTarget/LuaWardHasStatus/LuaApplyWard), which has always
+    // covered its own self-cast and ally-cast halves through ONE resolved-target primitive set. The two buff archetypes differ only in WHO the buff lands on — the caster, or whatever the
     // cast is aimed at — and keeping that as two parallel code paths is exactly how the exclusivity slot came to
     // be enforced on one and not the other (RTK has the same split: rogue/might.lua refuses, mage/might.lua
     // refreshes). Resolved once per cast, then every step reads the resolution.
@@ -1826,18 +1825,20 @@ public sealed partial class Session
     }
 
     /// <summary>Apply a damage-reduction multiplier (Sanctuary &amp;c) to the resolved target — its own scalar
-    /// slot, not a stat delta, and PLAYERS ONLY. False (having done nothing, spent nothing) if the cast resolved
-    /// to a mob, so the verb can say "<c>&lt;spell&gt; has no effect on that.</c>" and abort.</summary>
-    internal bool LuaApplyDeduction(double mult, int durMs, SpellDef sp)
+    /// slot, not a stat delta, and PLAYERS ONLY. Answers <c>"landed"</c>; or, having done and spent nothing,
+    /// <c>"creature"</c> if the cast resolved to a mob, or <c>"held"</c> if that player is already in a sanctuary
+    /// (<see cref="TakeSanctuary"/>). The verb has a line for each and aborts.</summary>
+    internal string LuaApplyDeduction(double mult, int durMs, SpellDef sp)
     {
-        if (_buffPc is null) return false;
-        _buffPc.ApplySanctuaryDeduction(mult, durMs, sp.Name);
+        if (_buffPc is null) return "creature";
+        if (!_buffPc.TakeSanctuary(mult, durMs, sp.Name))
+        { Log.Info($"      -x {sp.Name}: '{_buffPc._char.Name}' is already in a sanctuary"); return "held"; }
         var fx = Content.FxFor(sp);
         if (fx is not null) BroadcastFx(_buffPc._char.Id, Content.EffectAnim(fx, sp.PathId), Content.EffectSound(fx, sp.PathId));
         TellTarget(_buffPc, sp);
         SendStats();
         Log.Info($"      (lua) {sp.Name} -> deduction x{mult} on player {_buffPc._char.Id} '{_buffPc._char.Name}' {durMs}ms");
-        return true;
+        return "landed";
     }
 
     /// <summary>Split an export row's <c>'|'</c>-separated field ("might|hit" → [might, hit]; "" → []).</summary>
@@ -2057,7 +2058,7 @@ public sealed partial class Session
         // The slot is asked again here, under the world lock, because HoldRefused's read of it is not: another
         // caster's hold may have filled it since.
         if (!_world.ApplyMobStatus(mob, category, durMs, hold, blind, anim, repeatFxMs, sp.Key))
-        { SendMiniText(BlockedStatusMsg(_world.MobStatusKey(mob, category) == sp.Key)); Log.Info($"      -x {sp.Name}: mob {mob.Id} already carries a [{category}]"); return false; }
+        { SayMobSlotTaken(category, sp, mob); return false; }
         if (fx is not null) BroadcastFx(mob.Id, anim, snd);
         Log.Info($"      (lua) {sp.Name} -> mob {mob.Id} '{mob.Name}' [{category}] {durMs}ms hold={hold} blind={blind} anim={anim} repeat={repeatFxMs}ms");
         return true;
@@ -2092,8 +2093,8 @@ public sealed partial class Session
             // through onto its caster rather than something anybody meant to do.
             if (!Content.IsPvpMap(_char.Map))
             { SendMiniText("You can't attack that target."); Log.Info($"      -x {sp.Name}: not a PvP map ({_char.Map}) — can't hold a player here"); return true; }
-            if (pc.HasStatusCategory(category))
-            { SendMiniText(BlockedStatusMsg(pc.HasStatusFromSpell(sp.Key))); Log.Info($"      -x {sp.Name}: '{pc._char.Name}' already carries a [{category}]"); return true; }
+            if (pc.HasStatusCategory(category))   // a sleep's slot: only the Doze family gets this far
+            { SendMiniText(SleepRefusedMsg); Log.Info($"      -x {sp.Name}: '{pc._char.Name}' already carries a [{category}]"); return true; }
             return false;
         }
 
@@ -2105,8 +2106,16 @@ public sealed partial class Session
             return true;
         }
         if (_world.MobHasStatus(mob, category))
-        { SendMiniText(BlockedStatusMsg(_world.MobStatusKey(mob, category) == sp.Key)); Log.Info($"      -x {sp.Name}: mob {mob.Id} already carries a [{category}]"); return true; }
+        { SayMobSlotTaken(category, sp, mob); return true; }
         return false;
+    }
+
+    /// <summary>What a hold says of a creature whose slot is taken, whichever of the two reads found it so
+    /// (<see cref="HoldRefused"/>'s, or <see cref="LuaHoldTarget"/>'s own under the world lock).</summary>
+    private void SayMobSlotTaken(string category, SpellDef sp, Mob mob)
+    {
+        SendMiniText(BlockedStatusMsg(category, _world.MobStatusKey(mob, category) == sp.Key));
+        Log.Info($"      -x {sp.Name}: mob {mob.Id} already carries a [{category}]");
     }
 
     /// <summary>RTK's boss cap on a hold, shared by doze and sleep (<c>duration = 2000</c>).</summary>
@@ -2160,16 +2169,24 @@ public sealed partial class Session
     // (Mob.MobStatus.Key / ActiveBuff.Key), the distinction is general: re-casting the spell that is running reads
     // as "you already cast that", whoever cast it, and anything else in the slot reads as "another spell".
     //
-    // Curses, poisons and Bolsters do not draw it (the project owner, 2026-12-29, "RTK's lines", and for the Dishearten
-    // family and the Bolsters as RTK). A curse in the curses slot always answers "Another spell of this type is in effect."
-    // (mage/vex.lua:25-26 and kin; spell_verbs.lua's verbs.curse, and LuaApplyCurse below), a poison PoisonRefusedMsg, and
-    // the Dishearten family, which runs the curse verb in a slot of its own, DisheartenRefusedMsg. A Bolster says that same
-    // line, from the ward verb (spell_verbs.lua's OF_THAT_TYPE).
+    // Many spells do not draw it, and say one line for both cases (the project owner, 2026-12-29, "RTK's lines", then as
+    // RTK). A curse in the curses slot always answers "Another spell of this type is in effect." (mage/vex.lua:25-26 and kin; spell_verbs.lua's verbs.curse, and LuaApplyCurse below), a poison PoisonRefusedMsg, and
+    // the Dishearten family, which runs the curse verb in a slot of its own, DisheartenRefusedMsg. The wards (Bolster,
+    // Harden Armor), the Valor family, the Sanctuary family, the rogue's Might and Tiger's might say that same line, from
+    // their verbs (spell_verbs.lua's OF_THAT_TYPE). Sleep, Doze and their kin say SleepRefusedMsg. What is left to draw it: Blind, Paralyze, Static, mage
+    // Might and the other buffs.
 
     /// <summary>The refusal line for a blocked categorised status. <paramref name="sameSpell"/> = the slot is
-    /// held by the very spell being cast again, and the slot is one that says so (a hold's; not a curse's).</summary>
-    internal static string BlockedStatusMsg(bool sameSpell) =>
-        sameSpell ? "You already cast that spell." : "Another spell of this type is in effect.";
+    /// held by the very spell being cast again, and the slot is one that says so (a Blind's or a Paralyze's; not a curse's,
+    /// and not a sleep's, which has one line).</summary>
+    private static string BlockedStatusMsg(string category, bool sameSpell) =>
+        category == "sleeps" ? SleepRefusedMsg
+        : sameSpell ? "You already cast that spell." : "Another spell of this type is in effect.";
+
+    /// <summary>The refusal line for a Sleep, a Doze or their kin at anyone already asleep, by whichever of them and
+    /// whoever's (RTK <c>rtklua/Accepted/Spells/mage/sleep.lua:15-16</c>, <c>mage/doze.lua:20-21</c> and kin). The verb's own
+    /// check says the same (spell_verbs.lua's <c>blockMsg</c>).</summary>
+    private const string SleepRefusedMsg = "This spell is already in effect.";
 
     /// <summary>The refusal line for a poison cast at anyone already poisoned, by whatever poison and whoever's: RTK's
     /// <c>checkIfCast(venoms)</c> line (<c>rtklua/Accepted/Spells/mage/venom.lua:21-22</c> and its three clones,
@@ -2283,7 +2300,7 @@ public sealed partial class Session
             string slot = CatFamily(category);
             if (!_world.ApplyMobCurse(mob, slot, stat, amount, durMs, sp.Key, beatAnim, beatMs))
             {
-                SendMiniText(slot == "disheartens" ? DisheartenRefusedMsg : BlockedStatusMsg(sameSpell: false));
+                SendMiniText(slot == "disheartens" ? DisheartenRefusedMsg : BlockedStatusMsg(slot, sameSpell: false));
                 LuaMarkNarrated();
                 Log.Info($"      -x {sp.Name}: mob {mob.Id} already carries a [{slot}]");
                 return;
@@ -3328,9 +3345,6 @@ public sealed partial class Session
     }
     // Category check for the ward's own target (PC only — mobs don't carry categories, matching the curse side).
     internal bool LuaWardHasStatus(string category) => _wardPc?.HasStatusCategory(category) ?? false;
-    // …and whether the thing occupying that slot is this very ward, so a re-cast reads "You already cast that
-    // spell." instead of the generic "another spell". Not for a Bolster, whose refusal is one line (verbs.ward).
-    internal bool LuaWardAlreadyCast(SpellDef sp) => _wardPc?.HasStatusFromSpell(sp.Key) ?? false;
     // Apply the ward: a PC gets the categorized status (ReceiveCurse — shared curse/ward storage, folds into
     // Totals()/AC and expires+reverts on its own); a mob gets just the stat buff (no category). Plays fx + flavor.
     internal void LuaApplyWard(string category, string stat, int amount, int durMs, SpellDef sp)
@@ -6296,8 +6310,7 @@ public sealed partial class Session
 
     // Damage-reduction "deduction" slot (RTK player.deduction — the sanctuary line + Baekho's Cunning): a
     // fractional MULTIPLIER on incoming damage. 1.0 = full damage, lower = less (sanctuary 0.5 = take half,
-    // Cunning ramps to 0.6 = 40% off). Single-slot — RTK makes the sources mutually exclusive (checkIfCast),
-    // so last cast owns it; expires back to 1.0 automatically. Applied in Session.ApplyMobHit.
+    // Cunning ramps to 0.6 = 40% off). Two slots, below; each expires back to 1.0 automatically.
     // Set true by a handler that already sent the caster's outcome line (teleport arrival, inspect result), so
     // HandleCast skips the generic "You cast <name>." for it (e.g. Gateway shows only "You have arrived...").
     private bool _castNarrated;
@@ -6320,7 +6333,9 @@ public sealed partial class Session
 
     // Sanctuary-line deduction (sanctuary/protect_soul/magic_shield/guard_life) cast on us/self — overrides any
     // active Cunning for its whole duration. `mult` is the incoming-damage multiplier (0.5 = take half).
-    // Cross-session when cast at another player: LuaApplyDeduction calls this on the target from the caster's
+    // Unconditional: every sanctuary is laid only on a player not already in one, and each caller asks first, inside
+    // this player's monitor (TakeSanctuary, ReceiveMapSanctuary, ItemWardBlocked, the Good earth trap's step).
+    // Cross-session when cast at another player: LuaApplyDeduction reaches this on the target from the caster's
     // thread (the caster's monitor and the Lua gate, never World._lock), so it takes this player's monitor here,
     // by StateRank; from a self-cast or a potion (ItemApplyWard) it is the monitor already held. No guard covers
     // the _sancDeduct* fields, so before this the caster's thread wrote them unguarded in both builds.
@@ -6332,6 +6347,17 @@ public sealed partial class Session
         _sancDeductUntil = Environment.TickCount64 + durMs;
         _sancDeductName = name ?? "";
         SendStats();
+    }
+    /// <summary>A Sanctuary spell lands on THIS player unless they are already in a sanctuary (<see cref="SancDeductActive"/>,
+    /// RTK's <c>checkIfCast(sanctuaries)</c>), asked and answered inside this player's own monitor, so of two casts at once
+    /// only one lands. False, with nothing changed, if they were. Cross-session as <see cref="ApplySanctuaryDeduction"/>
+    /// is.</summary>
+    internal bool TakeSanctuary(double mult, int durMs, string name)
+    {
+        using var _ = EnterState();   // #29: cross-thread entry into this session's state
+        if (SancDeductActive) return false;
+        ApplySanctuaryDeduction(mult, durMs, name);
+        return true;
     }
     // Baekho's Cunning tier deduction — its own slot, suppressed while Sanctuary is up, re-asserts when it lapses.
     internal void ApplyCunningDeduction(double mult, int durMs)
@@ -6789,8 +6815,9 @@ public sealed partial class Session
     /// each but the caster also reads "You have found Sanctuary." and "&lt;caster&gt; casts &lt;spell&gt; on you.". The
     /// spell's sound plays at the caster whoever it reaches. Returns how many it reached.
     /// <para>"Already in a sanctuary" is RTK's <c>checkIfCast(sanctuaries)</c>, which here is the Sanctuary line's one
-    /// slot being held (<see cref="SancDeductActive"/>), the test the Sanctuary potions already make
-    /// (<see cref="ItemWardBlocked"/>): a Sanctuary, a Protect Soul, a potion, or either of these two.</para></summary>
+    /// slot being held (<see cref="SancDeductActive"/>), the test the Sanctuary potions
+    /// (<see cref="ItemWardBlocked"/>) and the Sanctuary spells (<see cref="TakeSanctuary"/>) make: a Sanctuary, a
+    /// Protect Soul, a potion, or either of these two.</para></summary>
     internal int LuaMapSanctuary(double mult, int durMs, SpellDef sp)
     {
         var fx = Content.FxFor(sp);

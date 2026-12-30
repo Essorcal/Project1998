@@ -3401,9 +3401,11 @@ have a row (100 % of the four caster classes' teachable sets); the rest fall bac
   `spellTables.lua`: `mights`, `blessings`, `potency`, `shadowFigures`), and while that slot is running the
   cast is **refused** — *"You already cast that spell."* when the slot holds that same spell, *"Another spell of
   this type is in effect."* when it holds a different one — rather than refreshed. Same slot machinery as curses,
-  wards and holds (though a curse refused over a curse says the second line, a poison over a poison *"Another
-  spell of this type is already cast."*, and a Dishearten or a Bolster over either of the two *"Another spell of that type is
-  already in effect."*, the same spell or not and whoever cast it), which is the point: Might used
+  wards and holds. Many spells say one line instead, RTK's own, the same spell or not and whoever cast it: a curse over a
+  curse the second line; a poison over a poison *"Another spell of this type is already cast."*; a Sleep or a Doze *"This
+  spell is already in effect."*; and a Dishearten, a Bolster, a Harden Armor, a Valor, a Sanctuary, a rogue's Might,
+  Tiger's might and their kin *"Another spell of that type is already in effect."*. The line is the refused spell's, not
+  the holder's: mage Might over a Valor still says the second line. The slot is the point: Might used
   to be the one status family with no guard at all, so it was spammable *and* Might + Spirit Strength (one slot in
   RTK, two keys here) stacked into +6 might. The slot comes from
   `spell_verbs.lua`'s `BUFF_CATEGORY`, falling back to `spell_effects.csv`'s `cureCat` (which the extractor
@@ -3414,8 +3416,9 @@ have a row (100 % of the four caster classes' teachable sets); the rest fall bac
   the buff lands on (`ctx:buffTarget("self"/"target")`, resolved once, exactly as `verbs.ward` has always done
   for its self-cast and ally-cast halves) and in the duration a row with no `durationMs` falls back to (60s vs
   300s). Deduction — Sanctuary's incoming-damage multiplier, which lives in its own scalar slot rather than as
-  a stat delta — is the one branch, and is players-only. Keeping these as two bodies is precisely how the slot
-  guard came to be enforced on one and not the other.
+  a stat delta — is the one branch, and is players-only; that slot is its exclusivity slot too, so a Sanctuary is
+  refused, free, on a player already in one (a cast, a potion, a Muse's song, a Good earth trap; not Baekho's
+  Cunning). Keeping these as two bodies is precisely how the slot guard came to be enforced on one and not the other.
 - **Debuff** → paralyze/sleep: freezes the target mob's wandering (`Mob.FrozenUntil`, honoured by `World.Tick`)
   for the RTK duration, subject to the spell's hit-chance roll.
 - **ManaBattery** (Invoke / Spirit's Power / …) → verbatim RTK: HP cost = 40 % of *max* mana (HP floored at 100),

@@ -15,6 +15,10 @@ namespace Tests;
 /// effect.", over a Dishearten or a Bolster, the same spell or not and whoever cast it. A refused Bolster says that line too
 /// (his answer after it, "Build all three", as RTK); it is a ward, so it is in a table of its own.
 ///
+/// <para>So do Harden Armor, Valor, Sanctuary, the rogue's Might and their kin and Tiger's might, by his later answer again ("as RTK"),
+/// and a Sleep or a Doze says "This spell is already in effect." (<see cref="OneLine"/>). The spells his answers do not name
+/// keep the two lines of before (<see cref="TheOthersStillTellTheirOwnSpellFromAnother"/>).</para>
+///
 /// <para>RTK's lines were read spell by spell (<see cref="Refusals"/>; paths under <c>rtklua/Accepted/Spells/</c>). Hindrance
 /// and Ju Jak Curse word theirs "Another spell of that type is already in effect."; the project owner's words cover every
 /// curse, so they say what the others do. The Dishearten family runs the same verb in a slot of its own, with its own script's line.</para>
@@ -34,12 +38,16 @@ public sealed class RefusalLineTests
     private const string CurseLine = "Another spell of this type is in effect.",
                          PoisonLine = "Another spell of this type is already cast.",
                          DisheartenLine = "Another spell of that type is already in effect.",
-                         Protected = "The target is already protected.";
+                         Protected = "The target is already protected.",
+                         SleepLine = "This spell is already in effect.",
+                         SameSpell = "You already cast that spell.";
 
     private static readonly FieldInfo NextActionTick =
         typeof(Session).GetField("_nextActionTick", BindingFlags.Instance | BindingFlags.NonPublic)!;
     private static readonly FieldInfo ActionCount =
         typeof(Session).GetField("_actionCount", BindingFlags.Instance | BindingFlags.NonPublic)!;
+    private static readonly FieldInfo CharField =
+        typeof(Session).GetField("_char", BindingFlags.Instance | BindingFlags.NonPublic)!;
     private static readonly FieldInfo Buffs =
         typeof(Session).GetField("_buffs", BindingFlags.Instance | BindingFlags.NonPublic)!;
     private static readonly FieldInfo PoisonUntil =
@@ -112,6 +120,8 @@ public sealed class RefusalLineTests
     [InlineData("dishearten_poet", true, DisheartenLine)]
     [InlineData("venom_mage", false, PoisonLine)]
     [InlineData("venom_mage", true, PoisonLine)]
+    [InlineData("harden_armor_mage", true, DisheartenLine)]
+    [InlineData("valor_poet", true, DisheartenLine)]
     public void TheSameSpellIsRefusedAlikeForItsCasterAndForAnother(string key, bool atPlayer, string line) =>
         Scene(key, atPlayer, (caster, target) =>
         {
@@ -285,17 +295,254 @@ public sealed class RefusalLineTests
             finally { _fx.World.LeaveMap(second.Item1, Arena); }
         });
 
-    /// <summary>The decision names the Bolsters alone: a Harden Armor still tells its own spell from another of its slot. Red with
-    /// the Bolsters' line given to every ward.</summary>
+    /// <summary>The 37 spells with one line of RTK's for a slot that is taken, and where each script says it. The holders are what
+    /// each meets in its slot: its kin, itself included, and for a might the other mights.</summary>
+    private static readonly Dictionary<string, string> OneLine = new()
+    {
+        ["harden_armor_mage"]       = "mage/harden_armor.lua:24-25",
+        ["thicken_skin_mage"]       = "mage/harden_armor.lua:86-87",
+        ["shield_of_life_mage"]     = "mage/harden_armor.lua:148-149",
+        ["elemental_armor_mage"]    = "mage/harden_armor.lua:210-211",
+        ["harden_armor_poet"]       = "poet/harden_armor.lua:23-24",
+        ["thicken_skin_poet"]       = "poet/harden_armor.lua:84-85",
+        ["shield_of_life_poet"]     = "poet/harden_armor.lua:145-146",
+        ["elemental_armor_poet"]    = "poet/harden_armor.lua:206-207",
+        ["valor_mage"]              = "mage/valor.lua:17-18",
+        ["strengthen_mage"]         = "mage/valor.lua:62-63",
+        ["bless_muscles_mage"]      = "mage/valor.lua:107-108",
+        ["power_burst_mage"]        = "mage/valor.lua:152-153",
+        ["valor_poet"]              = "poet/valor.lua:16-17",
+        ["strengthen_poet"]         = "poet/valor.lua:63-64",
+        ["bless_muscles_poet"]      = "poet/valor.lua:110-111",
+        ["power_burst_poet"]        = "poet/valor.lua:157-158",
+        ["might_rogue"]             = "rogue/might.lua:14-15",
+        ["spirit_strength_rogue"]   = "rogue/might.lua:58-59",
+        ["inner_blessing_rogue"]    = "rogue/might.lua:102-103",
+        ["temper_rogue"]            = "rogue/might.lua:146-147",
+        ["tigers_might"]            = "Subpaths/Barbarian/tigers_might.lua:13-14",
+        ["sanctuary_mage"]          = "mage/sanctuary.lua:24-25",
+        ["protect_soul_mage"]       = "mage/sanctuary.lua:84-85",
+        ["guard_life_mage"]         = "mage/sanctuary.lua:144-145",
+        ["magic_shield_mage"]       = "mage/sanctuary.lua:204-205",
+        ["sanctuary_poet"]          = "poet/sanctuary.lua:24-25",
+        ["protect_soul_poet"]       = "poet/sanctuary.lua:88-89",
+        ["guard_life_poet"]         = "poet/sanctuary.lua:151-152",
+        ["magic_shield_poet"]       = "poet/sanctuary.lua:214-215",
+        ["sleep_mage"]              = "mage/sleep.lua:15-16",
+        ["sweet_musings_mage"]      = "mage/sleep.lua:83-84",
+        ["essence_of_poppies_mage"] = "mage/sleep.lua:151-152",
+        ["stillness_mage"]          = "mage/sleep.lua:219-220",
+        ["doze_mage"]               = "mage/doze.lua:20-21",
+        ["voids_touch_mage"]        = "mage/doze.lua:97-98",
+        ["still_ethers_mage"]       = "mage/doze.lua:176-177",
+        ["still_waters_mage"]       = "mage/doze.lua:255-256",
+    };
+
+    /// <summary>Mage Might and its three versions: RTK's script refreshes them (<c>mage/might.lua</c>), so it has no line for them.</summary>
+    private static readonly string[] MageMights = { "might_mage", "spirit_strength_mage", "inner_blessing_mage", "temper_mage" };
+
+    private static readonly string[] Hardens = OneLine.Keys.Where(k => OneLine[k].Contains("harden_armor")).ToArray();
+    private static readonly string[] Sleeps  = OneLine.Keys.Where(k => OneLine[k].Contains("sleep") || OneLine[k].Contains("doze")).ToArray();
+    private static readonly string[] Sanctuaries = OneLine.Keys.Where(k => OneLine[k].Contains("sanctuary")).ToArray();
+    private static readonly string[] Mights  = OneLine.Keys.Except(Hardens).Except(Sleeps).Except(Sanctuaries).ToArray();
+
+    public static TheoryData<string> TheBuffs { get { var d = new TheoryData<string>(); foreach (string k in OneLine.Keys.Except(Sleeps)) d.Add(k); return d; } }
+    public static TheoryData<string> TheSleeps { get { var d = new TheoryData<string>(); foreach (string k in Sleeps) d.Add(k); return d; } }
+
+    /// <summary>A spell given to one of the four slots later, and never read, fails here. (A guard on the table: red by dropping
+    /// a row from <see cref="OneLine"/>.)</summary>
+    [Fact]
+    public void EverySpellOfTheFourSlotsIsInTheTable()
+    {
+        Assert.Equal(Content.SpellParams.Where(kv => kv.Value.GetValueOrDefault("category", "") == "hardarmors")
+                                        .Select(kv => kv.Key).Order(), Hardens.Order());
+        Assert.Equal(Content.SpellFx.Where(kv => kv.Value.Debuff == "sleep").Select(kv => kv.Key).Order(), Sleeps.Order());
+        Assert.Equal(Content.SpellFx.Where(kv => kv.Value.BuffStat == "might").Select(kv => kv.Key).Order(),
+                     Mights.Concat(MageMights).Order());
+        Assert.Equal(Content.SpellFx.Where(kv => kv.Value.BuffStat == "deduction").Select(kv => kv.Key).Order(), Sanctuaries.Order());
+    }
+
+    /// <summary>Each Harden Armor, each might and each Sanctuary, over every spell of its slot, itself included and laid by its
+    /// real cast: the one line, for free, with no pose, and the target as it was (its time runs on) and told nothing. On
+    /// yourself, and, for those that take a target, on another player who laid the holder on themselves. Red with the two lines
+    /// of before ("You already cast that spell.", "Another spell of this type is in effect."); red for the Sanctuaries with
+    /// their slot unasked (each lands again, for 60).</summary>
     [Theory]
-    [InlineData("harden_armor_mage", "You already cast that spell.")]
-    [InlineData("thicken_skin_mage", CurseLine)]
-    public void AHardenArmorKeepsItsTwoLines(string holder, string line) =>
-        Scene("harden_armor_mage", true, (caster, target) =>
+    [MemberData(nameof(TheBuffs))]
+    public void EveryHardenArmorMightAndSanctuaryIsRefusedInOneLine(string key)
+    {
+        bool takesATarget = !key.EndsWith("_rogue") && key != "tigers_might";
+        foreach (string holder in Hardens.Contains(key) ? Hardens : Sanctuaries.Contains(key) ? Sanctuaries : Mights.Concat(MageMights))
+            foreach (bool onYourself in takesATarget ? new[] { true, false } : new[] { true })
+                OverALaidBuff(key, holder, onYourself, (cast, unchanged) =>
+                    Assert.True(string.Join(" | ", cast.Lines) == DisheartenLine && cast.Spent == 0 && unchanged,
+                                $"{key} ({OneLine[key]}) under {holder}{(onYourself ? ", on yourself" : "")}: " +
+                                $"[{string.Join(" | ", cast.Lines)}], spent {cast.Spent}, unchanged {unchanged}"));
+    }
+
+    /// <summary>Each Sleep and each Doze over every one of the eight, itself included, on a creature and on a sleeping player: the
+    /// one line, for free, and the target as it was. Then the engine's own refusals, <c>ctx.canHold</c> and
+    /// <c>ctx.holdTarget</c>, which the verb reaches when the slot fills after its look: the same line, for a creature under
+    /// any of them and for a player under a Doze (a Sleep holds no player there). Red with the two lines of before in the
+    /// verb; red with them in the engine.</summary>
+    [Theory]
+    [MemberData(nameof(TheSleeps))]
+    public void EverySleepAndDozeIsRefusedInOneLineByBothRoutes(string key)
+    {
+        foreach (string holder in Sleeps)
+            foreach (bool atPlayer in new[] { false, true })
+                Scene(key, atPlayer, (caster, target) =>
+                {
+                    if (target.Mob is { } mob) Assert.True(_fx.World.ApplyMobStatus(mob, "sleeps", TenMinutes, hold: true, blind: false, spellKey: holder));
+                    else target.Pc!.ReceiveSleep("sleeps", TenMinutes, holder, holder, 0, 0);
+                    string held = target.State();
+                    Assert.Contains(holder, held);
+                    string what = $"{key} ({OneLine[key]}) under {holder} on a {(atPlayer ? "player" : "creature")}";
+
+                    var cast = Cast(caster, target.Id);
+                    Assert.True(string.Join(" | ", cast.Lines) == SleepLine && cast.Spent == 0 && target.State() == held,
+                                $"{what}: [{string.Join(" | ", cast.Lines)}], spent {cast.Spent}");
+
+                    if (atPlayer && !Content.HoldHitsPlayers(Content.SpellByKey(key)!)) return;
+                    foreach (bool hold in new[] { false, true })
+                    {
+                        var ctx = new SpellContext(caster.S, Content.SpellByKey(key)!, target.Id, null);
+                        caster.Out.Clear();
+                        bool landed = true;
+                        caster.S.WithState(() => landed = hold ? ctx.holdTarget("sleeps", 8_000, true, false, 0) : ctx.canHold("sleeps"));
+                        string lines = string.Join(" | ", SpellCastSupport.MiniTexts(caster.Out));
+                        Assert.True(!landed && lines == SleepLine && target.State() == held,
+                                    $"{what}, {(hold ? "holdTarget" : "canHold")}: [{lines}], landed {landed}");
+                    }
+                });
+    }
+
+    /// <summary>A Sanctuary is refused over every other sanctuary there is, as over a cast one: a potion drunk (the longest, 15
+    /// minutes, which a Sanctuary's five used to cut short), either Muse's song, a Good earth trap's. The line, for free, and that
+    /// sanctuary runs on. RTK's <c>sanctuaries</c> set (<c>spellTables.lua:1-13</c>) holds them all but Tranquil symphony, a slip
+    /// the songs' own port reads as this server's one slot. Red with the slot unasked.</summary>
+    [Theory]
+    [InlineData("lime_potion", 900_000)]
+    [InlineData("sacred_verse", 60_000)]       // the song's length on a PvP map, as this one
+    [InlineData("tranquil_symphony", 185_000)]
+    [InlineData("good_earth", 300_000)]
+    public void ASanctuaryIsRefusedOverAPotionASongAndATrap(string source, int ms)
+    {
+        foreach (bool onYourself in new[] { true, false })
+            Scene("sanctuary_poet", true, (caster, other) =>
+            {
+                var target = onYourself ? new Target(_fx.World, null, caster.S) : other;
+                var pc = target.Pc!;
+                if (source == "lime_potion")
+                {
+                    pc.WithState(() => PlayerChar(pc).Inventory.Add(new InvItem(0, Content.ItemByKey(source)!.Id, 1)));
+                    pc.Receive(SessionFixture.Frame(ClientOp.UseItem, new byte[] { 1 }));
+                }
+                else if (source == "good_earth") pc.SpringGoodEarth();
+                else
+                {
+                    var muse = Player("Muse", X, Y + 3, source);
+                    try { Cast(muse, 0); } finally { _fx.World.LeaveMap(muse.Item1, Arena); }
+                }
+                long left = pc.SancDeductUntil - Environment.TickCount64;
+                Assert.True(pc.SancDeductActive && left <= ms && left > ms - 30_000, $"{source}: {left} ms");
+                string held = target.State();
+                var cast = Cast(caster, target.Id);
+                Assert.True(string.Join(" | ", cast.Lines) == DisheartenLine && cast.Spent == 0 && target.State() == held,
+                            $"over {source}: [{string.Join(" | ", cast.Lines)}], spent {cast.Spent}, [{held}] then [{target.State()}]");
+            });
+    }
+
+    /// <summary>Baekho's Cunning is no sanctuary (RTK's set does not hold it), at any tier: a Sanctuary over it lands as ever, for
+    /// 60 mana and five minutes, and the Cunning runs on beneath; the next one is refused. Red with the refusal asked of any
+    /// reduction of the target's rather than of the Sanctuary line's slot.</summary>
+    [Theory]
+    [InlineData(0.85)]
+    [InlineData(0.15)]
+    public void ASanctuaryOverBaekhosCunningLands(double cunning)
+    {
+        foreach (bool onYourself in new[] { true, false })
+            Scene("sanctuary_mage", true, (caster, other) =>
+            {
+                var pc = onYourself ? caster.S : other.Pc!;
+                pc.WithState(() => pc.ApplyCunningDeduction(cunning, TenMinutes));
+                Assert.Equal(cunning, pc.EffDeduction);
+                var first = Cast(caster, pc.PlayerId);
+                long left = pc.SancDeductUntil - Environment.TickCount64;
+                Assert.True(first.Lines[^1] == "You cast Sanctuary." && first.Spent == 60 && pc.EffDeduction == 0.5 && pc.CunningDeductActive
+                            && left is > 270_000 and <= 300_000, $"[{string.Join(" | ", first.Lines)}], spent {first.Spent}, x{pc.EffDeduction}, {left} ms");
+                var second = Cast(caster, pc.PlayerId);
+                Assert.Equal((DisheartenLine, 0), (string.Join(" | ", second.Lines), second.Spent));
+            });
+    }
+
+    /// <summary>What comes before the refusal still does: a caster short of the 60 mana hears that, at a player in a sanctuary too,
+    /// and a creature has no sanctuary to be refused over. Each free. Red with the slot asked before the mana.</summary>
+    [Fact]
+    public void ASanctuarysEarlierRefusalsComeFirst()
+    {
+        Scene("sanctuary_poet", true, (caster, target) =>
         {
-            Assert.True(target.Put(holder));
+            Cast(caster, target.Id);
+            string held = target.State();
+            caster.C.Mp = 59;
+            var poor = Cast(caster, target.Id);
+            Assert.Equal(("You do not have enough mana.", 0, held), (string.Join(" | ", poor.Lines), poor.Spent, target.State()));
+        });
+        Scene("sanctuary_poet", false, (caster, target) =>
+        {
+            for (int i = 0; i < 2; i++)
+            {
+                var cast = Cast(caster, target.Id);
+                Assert.Equal(("Sanctuary has no effect on that.", 0), (string.Join(" | ", cast.Lines), cast.Spent));
+            }
+        });
+    }
+
+    /// <summary>The spells the decisions do not name tell their own spell from another of the slot, as before: mage Might, over
+    /// itself, over its kin, and over a Valor, a rogue's Might or Tiger's might; a blessing, a potency, a shadow figure. Red for
+    /// the mage's with the one line given to the whole mights slot; red for the rest with it given to every buff.</summary>
+    [Theory]
+    [InlineData("might_mage", "might_mage", SameSpell)]
+    [InlineData("might_mage", "temper_mage", CurseLine)]
+    [InlineData("might_mage", "valor_mage", CurseLine)]
+    [InlineData("might_mage", "might_rogue", CurseLine)]
+    [InlineData("might_mage", "tigers_might", CurseLine)]
+    [InlineData("spirit_strength_mage", "spirit_strength_mage", SameSpell)]
+    [InlineData("inner_blessing_mage", "inner_blessing_mage", SameSpell)]
+    [InlineData("temper_mage", "temper_mage", SameSpell)]
+    [InlineData("temper_mage", "valor_poet", CurseLine)]
+    [InlineData("bless_warrior", "bless_warrior", SameSpell)]
+    [InlineData("bless_warrior", "sanctification_warrior", CurseLine)]
+    [InlineData("potence_warrior", "potence_warrior", SameSpell)]
+    [InlineData("potence_warrior", "sharpen_warrior", CurseLine)]
+    [InlineData("shadow_figure_rogue", "shadow_figure_rogue", SameSpell)]
+    [InlineData("shadow_figure_rogue", "natural_defense_rogue", CurseLine)]
+    public void TheOthersStillTellTheirOwnSpellFromAnother(string key, string holder, string line) =>
+        OverALaidBuff(key, holder, true, (cast, unchanged) =>
+            Assert.Equal((line, 0, true), (string.Join(" | ", cast.Lines), cast.Spent, unchanged)));
+
+    /// <summary>The other holds, the same: Blind, Paralyze and Static on a creature. By the real cast and by the engine's own
+    /// refusal. Red with the sleeps' line given to every hold, in the verb and in the engine.</summary>
+    [Theory]
+    [InlineData("blind_mage", "blinds", "blind_mage", SameSpell)]
+    [InlineData("blind_mage", "blinds", "ice_glare_mage", CurseLine)]
+    [InlineData("paralyze_mage", "paras", "paralyze_mage", SameSpell)]
+    [InlineData("paralyze_mage", "paras", "static_mage", CurseLine)]
+    [InlineData("static_mage", "paras", "static_mage", SameSpell)]
+    [InlineData("static_mage", "paras", "paralyze_mage", CurseLine)]
+    public void TheOtherHoldsStillTellTheirOwnSpellFromAnother(string key, string slot, string holder, string line) =>
+        Scene(key, false, (caster, target) =>
+        {
+            Assert.True(_fx.World.ApplyMobStatus(target.Mob!, slot, TenMinutes, hold: false, blind: false, spellKey: holder));
+            string held = target.State();
             var cast = Cast(caster, target.Id);
             Assert.Equal((line, 0), (string.Join(" | ", cast.Lines), cast.Spent));
+            var ctx = new SpellContext(caster.S, Content.SpellByKey(key)!, target.Id, null);
+            caster.Out.Clear();
+            caster.S.WithState(() => ctx.holdTarget(slot, 8_000, false, false, 0));
+            Assert.Equal(line, string.Join(" | ", SpellCastSupport.MiniTexts(caster.Out)));
+            Assert.Equal(held, target.State());
         });
 
     // ===== helpers =======================================================================================
@@ -356,23 +603,53 @@ public sealed class RefusalLineTests
                 Pc!.WithState(() =>
                 {
                     foreach (var b in (System.Collections.IEnumerable)Buffs.GetValue(Pc)!)
-                        state += string.Join("/", new[] { "Key", "Category", "Stat", "Amount", "Expires" }
+                        state += string.Join("/", new[] { "Key", "Name", "Category", "Stat", "Amount", "Expires" }
                                                      .Select(f => b.GetType().GetField(f)!.GetValue(b))) + " ";
+                    if (Pc.SancDeductActive) state += $"sanctuary {Pc.SancDeductName}/{Pc.EffDeduction}/{Pc.SancDeductUntil}";
                 });
             return state;
         }
     }
 
-    /// <summary>One cast of the caster's only spell at <paramref name="target"/>, the shared cast slot and the budget
+    private static Character PlayerChar(Session s) => (Character)CharField.GetValue(s)!;
+
+    /// <summary>One cast of the caster's spell in <paramref name="slot"/> of the book at <paramref name="target"/>, the shared cast slot and the budget
     /// of three casts a second freed first, so that it need not wait out the ones before it: the lines
     /// the caster read and the mana it took.</summary>
-    private static (List<string> Lines, int Spent) Cast((Session S, RecordingOutbound Out, Character C) caster, uint target)
+    private static (List<string> Lines, int Spent) Cast((Session S, RecordingOutbound Out, Character C) caster, uint target, int slot = 0)
     {
         caster.S.WithState(() => { NextActionTick.SetValue(caster.S, 0L); ActionCount.SetValue(caster.S, 0); });
         caster.Out.Clear();
         uint before = caster.C.Mp;
-        caster.S.Receive(SpellCastSupport.CastFrame(0, target));
+        caster.S.Receive(SpellCastSupport.CastFrame(slot, target));
         return (SpellCastSupport.MiniTexts(caster.Out), (int)before - (int)caster.C.Mp);
+    }
+
+    /// <summary><paramref name="holder"/> laid by its real cast, by its target on themselves (none of these rolls), then
+    /// <paramref name="key"/> cast at them: by the same player, or by another. What the cast said and cost, and whether the
+    /// target carries what it carried.</summary>
+    private void OverALaidBuff(string key, string holder, bool onYourself, Action<(List<string> Lines, int Spent), bool> check)
+    {
+        var target = Player("Holder", X, Y, holder);
+        var caster = onYourself ? target : Player("Caster", X + 1, Y, key);
+        try
+        {
+            if (onYourself && key != holder) target.Item3.Spells.Add(Content.SpellByKey(key)!.Id);
+            var on = new Target(_fx.World, null, target.Item1);
+            Cast(target, on.Id);
+            string held = on.State();
+            Assert.Contains(Content.SpellByKey(holder)!.Name, held);
+            target.Item2.Clear();
+            var cast = Cast(caster, on.Id, onYourself && key != holder ? 1 : 0);
+            Assert.Empty(caster.Item2.BodiesOf(ServerOp.Action));
+            if (!onYourself) Assert.Empty(SpellCastSupport.MiniTexts(target.Item2));
+            check(cast, on.State() == held);
+        }
+        finally
+        {
+            if (!onYourself) _fx.World.LeaveMap(caster.Item1, Arena);
+            _fx.World.LeaveMap(target.Item1, Arena);
+        }
     }
 
     private void Scene(string key, bool atPlayer, Action<(Session S, RecordingOutbound Out, Character C), Target> body)

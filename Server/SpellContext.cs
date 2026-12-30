@@ -385,7 +385,8 @@ public sealed class SpellContext
     /// checkIfCast)? Player targets only — mobs carry no categories, same rule as the curse/ward side.</summary>
     public bool buffHasStatus(string category) => _s.LuaBuffHasStatus(category);
     /// <summary>Is the occupied slot held by THIS very spell? Picks "You already cast that spell." over
-    /// "Another spell of this type is in effect."</summary>
+    /// "Another spell of this type is in effect." for the buffs that tell the two apart (not the Valor family, the rogue's
+    /// Might or Tiger's might, which have one line).</summary>
     public bool buffAlreadyCast()       => _s.LuaBuffAlreadyCast(_sp);
     /// <summary>Apply the buff to the resolved target, then play the fx and its flavor line once.
     /// <paramref name="stats"/>/<paramref name="amounts"/> are the export row's raw <c>'|'</c>-separated fields
@@ -396,8 +397,9 @@ public sealed class SpellContext
         _s.LuaApplyBuff(stats, amounts, (int)durMs, _sp, category);
     /// <summary>Apply a damage-reduction multiplier (Sanctuary &amp;c) to the resolved target — its own slot, not
     /// a stat delta, and PLAYERS ONLY. <paramref name="mult"/> is the incoming-damage multiplier (0.5 = take
-    /// half). False (nothing applied, nothing spent) if the cast resolved to a mob.</summary>
-    public bool applyDeduction(double mult, double durMs) => _s.LuaApplyDeduction(mult, (int)durMs, _sp);
+    /// half). <c>"landed"</c>, or with nothing applied <c>"creature"</c> (the cast resolved to a mob) or <c>"held"</c>
+    /// (they are already in a sanctuary).</summary>
+    public string applyDeduction(double mult, double durMs) => _s.LuaApplyDeduction(mult, (int)durMs, _sp);
 
     /// <summary>Play this spell's cast anim/sound on the caster.</summary>
     public void fxSelf()                => _s.LuaFxSelf(_sp);
@@ -444,9 +446,10 @@ public sealed class SpellContext
     /// checkIfCast guard — a same-category curse is then blocked, which is what makes self-pestilence a defense.)</summary>
     public bool hasStatus(string category) => _s.LuaCurseHasCategory(category, StatusTarget);
     /// <summary>Is the status occupying <paramref name="category"/> on the resolved target THIS spell's own? Pass
-    /// the category that blocked the cast — for a hold the answer picks the
+    /// the category that blocked the cast — for a Blind, a Paralyze or a Static the answer picks the
     /// refusal wording: "You already cast that spell." when this spell is the one running, whoever cast it, "Another
-    /// spell of this type…" for any other. The curse verb does not ask: its lines are the same either way.</summary>
+    /// spell of this type…" for any other. The curse verb does not ask, and a Sleep's or a Doze's line
+    /// does not turn on it: theirs are the same either way.</summary>
     public bool alreadyCast(string category) => _s.LuaAlreadyCastOnTarget(category, _sp, StatusTarget);
     /// <summary>Apply a categorized status to the resolved curse target: <paramref name="category"/> occupies the
     /// exclusivity slot; <paramref name="stat"/>/<paramref name="amount"/> is the effect (e.g. armor -5 → take more
@@ -464,8 +467,6 @@ public sealed class SpellContext
     public bool wardTarget(string mode)      => _s.LuaWardTarget(mode, _targetId);
     /// <summary>Does the resolved ward target already carry a status of <paramref name="category"/>? (PC only.)</summary>
     public bool wardHasStatus(string category) => _s.LuaWardHasStatus(category);
-    /// <summary>The ward-target twin of <see cref="alreadyCast"/>: is the blocking status this same ward?</summary>
-    public bool wardAlreadyCast()              => _s.LuaWardAlreadyCast(_sp);
     /// <summary>Apply the ward to the resolved target: a PC gets the categorized status (shares curse storage,
     /// folds into AC); a mob gets just the stat buff. <paramref name="amount"/> may be 0 (a protection slot).</summary>
     public void applyWard(string category, string stat, double amount, double durMs) =>

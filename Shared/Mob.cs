@@ -201,9 +201,9 @@ public sealed class Mob
     /// tell you whether that very spell is running ("You already cast that spell.") or a different one got there
     /// first ("Another spell of this type is in effect."). RTK draws the same distinction — paralyze.lua answers the
     /// former on its own <c>target.paralyzed</c>, static.lua the latter — it just couldn't express it in general,
-    /// having only one boolean flag per mechanic. A refused curse, dishearten or poison says one line for both cases, as
-    /// RTK's scripts do (<c>Session.BlockedStatusMsg</c>, <c>Session.DisheartenRefusedMsg</c>,
-    /// <c>Session.PoisonRefusedMsg</c>).</para></summary>
+    /// having only one boolean flag per mechanic. A refused curse, dishearten, poison or sleep says one line for both cases,
+    /// as RTK's scripts do (<c>Session.BlockedStatusMsg</c>, <c>Session.DisheartenRefusedMsg</c>,
+    /// <c>Session.PoisonRefusedMsg</c>, <c>Session.SleepRefusedMsg</c>).</para></summary>
     public Dictionary<string, MobStatus>? Statuses;
 
     /// <summary>One occupied status slot: when it lapses, and the spell key that put it there.</summary>

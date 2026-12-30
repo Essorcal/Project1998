@@ -1240,9 +1240,10 @@ public sealed class PeerSweepLockTests
     /// <summary>Two Poets cast Valor at each other again and again while each one's own buff list turns over: a
     /// thread per Poet keeps writing that Poet's own short buffs under that Poet's monitor, as its own casts and the
     /// tick's expiry do, over a list four hundred entries long. The Valor family's slot check reads the TARGET's list from
-    /// the caster's thread (<c>HasStatusCategory</c>, then <c>HasStatusFromSpell</c> once the slot holds the last
-    /// Valor). Every cast either lands or is refused with "You already cast that spell."; none fails with "Valor isn't
-    /// working right now.", which is what an exception inside the verb reads as.
+    /// the caster's thread (<c>HasStatusCategory</c>). Every cast either lands or is refused with "Another spell of that type
+    /// is already in effect."; none fails with "Valor isn't working right now.", which is what an exception inside the verb
+    /// reads as. <c>HasStatusFromSpell</c>, which a Valor's refusal no longer asks, is asked beside each cast, from the same
+    /// thread: a Doze and a Paralyze at a player still ask it.
     /// <para>Red on 3690542 in both builds: the walk of the other player's list throws "Collection was modified" when
     /// that player's own write lands under it, and the cast fails.</para></summary>
     [Fact]
@@ -1268,8 +1269,8 @@ public sealed class PeerSweepLockTests
             RunWithTurnover(race, "the two Poets buffing each other",
                 askers: new Action[]
                 {
-                    () => { for (int i = 0; i < Casts; i++) { a.WithState(() => Cast(a, valor, b.PlayerId)); race.Progress.Bump(); } },
-                    () => { for (int i = 0; i < Casts; i++) { b.WithState(() => Cast(b, valor, a.PlayerId)); race.Progress.Bump(); } },
+                    () => { for (int i = 0; i < Casts; i++) { a.WithState(() => { Cast(a, valor, b.PlayerId); b.HasStatusFromSpell("none"); }); race.Progress.Bump(); } },
+                    () => { for (int i = 0; i < Casts; i++) { b.WithState(() => { Cast(b, valor, a.PlayerId); a.HasStatusFromSpell("none"); }); race.Progress.Bump(); } },
                 },
                 turnovers: new Action[] { () => Write(a, ka++ % Buffs), () => Write(b, kb++ % Buffs) });
 
@@ -1278,8 +1279,8 @@ public sealed class PeerSweepLockTests
             var bLines = bOut.MiniTexts();
             Assert.Equal((0, 0), (aLines.Count(l => l == "Valor isn't working right now."),
                                   bLines.Count(l => l == "Valor isn't working right now.")));
-            Assert.Equal((Casts - 1, Casts - 1), (aLines.Count(l => l == "You already cast that spell."),
-                                                  bLines.Count(l => l == "You already cast that spell.")));
+            const string refused = "Another spell of that type is already in effect.";
+            Assert.Equal((Casts - 1, Casts - 1), (aLines.Count(l => l == refused), bLines.Count(l => l == refused)));
         }
         finally
         {

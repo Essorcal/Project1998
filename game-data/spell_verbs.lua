@@ -34,8 +34,8 @@ function verbs.arch_heal(ctx, row)
   return true
 end
 
--- The refusal line for a blocked exclusivity slot, shared by five verbs: arch_buff, arch_targetbuff, arch_debuff,
--- curse and ward. Not by every verb a slot can refuse: venom's and blind's lines are the engine's
+-- The refusal line for a blocked exclusivity slot, shared by four verbs: arch_buff, arch_targetbuff, arch_debuff
+-- and curse. Not by every verb a slot can refuse: venom's and blind's lines are the engine's
 -- (Session.PoisonRefusedMsg; Session.BlockedStatusMsg, which makes the choice below for the engine's own checks),
 -- and soften says its two itself.
 -- `already` = the slot is held by THIS VERY SPELL, still running, whoever cast it.
@@ -43,17 +43,25 @@ end
 -- already cast that spell." off its own `target.paralyzed`, static.lua answers "A more powerful spell is in
 -- effect." off the very same flag -- and the only reason it had to hand-write the choice per script is that a
 -- mob stored one boolean per mechanic, never the identity of whatever set it. Our slots carry the spell key,
--- so the choice is made once, here, for the four that make it. verbs.curse does not (it passes no `already`): every curse
--- reads "Another spell of this type is in effect.", its own spell or not. The Dishearten family and the Bolsters have a
--- line of their own (OF_THAT_TYPE). A protection keeps its own more specific
+-- so the choice is made once, here, for the spells that make it: Blind, Paralyze, Static, mage Might, the blessings and the
+-- other buffs. verbs.curse does not (it passes no `already`): every curse reads "Another spell of this type is in effect.",
+-- its own spell or not. Sleep, Doze and their kin have RTK's one line, below, whatever holds the slot (the project owner,
+-- 2026-12-29, as RTK; rtklua/Accepted/Spells/mage/sleep.lua:15-16, mage/doze.lua:20-21 and kin). The rest of RTK's one-line
+-- spells say OF_THAT_TYPE. A protection keeps its own more specific
 -- line: that isn't a same-type collision, it's the target being immune, and it can never be the spell you just cast.
--- (Declared up here, not next to its first curse/ward caller, because a `local` further down the file would be
+-- (Declared up here, not next to its curse caller, because a `local` further down the file would be
 -- invisible to arch_buff/arch_debuff above it.)
 local function blockMsg(cat, already)
   if cat == "protections" then return "The target is already protected." end
+  if cat == "sleeps" then return "This spell is already in effect." end   -- Session.SleepRefusedMsg is the engine's copy
   if already then return "You already cast that spell." end
   return "Another spell of this type is in effect."
 end
+
+-- The one line RTK gives the Dishearten family, the wards (Bolster, Harden Armor), the Valor family, the Sanctuary family,
+-- the rogue's Might and Tiger's might, whatever holds the slot and whoever cast it. The line is the refused spell's, not the
+-- holder's.
+local OF_THAT_TYPE = "Another spell of that type is already in effect."
 
 -- BUFF EXCLUSIVITY SLOTS -- RTK Spells/spellTables.lua, verbatim. Buffs were the ONE family that skipped the
 -- checkIfCast guard every other status obeys: arch_buff only cleared its own key and re-applied, so Might was
@@ -91,6 +99,11 @@ set_slot("potency", { "potence_warrior", "spirit_arm_warrior", "touch_of_the_bea
 set_slot("shadowFigures", {
   "shadow_figure_rogue", "spirit_warrior_rogue", "natural_defense_rogue", "ohaengs_armor_rogue",
 })
+-- Every spell cast into "mights" says OF_THAT_TYPE when refused (the project owner, 2026-12-29, as RTK; under
+-- rtklua/Accepted/Spells/: mage/valor.lua:17-18, poet/valor.lua:16-17, rogue/might.lua:14-15 and their kin,
+-- Subpaths/Barbarian/tigers_might.lua:13-14) but these four: mage/might.lua refreshes and has no line to give, so they keep
+-- blockMsg's two.
+local REFRESHES_IN_RTK = { might_mage = true, spirit_strength_mage = true, inner_blessing_mage = true, temper_mage = true }
 -- This spell's exclusivity slot, or nil for a buff that has none (and so keeps the old refresh behaviour).
 local function buff_slot(ctx)
   local cat = BUFF_CATEGORY[ctx.spellKey]
@@ -118,14 +131,22 @@ local function apply_buff(ctx, mode, fallbackDur)
   if not ctx:buffTarget(mode) then return false end   -- silent: a cast that finds nothing says nothing
   local cat = buff_slot(ctx)
   -- Slot check before the debit: a re-cast into an occupied slot is a plain "no", not a refresh you paid for.
-  if cat and ctx:buffHasStatus(cat) then ctx:say(blockMsg(cat, ctx:buffAlreadyCast())); return false end
+  if cat and ctx:buffHasStatus(cat) then
+    local one_line = cat == "mights" and not REFRESHES_IN_RTK[ctx.spellKey]
+    ctx:say(one_line and OF_THAT_TYPE or blockMsg(cat, ctx:buffAlreadyCast()))
+    return false
+  end
   local dur = ctx.durationMs > 0 and ctx.durationMs or fallbackDur
-  -- Deduction is an incoming-damage MULTIPLIER in its own scalar slot, not a stat delta, and lands on players
-  -- only; applyDeduction refuses a mob without spending anything, so the debit comes after it commits.
+  -- Deduction (the Sanctuary family) is an incoming-damage MULTIPLIER in its own scalar slot, not a stat delta, and
+  -- lands on players only. That slot is the family's exclusivity slot too, so the engine asks it and fills it in one
+  -- step: a player already in a sanctuary, by one of these, a potion, a Muse's song or a Good earth trap, is refused
+  -- and keeps the one they have (the project owner, 2026-12-29, "Refuse, as RTK"; rtklua/Accepted/Spells/
+  -- mage/sanctuary.lua:24-25, poet/sanctuary.lua:24-25 and kin). Baekho's Cunning is no sanctuary. The debit comes
+  -- after it lands, so neither refusal spends anything.
   if ctx.buffStat == "deduction" then
-    if not ctx:applyDeduction(tonumber(ctx.buffAmt) or 1.0, dur) then
-      ctx:say(ctx.spellName .. " has no effect on that."); return false
-    end
+    local got = ctx:applyDeduction(tonumber(ctx.buffAmt) or 1.0, dur)
+    if got == "creature" then ctx:say(ctx.spellName .. " has no effect on that."); return false end
+    if got == "held" then ctx:say(OF_THAT_TYPE); return false end
     ctx:debitMana(ctx.mana)
     return true
   end
@@ -944,9 +965,6 @@ local CURSE_BEAT_ANIM = {
 }
 local CURSE_BEAT_MS = 1500   -- RTK's creature-timer beat, as CURSE_AROUND_BEAT_MS and CREATURE_BEAT_MS
 
--- The refusal line RTK gives the Dishearten family and the Bolsters, whichever of the two is in the way and whoever cast it.
-local OF_THAT_TYPE = "Another spell of that type is already in effect."
-
 -- What a refused curse says: `category` is the curse's own, `by` what is in its way. The Dishearten family has one line for a
 -- Bolster and for a Dishearten in the way, whichever it is and whoever cast it (the project owner, 2026-12-29, "As RTK";
 -- poet/dishearten.lua:24-31, :90-97, :156-163, :222-229; deteriorate_poet has no script and takes the family's line).
@@ -975,9 +993,10 @@ end
 -- convention). Protections (hoche family) carry NO stat (amount 0) — they exist only to occupy the 'protections'
 -- slot so curses bounce off. Same _buffs storage + category exclusivity as curse, so a warded ally shows up when
 -- an enemy's curse checks hasStatus. category -> self vs ally target and any cooldown are RTK constants (below).
--- A refused Bolster says OF_THAT_TYPE over a Dishearten or a Bolster, the same spell or not (the project owner, 2026-12-29, as
--- RTK; poet/bolster.lua:20-27, :77-84, :134-141, :191-198). Ensure and its three versions have no RTK script; they share
--- the slot and take its line.
+-- A refused ward says OF_THAT_TYPE, the same spell or not (the project owner, 2026-12-29, as RTK): a Bolster over a Dishearten
+-- or a Bolster (poet/bolster.lua:20-27, :77-84, :134-141, :191-198; Ensure and its three versions have no RTK script, share
+-- the slot and take its line), a Harden Armor over a Harden Armor (mage/harden_armor.lua:24-25, poet/harden_armor.lua:23-24
+-- and kin). A protection is never refused (BLOCKS).
 local WARD_SELF     = { protections = true }        -- hoche/immunity/... are self-cast (no target arg)
 local WARD_COOLDOWN = { protections = 180000 }      -- RTK setAether("hoche_warrior", 180000)
 function verbs.ward(ctx, row)
@@ -986,11 +1005,7 @@ function verbs.ward(ctx, row)
   if cd and ctx:onCooldown(ctx.spellKey) then ctx:say(ctx.spellName .. " isn't ready yet."); return false end
   if not ctx:enoughMana(mana) then return false end
   if not ctx:wardTarget(WARD_SELF[row.category] and "self" or "ally") then return false end
-  local by = blockedBy(function(c) return ctx:wardHasStatus(c) end, row.category)
-  if by then
-    ctx:say(row.category == "bolsters" and OF_THAT_TYPE or blockMsg(by, ctx:wardAlreadyCast()))
-    return false
-  end
+  if blockedBy(function(c) return ctx:wardHasStatus(c) end, row.category) then ctx:say(OF_THAT_TYPE); return false end
   ctx:debitMana(mana)
   ctx:applyWard(row.category, row.stat or "", math.floor(tonumber(row.amount) or 0), row.duration or 60000)
   if cd then ctx:setCooldown(ctx.spellKey, cd) end
