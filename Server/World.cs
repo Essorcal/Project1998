@@ -994,11 +994,10 @@ public sealed partial class World
         new[] { (-1,0), (-2,1), (-2,0), (-2,-1) },   // dir 3 = west
     };
 
-    /// <summary>Bladestorm's PC-trigger path (see Content.IsBladestormTrap) — the only trap kind a PLAYER can
-    /// set off; the hazard family (dart/snare/…) stays mob-only. Called from Session.HandleWalk right after a
-    /// successful step commits the new tile — HandleWalk holds no lock of its own, so the resulting damage
-    /// can be applied directly here with no deferred queue (unlike the mob-trigger case in
-    /// TriggerTrapLocked, which fires from inside World.Tick's own lock).</summary>
+    /// <summary>A player's step springs the trap on the new tile, if there is one of a kind that springs on them here.
+    /// Called from Session.HandleWalk right after a successful step commits the new tile, on the stepper's own thread, inside
+    /// their own monitor and with no world lock held, so the trap's effect is applied directly here with no deferred queue
+    /// (unlike the creature's case in TriggerTrapLocked, which fires from inside World.Tick's own lock).</summary>
     public void CheckPlayerTrapTrigger(Session player, ushort mapId, ushort x, ushort y, byte facing)
     {
         Trap? trap;
@@ -1010,14 +1009,19 @@ public sealed partial class World
         // ghost: RTK's click returns first for `block.state == 1` and for `not block:canPK(block)` (this server's canPK, the
         // PvP map), leaving the trap where it is. Read on the stepper's own thread, before the lock.
         bool spySprings = !player.IsDead && Content.IsPvpMap(mapId);
+        // Set Trap's eight kinds the same (the project owner, 2026-12-29, "All seven, as RTK" and "Poison, as the script says";
+        // each click's own block.state and canPK tests, NPCs/trap/rogue_traps/*.lua), and nothing for a player who is
+        // leaving or whose session a second login has replaced: the trap stays for the next one along.
+        bool setTrapSprings = spySprings && !player.LeavingOrReplaced;
         lock (_lock)
         {
             var m = Map(mapId);
             // The trap kinds a PLAYER sets off: bladestorm (an AoE decoy), shiver (a cosmetic fall echo — see
             // Session.TryMythicFallRoom), ambush (a cave mob-spawn tile — see Content.AmbushMapDef), and Spy kit's three
-            // and the Pit trap where they may touch the stepper. The hazard family (dart/snare/…) stays mob-only.
+            // and the Pit trap, and Set Trap's eight, where they may touch the stepper.
             trap = m.Traps.FirstOrDefault(t => (t.Kind == "bladestorm" || t.Kind == "shiver" || t.Kind == "ambush"
                                                 || t.Kind == SuteAi.FrigidTrapKind || (spySprings && IsSubpathTrap(t.Kind))
+                                                || (setTrapSprings && IsSetTrap(t.Kind))
                                                 || t.Kind == GoodEarthTrap)
                                                && t.X == x && t.Y == y);
             if (trap is null) return;
@@ -1041,11 +1045,13 @@ public sealed partial class World
         // Good earth's trap: its click on the stepper, written on their own thread inside their own monitor. It stays.
         if (goodEarth) { player.SpringGoodEarth(); return; }
         // The trap is gone, so its revealed marker goes with it (RTK removeTrapItem before npc:delete) — on
-        // every client that spotted it, not just the stepper's. Runs for all three PC-triggerable kinds; only
-        // ambush is revealable today, so for the other two it's a no-op on every session.
+        // every client that spotted it, not just the stepper's. Runs for every kind a player springs; only ambush and Set
+        // Trap's eight are revealable, so for the others it's a no-op on every session.
         Broadcast(mapId, p => p.ClearTrapMarker(trap.Id));
         // Spy kit's trap: its spell on the stepper, written on their own thread inside their own monitor.
         if (IsSpyTrap(trap.Kind)) { player.SpringSpyTrap(trap.Kind, trap.OwnerId); return; }
+        // One of Set Trap's eight: its script on the stepper, the same way.
+        if (IsSetTrap(trap.Kind)) { player.SpringSetTrap(trap.Kind, trap.OwnerId); return; }
         // The Pit trap: its strike on the stepper, from its owner's max vita and mana as they stand now (a peer read of
         // the owner, no monitor of theirs taken), written on the stepper's own thread inside their own monitor.
         if (trap.Kind == PitTrap)
@@ -1243,6 +1249,36 @@ public sealed partial class World
     private static readonly Dictionary<string, int> TrapDamage = new()
         { ["dart"] = 500, ["repeating"] = 500, ["spear"] = 3500, ["death"] = 11650 };
 
+    /// <summary>Is <paramref name="kind"/> one of the eight Set Trap sets (<see cref="Content.TrapWireKind"/>)? A creature
+    /// springs one wherever it steps on it, a player only alive and on a PvP map (<see cref="CheckPlayerTrapTrigger"/>).</summary>
+    internal static bool IsSetTrap(string kind) =>
+        TrapDamage.ContainsKey(kind) || kind is "snare" or "flash" or "sleep" or "poison";
+
+    /// <summary>The strike of one of the four damage kinds before armour, or 0 for a kind that strikes nothing
+    /// (<see cref="TrapDamage"/>), and the graphic it plays over its victim: 44 for a Death trap, 12 for the rest
+    /// (death_trap.lua:26; dart_trap.lua:26, repeating_dart_trap.lua:25, spear_trap.lua:26).</summary>
+    internal static int SetTrapStrike(string kind) => TrapDamage.GetValueOrDefault(kind);
+    internal static int SetTrapStrikeAnim(string kind) => kind == "death" ? 44 : 12;
+
+    // Set Trap's other four on a player, from their RTK scripts (NPCs/trap/rogue_traps/, Spells/NPCs/blind.lua:3).
+    internal const string SnareTrapKey = "snare_trap", SleepTrapKey = Mob.SleepTrapKey, FlashTrapKey = "blind";
+    /// <summary>The slot a Snare trap's armour takes. RTK's <c>snares</c> table (Spells/spellTables.lua:287) is one of its
+    /// own, not <c>curses</c>: a Vex or a Pestilence still lands over a Snare (their scripts ask <c>checkIfCast(curses)</c>
+    /// alone), a boss's curse shrug and Last Stand leave it, and Atone removes both (Spells/poet/atone.lua:14-15). It is not named
+    /// "snares" because a Barrier's hold already has that name here (<see cref="BarrierHoldSlot"/>), and the two are
+    /// different things.</summary>
+    internal const string SnareTrapSlot = "snare_trap";
+    internal const int SnareTrapMs = 75_000, SnareTrapArmor = 20, SnareTrapAnim = 1;    // snare_trap.lua:36, :56, :62
+    internal const int FlashTrapMs = 10_000;                                              // blind.lua:3
+    internal const int SleepTrapPcBeatMs = 1000;                // a player's while_cast, rtk/src/map/pc.c:192
+    internal const int PoisonDartPcMs = 224_000;                // poison_dart_trap.lua:35-38
+
+    /// <summary>A Poison dart trap's beat on a player: 1% of <paramref name="baseVita"/>, at least 1 and at most 1,000
+    /// (poison_dart_trap.lua:53-59), to the nearest whole vita as RTK's engine takes it (<c>(int)(dmg + 0.5f)</c>,
+    /// <c>rtk/src/map/sl.c</c>, pcl_sendhealth).</summary>
+    internal static int PoisonDartTick(long baseVita) =>
+        (int)Math.Clamp((long)Math.Floor(baseVita * 0.01 + 0.5), 1, PoisonDartTickCap);
+
     /// <summary>Trap kinds only a PLAYER springs — a wandering mob walks over one and leaves it alone. RTK
     /// gates both inside the trap NPC's own click hook: <c>MobSpawnNpc</c> (our "ambush") and the tiger
     /// caves' <c>WarpTrapShiverNpc</c> (our "shiver") each bail out unless <c>block.blType == BL_PC</c>. The
@@ -1324,13 +1360,13 @@ public sealed partial class World
     }
 
     // Nexus Atlas's rogue page (2002-12-30): "Sleep trap casts a 38 second sleep on whoever walks on it."
-    private const int SleepTrapMs = 38_000;
-    private const int SleepTrapBeatAnim = 2;                    // sleep_trap.lua:45, block:sendAnimation(2)
+    internal const int SleepTrapMs = 38_000;
+    internal const int SleepTrapBeatAnim = 2;                   // sleep_trap.lua:45, block:sendAnimation(2)
     internal const int PoisonDartAnim = 11;                     // poison_dart_trap.lua:49, block:sendAnimation(11, 5)
-    private const int PoisonDartBeatAnim = 1;                   // poison_dart_trap.lua:60, block:sendAnimation(1, 5)
+    internal const int PoisonDartBeatAnim = 1;                  // poison_dart_trap.lua:60, block:sendAnimation(1, 5)
     private const int PoisonDartTickCap = 1000;                 // poison_dart_trap.lua:54-56
     private const int PoisonDartLowFigure = 1 + 1500, PoisonDartHighFigure = 1 + 30000;   // poison_dart_trap.lua:40
-    private const string PoisonDartKey = "poison_dart_trap";    // the duration's name in RTK
+    internal const string PoisonDartKey = "poison_dart_trap";    // the duration's name in RTK
 
     // ---- Geomancer's Good earth traps (RTK GoodEarthAsvTrapNpc, Spells/Subpaths/Geomancer/good_earth.lua:79-91) ----------
     // An unowned trap NPC on each open tile around the caster (Session.LuaSetTrapsAround), never drawn and never shown by
