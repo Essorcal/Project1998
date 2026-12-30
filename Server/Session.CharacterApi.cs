@@ -225,7 +225,7 @@ public sealed partial class Session : QuestState.ISessionStore
     }
 
     /// <summary>The periodic sweep's flush of this session: <see cref="FlushNow"/>, and also a write when the
-    /// character is clean but has a spell wait running and the row would be more than <see cref="WaitSaveMs"/> old by
+    /// character is clean but has a spell wait or a sleep running and the row would be more than <see cref="WaitSaveMs"/> old by
     /// the next sweep (#440; <see cref="WaitsDue"/>). The sweep is the only thing that visits an
     /// idle player, so it is the only place that asks. A session that never entered the world, has logged out or was
     /// replaced gets no such write.

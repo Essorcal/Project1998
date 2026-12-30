@@ -2023,7 +2023,7 @@ public sealed partial class Session
     /// that cadence for as long as the status runs (RTK <c>while_cast</c> — doze/sleep do this, paralyze
     /// doesn't). The spell's sound plays once, here, and does not repeat.
     /// <para>Mostly mob-only: RTK's paralyze, static, blind and Sleep all reject <c>BL_PC</c>. <b>Doze is the
-    /// exception</b> (<see cref="Content.HoldHitsPlayers"/>) and lands on another player in a PvP map — see
+    /// exception</b> (<see cref="Content.HoldHitsPlayers(SpellDef)"/>) and lands on another player in a PvP map — see
     /// <see cref="ReceiveSleep"/> for what a hold can and can't mean against a 4.95 client.</para>
     /// False (with the RTK notice, no mana spent) if there's no legal target, or the slot is already occupied —
     /// which is what stops the same hold being chain-cast to keep something locked down forever. Those refusals
@@ -2334,8 +2334,10 @@ public sealed partial class Session
     {
         using var _ = EnterState();   // #29: cross-thread entry into this session's state
         if (durMs <= 0) { Log.Info($"      -x {name}: zero duration, nothing applied"); return; }
+        if (_leaving || IsReplaced) return;   // one who has gone keeps what they left with
         ReceiveCurse("", 0, durMs, key, name, category);   // no stat effect — the slot IS the effect
         _sleepUntil = Environment.TickCount64 + durMs;
+        MarkDirty();   // a Doze holds after a relog (CaptureHeld)
         // The drowse keeps redrawing over your head for as long as it holds (RTK doze's `while_cast`), which
         // is also what tells everyone watching that you're out of the fight.
         if (anim > 0 && repeatFxMs > 0)
@@ -2648,6 +2650,7 @@ public sealed partial class Session
         bool was = Asleep;
         _sleepUntil = 0; _sleepFxAnim = 0;
         BuffRemoveAll(b => b.Category == "sleeps");
+        MarkDirty();   // woken: an older row must not put them back to sleep after a crash
         if (was) { SendMiniText(byDamage ? "The pain wakes you." : "You wake up."); SendStats(); }
     }
 
@@ -2663,7 +2666,7 @@ public sealed partial class Session
     {
         if (Volatile.Read(ref _sleepUntil) == 0) return;   // the common case: no monitor entered at all
         using var _ = EnterState();   // #29: cross-thread entry into this session's state
-        if (_sleepUntil == 0) return;
+        if (_sleepUntil == 0 || _leaving || IsReplaced) return;   // one who has gone: what is left stands (CaptureHeld)
         if (!Asleep) { WakeUp(byDamage: false); return; }
         if (_sleepFxAnim <= 0 || Environment.TickCount64 < _sleepFxNext) return;
         _sleepFxNext = Environment.TickCount64 + _sleepFxEvery;

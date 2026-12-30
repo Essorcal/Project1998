@@ -1854,7 +1854,9 @@ public static partial class Content
     private static readonly HashSet<string> PlayerHoldSpells = new(StringComparer.OrdinalIgnoreCase)
         { "doze_mage", "voids_touch_mage", "still_ethers_mage", "still_waters_mage" };
     /// <summary>May this hold be cast on another PLAYER (in a PvP map)? True only for the Doze family.</summary>
-    public static bool HoldHitsPlayers(SpellDef sp) => PlayerHoldSpells.Contains(sp.Key);
+    public static bool HoldHitsPlayers(SpellDef sp) => HoldHitsPlayers(sp.Key);
+    /// <summary>The same by key: is this one of the four Doze spells?</summary>
+    public static bool HoldHitsPlayers(string key) => PlayerHoldSpells.Contains(key);
 
     // (The Sage ladder — Share Wisdom and its four upgrades, RTK Spells/common/sage.lua — needs no classifier
     // here: it is bound to the `sage_shout` verb by SpellParams rows, since its per-tier mana and cooldown are

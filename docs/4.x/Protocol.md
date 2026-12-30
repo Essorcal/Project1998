@@ -3397,7 +3397,9 @@ have a row (100 % of the four caster classes' teachable sets); the rest fall bac
 - **Heal** → evaluates the real heal amount and restores the caster's HP (clamped to effective max).
 - **Buff** → applies the spell's timed stat modifier(s) (might/hit/dam/…) for its RTK duration as an
   `ActiveBuff`, folded live into the HUD/profile/melee through `Session.Totals()` (gear + buffs) and persisted
-  across a relog (§ timed-effect persistence). A buff belongs to an **exclusivity slot** (RTK `checkIfCast` /
+  across a relog (§ timed-effect persistence): its clock runs on while the player is away. Two things' clocks stop at the
+  logout instead, as RTK's do, and go on at the next login with the time they had left: a spell's own wait
+  and the four Dozes (the hold, slot, line and harder next hit) (`Session.CaptureHeld`). A buff belongs to an **exclusivity slot** (RTK `checkIfCast` /
   `spellTables.lua`: `mights`, `blessings`, `potency`, `shadowFigures`), and while that slot is running the
   cast is **refused** — *"You already cast that spell."* when the slot holds that same spell, *"Another spell of
   this type is in effect."* when it holds a different one — rather than refreshed. Same slot machinery as curses,
