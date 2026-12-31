@@ -155,6 +155,45 @@ public sealed class WardOnAGhostTests
         }
     });
 
+    private static readonly FieldInfo WardPc = Private("_wardPc"), BuffPc = Private("_buffPc");
+    private static readonly TimeSpan Bound = TimeSpan.FromSeconds(30);   // a hang's bound, never a wait on a healthy run
+
+    /// <summary>The same death under the whole cast, so that the verb's own half is asked too: it says the refusal's line, and
+    /// charges, poses and says "You cast X." only after the write has landed. This thread holds the target's monitor. The
+    /// caster's real 0x0F frame runs on another, finds the target alive and stops at that monitor, in the step that writes
+    /// (<c>Session.TakeWard</c>, <c>Session.TakeSanctuary</c>): nothing between the target found and that step waits. Then
+    /// the target dies and the monitor is let go. No sleep and no race: the order is the same on a busy machine.
+    /// <para>Red for the two wards with the debit in <c>verbs.ward</c> before <c>applyWard</c>, with its refusal ignored, or
+    /// with <c>livingOnly</c> passed false; for the Sanctuary with the debit in <c>apply_buff</c> before
+    /// <c>applyDeduction</c>.</para></summary>
+    [Theory]
+    [InlineData("harden_armor_poet")]
+    [InlineData("bolster_poet")]
+    [InlineData("sanctuary_poet")]
+    public void OneWhoDiesUnderTheCastCostsNothing(string key) => With(Town, key, (caster, target) =>
+    {
+        FieldInfo found = Lines[key].Line == Sanctuary ? BuffPc : WardPc;
+        Exception? fault = null;
+        bool waited = false;
+        var cast = new Thread(() => { try { Cast(caster, target); } catch (Exception e) { fault = e; } })
+                   { IsBackground = true, Name = "caster" };
+        target.S.WithState(() =>
+        {
+            cast.Start();
+            waited = SpinWait.SpinUntil(() => (cast.ThreadState & ThreadState.WaitSleepJoin) != 0
+                                              && ReferenceEquals(found.GetValue(caster.S), target.S), Bound);
+            Kill(target);
+        });
+        Assert.True(cast.Join(Bound), "the cast never finished");
+        Assert.Null(fault);
+        Assert.True(waited, "the cast never stopped at the target's monitor");
+        Assert.Equal((Lines[key].Line, Mana, "", true),
+                     (string.Join(" | ", SpellCastSupport.MiniTexts(caster.Out)), caster.C.Mp, State(target.S), target.S.IsDead));
+        foreach (var p in new[] { caster, target })
+            Assert.True(p.Out.BodiesOf(ServerOp.Effect).Count == 0 && p.Out.BodiesOf(ServerOp.Action).Count == 0, "drawn");
+        Assert.Empty(SpellCastSupport.MiniTexts(target.Out));
+    });
+
     // ===== helpers =======================================================================================
 
     private sealed record Who(Session S, RecordingOutbound Out, Character C);
