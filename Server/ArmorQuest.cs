@@ -78,9 +78,10 @@ public static class ArmorQuest
     /// <summary>Crafting skill-point registry keys, one per manufacturing skill, and the point total each
     /// needs to read as <b>Adept</b> (RTK <c>crafting.skillPointsPerLevel</c>, rank 4 of 11).
     ///
-    /// <para><b>Nothing writes these yet, and Poet Sun step 5 is therefore a hard stop.</b> That is
-    /// deliberate and was chosen over skipping the step: both period pages carry it ("become Adept in a
-    /// Manufacturing skill", "Adept, or higher, in a Refining Skill"), so it belongs in the chain, and a
+    /// <para><b>Nothing writes these yet, and Poet Sun step 5 is therefore a hard stop.</b> It is the chain's
+    /// second: step 3 stops it first, asking for ten <c>crafted_white_amber</c>, which nothing here drops, sells
+    /// or makes. The gate is deliberate and was chosen over skipping the step: both period pages carry it
+    /// ("become Adept in a Manufacturing skill", "Adept, or higher, in a Refining Skill"), so it belongs in the chain, and a
     /// gate wired to a real check is one line from working the day manufacturing crafting is ported.
     /// Gathering is modelled (Session.Harvest.cs) but feeds none of these three: tailoring, smithing and
     /// carpentry take their points from crafting items, and there are no recipes here.</para></summary>
@@ -645,7 +646,8 @@ public static class ArmorQuest
                     Unmet = "You have yet to worship all four totems, please return to me when you have done so.",
                     OnPay = c => c.Quest(SunKey).Set(TotemSteps, 0),
                 },
-                // The hard stop. See ManufactureSkills: the gate is real, and nothing fills it yet.
+                // The second hard stop, after step 3's crafted ambers, which have no source here. See
+                // ManufactureSkills: the gate is real, and nothing fills it yet.
                 new ArmorStep
                 {
                     Ask = new[] { "Next I would like to see your devotion to the crafts. You will need to be the level of Adept or higher in either Tailoring, Smithing, or Carpentry." },

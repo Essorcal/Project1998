@@ -162,7 +162,9 @@ amber that cannot work is worse served by silence than by a sentence.
 ## Poet — Robes / Gown
 
 ### Star · level 66 · Rabbit karma
-1. Slay **9 Nine-tailed foxes** ("once for each tail").
+1. Slay **9 Nine-tailed foxes** ("once for each tail"). Two live in the Kugnae fox caves (maps 73 and 75-78) and
+   three in the Buya ones (393-399), on a random map and tile each time. Killed ones come back at the next tenth
+   minute of the clock (`MobSpawnRules.csv`'s `Regions`).
 2. **2 Sen gloves and 1 Titanium lance.**
 3. **1 Will, 1 Karma.**
 
@@ -175,9 +177,10 @@ amber that cannot work is worse served by silence than by a sentence.
 ### Sun · level 86 · Bear karma
 1. Slay the **Massive scorpion**.
 2. Slay **Sute**.
-3. **10 Crafted white ambers, 1 Purified water, 6 Sen gloves.**
+3. **10 Crafted white ambers, 1 Purified water, 6 Sen gloves** — ⚠ **currently a hard stop**: nothing here sells,
+   drops or crafts a Crafted white amber.
 4. **Worship all four totems in order** — Chung ryong, Baekho, Ju Jak, Hyun moo (see *Totem worship*).
-5. **Adept or higher in Tailoring, Smithing or Carpentry** — ⚠ **currently a hard stop**, see below.
+5. **Adept or higher in Tailoring, Smithing or Carpentry** — ⚠ **a second hard stop**, see below.
 6. **2 Titanium lances.**
 7. Your **Moon** garment · **5 Karma** (no stat points).
 
@@ -352,19 +355,32 @@ you are not careful", but nothing in Atlas or RTK says the cast itself docks kar
 the obvious one — shepherding a level-3 through twelve insights means hunting far below your own level, which
 is where the karma goes. Inventing a debit would be guessing.
 
-### ⚠ Crafting rank — Poet Sun step 5 is a hard stop
+### ⚠ Crafting — Poet Sun steps 3 and 5 are hard stops
 
-Both pages carry the step ("become Adept in a Manufacturing skill" / "Adept, or higher, in a Refining
-Skill"), so it belongs in the chain. There is **no crafting skill system** on this server — no skill points,
+Step 3 asks for ten Crafted white ambers (`crafted_white_amber`). The item exists in `Items.csv`, but nothing
+drops, sells or makes it, so **the chain stops there today**, before it ever reaches the crafting rank.
+
+Step 5 would stop it again. Both pages carry the step ("become Adept in a Manufacturing skill" / "Adept, or
+higher, in a Refining Skill"), so it belongs in the chain. There is **no crafting skill system** on this server — no skill points,
 no ranks, and no manufacturing recipes to earn them from. Gathering is modelled
 (`Session.Harvest.cs`) but feeds none of Tailoring, Smithing or Carpentry.
 
 **Decision (owner's call): implement the gate faithfully and leave it blocked.** It reads a real per-skill
 point registry against RTK's Adept thresholds (`ArmorQuest.ManufactureSkills` — Tailoring 3910,
-Smithing 2040, Carpentry 2250); nothing writes those keys yet, so **Poet Sun is walkable through step 4 and
-then stops.** The day manufacturing crafting is ported, this step starts working with no change here.
+Smithing 2040, Carpentry 2250); nothing writes those keys yet. The day manufacturing crafting is ported, this step starts
+working with no change here.
 
-The three other paths' Sun chains are unaffected and complete end to end.
+### How far each chain can be walked
+
+Read from the code and the data on 2026-12-31: whether everything a step asks for has a source here. Nobody walked
+the chains in play for this.
+
+| Path | Star | Moon | Sun |
+|---|---|---|---|
+| Warrior | to the end | to the end | to the end, but step 1 needs a GM to record two wins with `@carnage` |
+| Rogue | to the end | to the end | to the end |
+| Mage | to the end | to the end | to the end |
+| Poet | to the end | to the end | **through step 2**; step 3 has no source for its Crafted white ambers, and step 5 none for its Adept rank |
 
 ---
 

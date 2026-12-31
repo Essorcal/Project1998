@@ -18,8 +18,8 @@ WHAT IT WRITES, AND WHAT IT DOES NOT
 RTK supplies five columns: MobKey, Rooms (map:x:y|...), MaxAlive, CapMaps (|-separated), HpJitter. The checked-in
 file has more, and has been edited by hand since the first run, so the extractor's five columns are NOT the file:
 
-* the columns RTK cannot supply (today FleeBelowPct, SpawnChance, DeathCooldownSec: every column of the file that
-  is not one of the five), whose values were set by hand;
+* the columns RTK cannot supply (today FleeBelowPct, SpawnChance, DeathCooldownSec, Regions: every column of
+  the file that is not one of the five), whose values were set by hand;
 * every row RTK's hooks do not yield (today nine_tailed_fox, ogre_citelam, ogre_maletic), kept as the file has
   it: such a row is the file's own, and one RTK stopped yielding is removed by editing the file, not by this;
 * the `#` comment lines, which sit above the row they explain;

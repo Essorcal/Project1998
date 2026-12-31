@@ -347,9 +347,21 @@ public static partial class Content
     /// spawner: <c>local chance = math.random(1,10); if chance == 1 then</c>), and
     /// <paramref name="DeathCooldownSec"/> is the floor between one being killed and the next being allowed
     /// (its <c>lastDeath</c> map registry). Together with <paramref name="MaxAlive"/> they are what makes a
-    /// creature like Citelam a find rather than a fixture.</summary>
+    /// creature like Citelam a find rather than a fixture.
+    ///
+    /// <para><paramref name="Regions"/> places the creature with no spawn row at all: each region is a list of
+    /// maps that share one number of living creatures, at most one to a map, on a fresh map and tile every time
+    /// (<see cref="SpawnRegionDef"/>). Null and empty both mean the creature has none.</para></summary>
     public sealed record MobSpawnRuleDef(string MobKey, (ushort Map, ushort X, ushort Y)[] Rooms,
-        int MaxAlive, ushort[] CapMaps, int FleeBelowPct = 0, int SpawnChance = 0, int DeathCooldownSec = 0);
+        int MaxAlive, ushort[] CapMaps, int FleeBelowPct = 0, int SpawnChance = 0, int DeathCooldownSec = 0,
+        SpawnRegionDef[]? Regions = null);
+
+    /// <summary>One region of a creature that lives "somewhere in these caves" (RTK's
+    /// <c>Mobs/boss_spawn.lua</c>): <paramref name="Count"/> of it alive at most over all of
+    /// <paramref name="Maps"/> together, filled up to that number at every whole multiple of
+    /// <paramref name="EverySec"/> on the clock (600 is :00, :10, :20 and so on). Run by
+    /// <c>World.SpawnDirector</c>.</summary>
+    public sealed record SpawnRegionDef(ushort[] Maps, int Count, int EverySec);
 
     public static IReadOnlyDictionary<string, MobSpawnRuleDef> MobSpawnRules
     {
