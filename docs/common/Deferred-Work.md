@@ -24,19 +24,23 @@ The karma system itself is built (`Server/Karma.cs`, `Tests/KarmaTests.cs`) — 
 ladder, `Meets` gates, `AddKarma`/`RemoveKarma`, and RTK's `Tools.checkKarma` scum floor, with Lua bindings.
 What is missing is almost everything that *uses* it.
 
-### Nothing removes karma
+### Two of RTK's karma drains are not ported
 
-The only call site in our content is Chu Rua's `addKarma(1)`. Karma is therefore monotonically increasing:
-the Rat and Snake bands and the `<= -3` scum floor are unreachable, and `KarmaTooLow()` is wired into the
-Chu Rua speech NPCs but can never fire. RTK's drains, none of which are ported:
+Karma goes down here as well as up. Of the drains in RTK's scripts, four are ported and two are not:
 
-| Source | Amount | RTK path |
-|---|---|---|
-| Class trainers, failed oath | -3 (mage/rogue/warrior), -5 (poet) | `NPCs/Common/*_trainer.lua` |
-| Dog linguist | -4 | `NPCs/Common/dog_linguist.lua:433` |
-| Monk `forgive` | variable penalty | `Spells/Subpaths/Monk/forgive.lua:50` |
-| Faerie light | -25 to -30 | `Scripts/faerieLight.lua:19` |
-| Fishing (level 15+ branch) | -0.001 | `NPCs/Common/fishnpc.lua:78` |
+| Source | Amount | RTK path | Here |
+|---|---|---|---|
+| Class trainers, the price of a finished armour | Star -1, Moon -2, Sun -3 (mage/rogue/warrior) or -5 (poet) | `NPCs/Common/*_trainer.lua` | Ported: the `Final` steps in `Server/ArmorQuest.cs`, taken in `Server/ArmorQuestAbility.cs` |
+| Dog linguist, `"cleanse"` | -4 | `NPCs/Common/dog_linguist.lua:433` | Ported: `dog_cleanse` in `game-data/npc_dialog.lua` |
+| Monk `forgive`, from the caster | -1 to -2 | `Spells/Subpaths/Monk/forgive.lua:50` | Ported: `verbs.forgive_pick` in `game-data/spell_verbs.lua` |
+| Geomancer `reveal_fate`, "The gods frown upon you.", from the player whose fate it is | -0.25 | `Spells/Subpaths/Geomancer/reveal_fate.lua:142` | Ported: `FATE_OUTCOME` in `game-data/spell_verbs.lua` |
+| Faerie light | -25 to -30 | `Scripts/faerieLight.lua:19` | **Not ported** |
+| Fishing (level 15+ branch) | -0.001 | `NPCs/Common/fishnpc.lua:78` | **Not ported**, nor is the rest of that branch (see "Fishing" below) |
+
+So the bands below zero can be reached. Reveal fate can take a player under 0, into Rat. The only karma the
+dogs' cleanse asks for is more than the `<= -3` scum floor, so a player who has 1 or less when they cleanse comes
+out at -3 or below, a Snake. From then on `KarmaTooLow()` turns them away ("Go away scum!") at every NPC handler
+that asks it. Forgive, cast on a Snake, puts their karma back to 0.
 
 ### Star / Moon / Sun armour chains
 
