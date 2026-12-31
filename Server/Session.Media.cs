@@ -286,7 +286,8 @@ public sealed partial class Session
     // keeps the server bit in phase with the on-screen radio, so the bare `1b <sub>` toggle lands the way the
     // user intended instead of flipping to the opposite state. The handler lives on the options-window object,
     // so this only takes effect once that window exists — hence we send it on F10-open (HandleSetting's sub-0
-    // branch) and re-seed after every synced toggle.
+    // branch) and re-seed after a weather, magic or advice toggle. Fast move, the fourth, is not re-seeded after
+    // its toggle (HandleSetting's 0x09 branch says why).
     internal void SendOptions()
     {
         // 5.33 DIVERGENCE (live-captured 2026-08-21): do NOT re-seed the 5.33 options window. Its inbound
