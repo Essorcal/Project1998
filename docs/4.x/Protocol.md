@@ -1322,7 +1322,7 @@ at dispatch, as in RTK.
 **Emote and pickup are blocked too (2026-10-22), both silently, as in RTK.** Neither goes through
 `BlockedByMount`, so neither says anything: no `0x1A`, no sound, no line.
 - **Emote.** A mounted player's `0x1d` is dropped at the top of `HandleEmotion`, and so is a dead, invisible or
-  transformed player's (`Server/Session.Combat.cs:467`). RTK's `clif_parseemotion` plays only in state 0
+  transformed player's (`Server/Session.Combat.cs:515`). RTK's `clif_parseemotion` plays only in state 0
   (`clif.c:6477-6482`).
 - **Pickup.** A mounted or dead player's `0x07` is dropped at the top of `HandlePickup`, before the crouch and
   before the invisibility break (`Server/Session.Items.cs:168`). RTK's `clif_parsegetitem` returns for states 1 and

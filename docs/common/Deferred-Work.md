@@ -70,14 +70,9 @@ zone around zero would be worth adding at that point, not before.
 The Star, Moon and Sun chains of all four paths are written (`Server/ArmorQuest.cs`,
 `Server/ArmorQuestAbility.cs`); their steps, gates and sources are in [Armor-Quests.md](Armor-Quests.md). Open:
 
-* **Poet Star cannot be finished in play, so Poet Moon and Sun cannot be started.** Its first step counts nine
-  kills of `nine_tailed_fox`, and nothing places that creature. The only Nine-tailed foxes in `Spawns.csv` are
-  `nine_tailed_fox_buya`, `_buya2` and `_buya3`, on map 4, which no warp from another map reaches, and a kill
-  counts under the creature's own key. RTK puts `nine_tailed_fox` out from a timer, on maps 73 and 75-78 and on
-  393-399 (`Mobs/boss_spawn.lua`).
-* **Poet Sun has two more stops.** Step 3 asks for ten `crafted_white_amber`, which nothing here sells, drops or
-  crafts. Step 5 asks for Adept in Tailoring, Smithing or Carpentry, and nothing here raises those skills
-  (`ArmorQuest.ManufactureSkills`). Both wait on crafting.
+* **Poet Sun cannot be finished: it has two stops.** Step 3 asks for ten `crafted_white_amber`, which nothing here
+  sells, drops or crafts. Step 5 asks for Adept in Tailoring, Smithing or Carpentry, and nothing here raises those
+  skills (`ArmorQuest.ManufactureSkills`). Both wait on crafting.
 * **Warrior Sun, step 1,** asks for two carnage wins. There is no carnage system; a GM records a win with
   `@carnage`.
 * **Rogue Sun's karma gate is a source conflict.** nexusatlas says Bear, the tutor board says Tiger. Bear is what
