@@ -2957,7 +2957,9 @@ facades** (a passable gap in a wall sprite with no interior); RTK's authoritativ
 doors are real entrances. `Session.HandleOpen`: reads the faced object, looks it up in the door toggle table
 (transcribed from `open.lua`), mutates the shared `MapData` object layer (so the next 'o' toggles it back), and
 sends the **`0x06` cell-patch** (see §13) to every client on the map to redraw. The client re-renders the
-object layer over the patched rectangle regardless of whether the ground word changed. Full door toggle table:
+object layer over the patched rectangle regardless of whether the ground word changed. The client writes the patch
+into whichever map it holds, so a player who changes maps while it goes out is sent the new map's own cells there
+(`Session.PatchDoor`). Full door toggle table:
 memory `nexustk-495-doors`.
 
 **City gates + the late-arrival replay (2026-08-06).** RTK's 4-tile-wide gate run `17670-17673 ↔ 17680-17683`
