@@ -5,15 +5,15 @@ namespace Server;
 
 // The spawn half of World (#37, section 1). World.cs keeps the lock, the heartbeat, NPC placement, the
 // traps and the mob-death path; this file keeps what decides WHEN and WHERE a world creature appears: the
-// POINT roster (Spawn) and the GROUP roster (SpawnGroup), their build from Content, the lazy per-map
-// materialise, the batch refill, the boss death registry and the tile picking. Nested in World, like
-// MobAiTick, so it reaches MapState, Map(), BuildMob, FreeSpawnTile, OccupiedTiles and the tick constants
-// as they are, without widening any of them — and so Spawn and SpawnGroup stay private to the one type
-// that reads them.
+// POINT roster (Spawn), the GROUP roster (SpawnGroup) and the REGION roster (SpawnRegion), their build from
+// Content, the lazy per-map materialise, the batch refill, the boss death registry and the tile picking.
+// Nested in World, like MobAiTick, so it reaches MapState, Map(), BuildMob, FreeSpawnTile, OccupiedTiles and
+// the tick constants as they are, without widening any of them — and so Spawn, SpawnGroup and SpawnRegion
+// stay private to the one type that reads them.
 public sealed partial class World
 {
     /// <summary>
-    /// The two spawn rosters and everything that runs them. One per <see cref="World"/>, built by the
+    /// The three spawn rosters and everything that runs them. One per <see cref="World"/>, built by the
     /// constructor before <c>PopulateSpawns</c> and called at the same five moments the code was called
     /// when it lived in World.cs: <see cref="Build"/> at start-up and on <c>@reload</c>
     /// (<see cref="RebuildPopulation"/>), <see cref="EnsureMaterialized"/> when a player enters a map,
@@ -32,9 +32,9 @@ public sealed partial class World
         private readonly World world;
 
         internal SpawnDirector(World world) => this.world = world;
-        // ---- the two spawn systems ------------------------------------------------------------------
+        // ---- the three spawn systems ----------------------------------------------------------------
         //
-        // RTK runs two, and so do we, because they behave nothing alike:
+        // RTK runs three, and so do we, because they behave nothing alike:
         //
         //   POINT (Spawn, below) — the C engine's static table. One mob per point, revived on its OWN tile
         //   `MobSpawnTime` seconds after it dies. Towns, and the trap-ambush supplement. Per-kill, per-point.
@@ -43,6 +43,10 @@ public sealed partial class World
         //   all. One clock per handleSpawn call; when it elapses the whole group is topped back up to its caps
         //   in a single batch at freshly-rolled tiles. That is what makes clearing a room mean something: the
         //   room stays cleared for the full timer, and no amount of camping the corpse makes it come back.
+        //
+        //   REGION (SpawnRegion, below) — the Lua cron job (Mobs/boss_spawn.lua), which is the Nine-tailed fox
+        //   and nothing else. One number for a whole cave of maps, never two on one map, a fresh map and tile
+        //   each time, filled up at the marks of the clock. Per region, never per kill.
         //
         // The old code ran everything on the point model with one global ~18s cadence, which turned every cave
         // into a treadmill — kill, wait 18s, kill the same mob again — and is exactly the farming loop the
@@ -85,6 +89,21 @@ public sealed partial class World
             public ushort MinX, MinY, MaxX, MaxY;            // placement box; all-zero ⇒ anywhere walkable
             public readonly List<(MobDef Def, int Cap)> Members = new();
         }
+        /// <summary>One <see cref="Content.SpawnRegionDef"/> of a creature's rule: <see cref="Cap"/> of it
+        /// alive over all of <see cref="Maps"/> together, at most one placed to a map.
+        /// <see cref="NextFillUnix"/> is absolute unix seconds, like <see cref="SpawnGroup.NextBatchUnix"/>, and
+        /// always 0 or a mark of the clock (<see cref="NextMark"/>), so a mark that passes while nobody is in the
+        /// region is not lost: the next player to enter finds the region filled. It keeps no list of its
+        /// creatures: they are counted on the maps each time, so nothing has to give a place back when one is
+        /// killed, taken off its map or torn down by <c>@reload</c>.</summary>
+        private sealed class SpawnRegion
+        {
+            public MobDef   Def = null!;
+            public ushort[] Maps = Array.Empty<ushort>();   // only maps the client renders, each once
+            public int      Cap;
+            public int      EverySec;
+            public long     NextFillUnix;                   // when it may next be filled (0 = immediately)
+        }
         private readonly Dictionary<ushort, List<Spawn>> _spawns = new();   // map -> its spawn points
         /// <summary>The points whose creature has rooms (#333), each once, filed under every map in its
         /// <see cref="Spawn.RoomMaps"/>: built on the first entry to any of them
@@ -93,6 +112,7 @@ public sealed partial class World
         /// the per-map question is asked once per map per roster, on its first entry.</summary>
         private readonly List<Spawn> _roomPoints = new();
         private readonly Dictionary<ushort, List<SpawnGroup>> _groups = new();   // map -> its batch spawn groups
+        private readonly List<SpawnRegion> _regions = new();                 // every region of every creature: a handful
         private readonly Dictionary<uint, Spawn> _mobSpawn = new();          // live mob id -> its spawn point
         // Maps whose spawn roster has been materialized (mobs instantiated). Populated lazily on first player
         // entry (EnsureMaterialized) so the world's ~21k hunting-map mobs don't all instantiate — and load their
@@ -114,9 +134,10 @@ public sealed partial class World
         /// tick's throttle re-stacks a fault that never stops (<c>MobFaultRestackBeats</c>).</summary>
         private const long EntryRestackSec = 3600;
 
-        /// <summary>Build the <c>_spawns</c> + <c>_groups</c> rosters from the current <see cref="Content.Spawns"/>
-        /// and <see cref="Content.AreaSpawns"/>. Caller holds <c>_lock</c> and has already cleared both if
-        /// rebuilding. Shared by startup <see cref="PopulateSpawns"/> and the live <see cref="RebuildPopulation"/>.</summary>
+        /// <summary>Build the <c>_spawns</c>, <c>_groups</c> and <c>_regions</c> rosters from the current
+        /// <see cref="Content.Spawns"/>, <see cref="Content.AreaSpawns"/> and <see cref="Content.MobSpawnRules"/>.
+        /// Caller holds <c>_lock</c> and has already cleared them if rebuilding. Shared by startup
+        /// <see cref="PopulateSpawns"/> and the live <see cref="RebuildPopulation"/>.</summary>
         internal (int points, int skipped, int groups, int capped) Build()
         {
             Debug.Assert(world.HoldsWorldLock, LockNote);
@@ -181,6 +202,15 @@ public sealed partial class World
                     });
                 points += ad.Count;
             }
+
+            foreach (var rule in Content.MobSpawnRules.Values)
+                foreach (var region in rule.Regions ?? Array.Empty<Content.SpawnRegionDef>())
+                {
+                    var def = Content.MobByKey(rule.MobKey);
+                    var maps = region.Maps.Where(Content.Maps.ContainsKey).ToArray();        // the client can render them
+                    if (def is null || maps.Length == 0) { skipped += region.Count; continue; }
+                    _regions.Add(new SpawnRegion { Def = def, Maps = maps, Cap = region.Count, EverySec = region.EverySec });
+                }
             return (points, skipped, byGroup.Count, capped);
         }
 
@@ -327,7 +357,9 @@ public sealed partial class World
         ///
         /// <para>Reads only <see cref="Content"/> and the terrain cache, like <see cref="PlacementBox"/>. It
         /// asks the rules, not the roster (which is under <c>_lock</c>): a rule whose creature has no point
-        /// costs a warm nobody needed, never a cold read anyone did. A map with no <c>Maps.csv</c> row, and a
+        /// costs a warm nobody needed, never a cold read anyone did. A creature's REGIONS are warmed the same way
+        /// and for the same reason: a player on one map of a region is what fills it, on any of its maps
+        /// (<see cref="FillRegion"/>). A map with no <c>Maps.csv</c> row, and a
         /// map already cached, costs a dictionary probe (<see cref="MapData.Prewarm"/>).</para></summary>
         internal static void PrewarmRoomMaps(ReadOnlySpan<ushort> watched)
         {
@@ -341,6 +373,9 @@ public sealed partial class World
                     foreach (var room in rooms) MapData.Prewarm(room.Map);
                     break;
                 }
+                foreach (var region in rule.Regions ?? Array.Empty<Content.SpawnRegionDef>())
+                    if (watched.IndexOfAny(region.Maps) >= 0)
+                        foreach (var map in region.Maps) MapData.Prewarm(map);
             }
         }
 
@@ -390,6 +425,7 @@ public sealed partial class World
             // existence around them. Not inside the _materialized guard: this has to be reconsidered on every
             // entry, since that is the only moment a due group on an unwatched map gets looked at.
             RefillGroups(mapId, guarded: entry, ref rows, arriving);
+            EnterRegions(mapId, guarded: entry, ref rows, arriving);   // after the groups, which so see the room they always saw
             world.RefillAmbushLocked(mapId, arriving);   // top up this map's hidden ambush traps (also every entry, same reason)
             world.RefillFrigidLocked(mapId, arriving);   // …and Sute's Cave's hidden cold tiles (Server/SuteAi.cs)
 
@@ -564,6 +600,72 @@ public sealed partial class World
                 taken.Add((x, y));
                 alive++;
             }
+        }
+
+        /// <summary>The first mark of the clock after <paramref name="now"/>: the next whole multiple of
+        /// <paramref name="everySec"/> in unix seconds, never <paramref name="now"/> itself. For 600 that is the
+        /// next :00, :10, :20 and so on.</summary>
+        internal static long NextMark(long now, int everySec) => now - now % everySec + everySec;
+
+        /// <summary>A player is entering <paramref name="mapId"/> (or <c>@reload</c> is filling it again): fill
+        /// every region it belongs to whose mark has passed. That is what a player finds in a region nobody was
+        /// in: RTK's timer runs with nobody there, so the marks that went by have filled it. The whole region is
+        /// filled, on all its maps, not only the one entered. The guard, the fault and the arrival tile are
+        /// <see cref="RefillGroups"/>'. Caller holds <c>_lock</c>.</summary>
+        private void EnterRegions(ushort mapId, bool guarded, ref List<PhaseFault>? faults, (int X, int Y)? arriving)
+        {
+            Debug.Assert(world.HoldsWorldLock, LockNote);
+            foreach (var r in _regions)
+            {
+                if (Array.IndexOf(r.Maps, mapId) < 0) continue;
+                long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                if (now < r.NextFillUnix) continue;
+                try { FillRegion(r, now, mapId, arriving); }
+                catch (Exception e) when (guarded) { (faults ??= new()).Add(new PhaseFault(PhRefills, e, Row: true, mapId, r.Def)); }
+            }
+        }
+
+        /// <summary>Fill one region up to its number and set its clock to the next mark. Caller holds
+        /// <c>_lock</c> and has seen that the region is due.
+        ///
+        /// <para>RTK's <c>boss_spawn.lua</c>, as its Buya half runs it: through the one minute in ten whose number
+        /// ends in 0, a try each second, and each try is up to five draws of a random map and a random cell of it,
+        /// given up at the first map that already has one. By the end of that minute the region is in practice
+        /// full, so it is filled here in one step: for each creature missing, a random map of those without one,
+        /// and a random open tile of it (<see cref="Placeable(ushort, IReadOnlySet{ValueTuple{int, int}}, int, int)"/>,
+        /// the test every other creature here is placed by). A map with no open tile is passed over for another.
+        /// RTK's Kugnae half tries every ten seconds instead; the project owner's word (2026-12-31) is that
+        /// Kugnae's come back no faster than Buya's, because each gives far more experience than anything else in
+        /// those caves.</para>
+        ///
+        /// <para>The living are counted over the whole region first, wherever they have walked, so a survivor
+        /// keeps its place in the number and its map to itself.</para></summary>
+        private void FillRegion(SpawnRegion r, long now, ushort watched, (int X, int Y)? arriving)
+        {
+            Debug.Assert(world.HoldsWorldLock, LockNote);
+            int alive = 0;
+            var free = new List<ushort>(r.Maps.Length);     // the region's maps with none on them
+            foreach (var id in r.Maps)
+            {
+                int here = 0;
+                if (world._maps.TryGetValue(id, out var m))
+                    foreach (var mob in m.Mobs)
+                        if (mob.Alive && !mob.IsNpc && mob.DefId == r.Def.Id) here++;
+                if (here == 0) free.Add(id);
+                alive += here;
+            }
+            while (alive < r.Cap && free.Count > 0)
+            {
+                int i = Random.Shared.Next(free.Count);
+                ushort id = free[i];
+                free.RemoveAt(i);
+                var open = OpenTiles(id, world.OccupiedTiles(id, id == watched ? arriving : null), 0, 0, 0, 0);
+                if (open.Count == 0) continue;
+                var (x, y) = open[Random.Shared.Next(open.Count)];
+                world.BuildMob(id, r.Def, x, y);
+                alive++;
+            }
+            r.NextFillUnix = NextMark(now, r.EverySec);
         }
 
         /// <summary>Create the live mob for a spawn point and register it. Caller holds <c>_lock</c>.</summary>
@@ -784,7 +886,11 @@ public sealed partial class World
         /// every beat. Caller holds <c>_lock</c>.
         ///
         /// <para>Guarded per group member (see <see cref="RefillGroups"/>): a member whose fill throws is
-        /// recorded in <paramref name="faults"/> and costs only itself.</para></summary>
+        /// recorded in <paramref name="faults"/> and costs only itself.</para>
+        ///
+        /// <para>The regions are swept with them: one whose mark has passed is filled while any of its maps has a
+        /// player, on whichever of its maps the draw lands. A region that throws costs only itself, and keeps its
+        /// clock, so it is tried again on the next sweep.</para></summary>
         internal void RefillDueGroups(long tick, ref List<PhaseFault>? faults)
         {
             Debug.Assert(world.HoldsWorldLock, LockNote);
@@ -793,6 +899,19 @@ public sealed partial class World
             {
                 if (!world._maps.TryGetValue(mapId, out var pm) || pm.Players.Count == 0) continue;
                 RefillGroups(mapId, guarded: true, ref faults, arriving: null);
+            }
+
+            foreach (var r in _regions)
+            {
+                long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                if (now < r.NextFillUnix) continue;
+                foreach (var mapId in r.Maps)
+                {
+                    if (!world._maps.TryGetValue(mapId, out var pm) || pm.Players.Count == 0) continue;
+                    try { FillRegion(r, now, mapId, arriving: null); }
+                    catch (Exception e) { (faults ??= new()).Add(new PhaseFault(PhRefills, e, Row: true, mapId, r.Def)); }
+                    break;                                  // the whole region, once
+                }
             }
         }
 
@@ -827,7 +946,7 @@ public sealed partial class World
             }
         }
 
-        /// <summary>Drop both rosters (the points filed under their rooms' maps with them), the materialised set
+        /// <summary>Drop the rosters (the points filed under their rooms' maps with them), the materialised set
         /// and the mob-to-point index ahead of a <see cref="Build"/> from re-read content
         /// (<see cref="RebuildPopulation"/>). The death registry is
         /// deliberately kept: a reload is not a world reset for a boss cooldown. Caller holds <c>_lock</c>.
@@ -845,6 +964,7 @@ public sealed partial class World
             _spawns.Clear();
             _roomPoints.Clear();
             _groups.Clear();
+            _regions.Clear();
             _materialized.Clear();
             _mobSpawn.Clear();
             _entryStacks.Clear();
@@ -858,6 +978,9 @@ public sealed partial class World
         /// the start-up log line.</summary>
         internal int RoomPointCount => _roomPoints.Count;
         internal int RoomMapCount => _roomPoints.SelectMany(sp => sp.RoomMaps!).Distinct().Count();
+        /// <summary>How many regions there are, and how many creatures they cap — the start-up log line.</summary>
+        internal int RegionCount => _regions.Count;
+        internal int RegionCap => _regions.Sum(r => r.Cap);
 
         // ---- test seams (Tests/SpawnDirectorTests.cs) ------------------------------------------------
         // Kept beside the rosters they open rather than in the test project, for the same reason as
@@ -899,6 +1022,22 @@ public sealed partial class World
         {
             Debug.Assert(world.HoldsWorldLock, LockNote);
             return _groups[mapId].Single().NextBatchUnix;
+        }
+
+        /// <summary>When each region of a creature may next be filled (unix seconds), in its rule's order.
+        /// Caller holds <c>_lock</c>.</summary>
+        internal long[] RegionClocksForTest(string key)
+        {
+            Debug.Assert(world.HoldsWorldLock, LockNote);
+            return _regions.Where(r => r.Def.Key == key).Select(r => r.NextFillUnix).ToArray();
+        }
+
+        /// <summary>Set every region clock of a creature, so a test can put its next mark in the past or out of
+        /// reach instead of waiting for the clock on the wall. Caller holds <c>_lock</c>.</summary>
+        internal void SetRegionClocksForTest(string key, long unixSeconds)
+        {
+            Debug.Assert(world.HoldsWorldLock, LockNote);
+            foreach (var r in _regions) if (r.Def.Key == key) r.NextFillUnix = unixSeconds;
         }
 
         /// <summary>Roster reads for the rebuild test. Reads, but reads of state every writer holds the lock

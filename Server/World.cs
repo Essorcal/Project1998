@@ -329,9 +329,9 @@ public sealed partial class World
     /// a generation. No production caller: production always holds the lock already.</summary>
     internal void BumpViewGenForTest(ushort mapId) { lock (_lock) BumpViewGenUnderWorldLock(mapId); }
 
-    // The two spawn systems — the POINT roster (Spawn) and the GROUP roster (SpawnGroup) — and everything
-    // that builds, materialises and refills them live in World.SpawnDirector.cs (#37). Constructed before
-    // PopulateSpawns, which is the first call into it.
+    // The three spawn systems — the POINT roster (Spawn), the GROUP roster (SpawnGroup) and the REGION roster
+    // (SpawnRegion) — and everything that builds, materialises and refills them live in World.SpawnDirector.cs
+    // (#37). Constructed before PopulateSpawns, which is the first call into it.
     private readonly SpawnDirector _spawnDirector;
     private long _tick;                                                  // heartbeat counter (TickMs each)
     private long _slowTicks;                                             // beats the watchdog reported (see SlowTicks)
@@ -719,7 +719,8 @@ public sealed partial class World
         Log.Info($"spawns: {points} spawn points (materialized lazily) across {_spawnDirector.PointMapCount} map(s)" +
                  $", {roomPoints} of them filed under their bosses' rooms on {roomMaps} map(s)" +
                  (skipped > 0 ? $" ({skipped} skipped — unknown map/mob)" : ""));
-        Log.Info($"spawns: {groups} batch groups capping {capped} mobs across {_spawnDirector.GroupMapCount} map(s)");
+        Log.Info($"spawns: {groups} batch groups capping {capped} mobs across {_spawnDirector.GroupMapCount} map(s)" +
+                 $", {_spawnDirector.RegionCount} region(s) capping {_spawnDirector.RegionCap}");
     }
 
     /// <summary>Every tile on a map that something is standing on. Built once per refill sweep and updated as

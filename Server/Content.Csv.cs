@@ -1021,11 +1021,33 @@ public static partial class Content
             int.TryParse(col.Require("FleeBelowPct"), out var fleePct);
             int.TryParse(col.Require("SpawnChance"), out var chance);
             int.TryParse(col.Require("DeathCooldownSec"), out var cooldown);
-            if (rooms.Length == 0 && max <= 0 && fleePct <= 0 && chance <= 0 && cooldown <= 0) continue;
-            d[key] = new MobSpawnRuleDef(key, rooms, max, capMaps, fleePct, chance, cooldown);
+            var regions = ParseSpawnRegions(key, Clean(col.Require("Regions", "")));
+            if (rooms.Length == 0 && max <= 0 && fleePct <= 0 && chance <= 0 && cooldown <= 0 && regions.Length == 0) continue;
+            d[key] = new MobSpawnRuleDef(key, rooms, max, capMaps, fleePct, chance, cooldown, regions);
             col.Keep();
         }
         return d;
+    }
+
+    /// <summary>MobSpawnRules.csv's <c>Regions</c> cell: <c>map+map+...:count:seconds</c>, one region after
+    /// another with <c>|</c> between them, as <c>Rooms</c> separates its rooms. A region that does not read, or
+    /// asks for nothing, is left out with a warning that names the creature: nothing else would say that a
+    /// creature with no other spawn row had quietly left the world.</summary>
+    internal static SpawnRegionDef[] ParseSpawnRegions(string mobKey, string cell)
+    {
+        var regions = new List<SpawnRegionDef>();
+        foreach (var entry in cell.Split('|', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var p = entry.Split(':');
+            var ids = p[0].Split('+');
+            var maps = ids.Select(s => ushort.TryParse(s, out var v) ? v : (ushort)0).Where(v => v != 0).Distinct().ToArray();
+            if (p.Length == 3 && maps.Length == ids.Length
+                && int.TryParse(p[1], out var count) && count > 0 && int.TryParse(p[2], out var every) && every > 0)
+                regions.Add(new SpawnRegionDef(maps, count, every));
+            else
+                Log.Warn($"MobSpawnRules.csv: {mobKey}'s region '{entry}' is not map+map:count:seconds — ignored");
+        }
+        return regions.ToArray();
     }
 
     private static Dictionary<string, MobBossDef> LoadMobBosses(CsvTable csv)
