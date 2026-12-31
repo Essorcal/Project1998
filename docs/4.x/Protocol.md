@@ -3405,7 +3405,10 @@ have a row (100 % of the four caster classes' teachable sets); the rest fall bac
   cast is **refused** — *"You already cast that spell."* when the slot holds that same spell, *"Another spell of
   this type is in effect."* when it holds a different one — rather than refreshed. Same slot machinery as curses,
   wards and holds. Many spells say one line instead, RTK's own, the same spell or not and whoever cast it: a curse over a
-  curse the second line; a poison over a poison *"Another spell of this type is already cast."*; a Sleep or a Doze *"This
+  curse the second line, and so the Blind a weapon casts; a mage's Blind, a Paralyze and their kin the first; Static *"A
+  more powerful spell is in effect."*; a single-tier fury *"This spell is already active."*; Second Sight and its three
+  versions *"Not enough time has elapsed. Please try to cast Second sight again."*, each with its own name; a poison over a
+  poison *"Another spell of this type is already cast."*; a Sleep or a Doze *"This
   spell is already in effect."*; and a Dishearten, a Bolster, a Harden Armor, a Valor, a Sanctuary, a rogue's Might,
   Tiger's might and their kin *"Another spell of that type is already in effect."*. The line is the refused spell's, not
   the holder's: mage Might over a Valor still says the second line. The slot is the point: Might used

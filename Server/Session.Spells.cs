@@ -471,8 +471,8 @@ public sealed partial class Session
         // (Chung Ryong's Rage — an INCREMENTAL fury that climbs tier 1→6 on recast — used to be intercepted
         // here by a hardcoded key check. It is the same shape as Baekho's Cunning, which reaches its verb
         // through a SpellParams row, so it now does too: both bind at the top of ApplyCast and never reach
-        // this dispatch at all. That also keeps it away from the flat CastRage path below, whose "already
-        // benefiting from a fury" block would forbid the climb — the reason for the old interception.)
+        // this dispatch at all. That also keeps it away from the flat CastRage path below, whose refusal
+        // of any fury over a running one would forbid the climb — the reason for the old interception.)
         // A fury whose row carries an aether arms it here, on a cast that landed: this branch returns before the
         // archetype tail that arms every other row's aether (the last lines of this method). Serpent's Fury is the
         // one today, 25 s (the Atlas dog page and tswolf from July 2001; #334). The gate above already refuses a
@@ -2114,7 +2114,7 @@ public sealed partial class Session
     /// (<see cref="HoldRefused"/>'s, or <see cref="LuaHoldTarget"/>'s own under the world lock).</summary>
     private void SayMobSlotTaken(string category, SpellDef sp, Mob mob)
     {
-        SendMiniText(BlockedStatusMsg(category, _world.MobStatusKey(mob, category) == sp.Key));
+        SendMiniText(BlockedStatusMsg(category, sp, _world.MobStatusKey(mob, category) == sp.Key));
         Log.Info($"      -x {sp.Name}: mob {mob.Id} already carries a [{category}]");
     }
 
@@ -2171,26 +2171,34 @@ public sealed partial class Session
     }
 
     // ---- "You already cast that spell." vs "Another spell of this type is in effect." -------------------------
-    // Both are RTK lines, and RTK picks between them by WHAT IS IN THE SLOT: paralyze.lua answers "You already
-    // cast that spell." off its own `target.paralyzed`, static.lua answers "A more powerful spell is in effect."
-    // off the same flag. It could only ever manage that by hand, per script, because a mob carried one boolean
-    // per mechanic and not the identity of what set it. Now that a slot remembers its spell key on both sides
-    // (Mob.MobStatus.Key / ActiveBuff.Key), the distinction is general: re-casting the spell that is running reads
-    // as "you already cast that", whoever cast it, and anything else in the slot reads as "another spell".
+    // Both are RTK lines, and in RTK each script has one of its own, whatever holds the slot. Telling the two cases
+    // apart is this server's: a slot remembers its spell key on both sides (Mob.MobStatus.Key / ActiveBuff.Key), so
+    // re-casting the spell that is running reads as "you already cast that", whoever cast it, and anything else in
+    // the slot reads as "another spell".
     //
-    // Many spells do not draw it, and say one line for both cases (the project owner, 2026-12-29, "RTK's lines", then as
-    // RTK). A curse in the curses slot always answers "Another spell of this type is in effect." (mage/vex.lua:25-26 and kin; spell_verbs.lua's verbs.curse, and LuaApplyCurse below), a poison PoisonRefusedMsg, and
+    // Most spells do not draw it, and say one line for both cases, RTK's own (the project owner, 2026-12-29, "RTK's lines",
+    // then as RTK, and again 2026-12-31). A curse in the curses slot always answers "Another spell of this type is in effect." (mage/vex.lua:25-26 and kin; spell_verbs.lua's verbs.curse, and LuaApplyCurse below), a poison PoisonRefusedMsg, and
     // the Dishearten family, which runs the curse verb in a slot of its own, DisheartenRefusedMsg. The wards (Bolster,
     // Harden Armor), the Valor family, the Sanctuary family, the rogue's Might and Tiger's might say that same line, from
-    // their verbs (spell_verbs.lua's OF_THAT_TYPE). Sleep, Doze and their kin say SleepRefusedMsg. What is left to draw it: Blind, Paralyze, Static, mage
-    // Might and the other buffs.
+    // their verbs (spell_verbs.lua's OF_THAT_TYPE). Sleep, Doze and their kin say SleepRefusedMsg; the Blinds, the
+    // Paralyzes and Static say BlockedStatusMsg's below, and Second Sight and the furies a line of their verb's. What is left
+    // to draw it: mage Might and the other buffs.
 
-    /// <summary>The refusal line for a blocked categorised status. <paramref name="sameSpell"/> = the slot is
-    /// held by the very spell being cast again, and the slot is one that says so (a Blind's or a Paralyze's; not a curse's,
-    /// and not a sleep's, which has one line).</summary>
-    private static string BlockedStatusMsg(string category, bool sameSpell) =>
-        category == "sleeps" ? SleepRefusedMsg
-        : sameSpell ? "You already cast that spell." : "Another spell of this type is in effect.";
+    /// <summary>The refusal line for <paramref name="sp"/>, refused by a blocked categorised status: the refused spell's own
+    /// line, not the holder's. A Sleep, a Blind, a Paralyze and Static have one, RTK's (the project owner, 2026-12-31, for the
+    /// last three; <c>rtklua/Accepted/Spells/mage/blind.lua:25-26</c>, <c>mage/paralyze.lua:22-23</c> and their kin,
+    /// <c>mage/static.lua:20-21</c>, <c>NPCs/blind.lua:26-27</c>); the verb's own check says the same (spell_verbs.lua's
+    /// <c>heldMsg</c>), but for the NPC Blind, whose verb leaves its line to this. <paramref name="sameSpell"/> = the slot is
+    /// held by the very spell being cast again, which only a slot with no line of its own here reads; a curse passes
+    /// false.</summary>
+    private static string BlockedStatusMsg(string category, SpellDef sp, bool sameSpell) => (category, sp.Key) switch
+    {
+        ("sleeps", _) => SleepRefusedMsg,
+        ("paras", "static_mage") => "A more powerful spell is in effect.",
+        ("blinds", "blind") => "Another spell of this type is in effect.",
+        ("paras" or "blinds", _) => "You already cast that spell.",
+        _ => sameSpell ? "You already cast that spell." : "Another spell of this type is in effect.",
+    };
 
     /// <summary>The refusal line for a Sleep, a Doze or their kin at anyone already asleep, by whichever of them and
     /// whoever's (RTK <c>rtklua/Accepted/Spells/mage/sleep.lua:15-16</c>, <c>mage/doze.lua:20-21</c> and kin). The verb's own
@@ -2309,7 +2317,7 @@ public sealed partial class Session
             string slot = CatFamily(category);
             if (!_world.ApplyMobCurse(mob, slot, stat, amount, durMs, sp.Key, beatAnim, beatMs))
             {
-                SendMiniText(slot == "disheartens" ? DisheartenRefusedMsg : BlockedStatusMsg(slot, sameSpell: false));
+                SendMiniText(slot == "disheartens" ? DisheartenRefusedMsg : BlockedStatusMsg(slot, sp, sameSpell: false));
                 LuaMarkNarrated();
                 Log.Info($"      -x {sp.Name}: mob {mob.Id} already carries a [{slot}]");
                 return;

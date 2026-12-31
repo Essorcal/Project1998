@@ -93,7 +93,7 @@ public sealed class FuryTwinSpellTests
 
             var lines = SpellCastSupport.MiniTexts(outbound);
             Assert.Equal((afterTwin, rage), (c.Mp, SpellCastSupport.Rage(session).Amount));
-            Assert.Contains("You are already benefiting from a fury.", lines);
+            Assert.Contains("This spell is already active.", lines);
             Assert.DoesNotContain($"You cast {fury.Name}.", lines);
         }
         finally

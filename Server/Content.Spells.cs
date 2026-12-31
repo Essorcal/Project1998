@@ -1263,7 +1263,7 @@ public static partial class Content
     // Rage-tier spells (RTK Scripts/wolfs_fury.lua, tigers_fury.lua, dragons_fury.lua, baekhos_rage.lua —
     // Warrior AND Rogue both progress through some of these, per-class level gates differ) — the flat
     // multiplier `player.rage` swingDamage.lua's _getPlayerSwingDamage multiplies the WHOLE swing by.
-    // Any fury is refused while one is already active ("You are already benefiting from a fury."); a stronger
+    // Any fury is refused while one is already active ("This spell is already active."); a stronger
     // tier never replaces a weaker one (the stance_rage verb, game-data/spell_verbs.lua, as RTK's lesserFuries
     // checkIfCast). Values/levels straight from the Lua source, since
     // SplLevel is 0 for these in the export (see SpellLevelOverrides below — the real gate lives in each
@@ -1284,7 +1284,7 @@ public static partial class Content
     // (IsChungRyongRage lived here: a hardcoded key check that routed Chung Ryong's Rage to its Lua verb.
     // It now binds through a SpellParams.csv row like Baekho's Cunning, the spell it mirrors, so the key
     // test is gone. It is still absent from SpellMods.csv — an INCREMENTAL fury must not reach the flat
-    // RageAmountFor path, whose "already benefiting from a fury" block would forbid the tier climb.)
+    // RageAmountFor path, whose refusal of any fury over a running one would forbid the tier climb.)
 
     // RTK warrior/enchant.lua, infuse.lua, ingress.lua, vipers_venom.lua, dragons_flame.lua + rogue/
     // tigers_fortitude.lua, baekhos_blade.lua: a weapon-enchant STANCE (player.enchant). Unlike rage (which

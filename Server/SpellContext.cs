@@ -386,7 +386,7 @@ public sealed class SpellContext
     public bool buffHasStatus(string category) => _s.LuaBuffHasStatus(category);
     /// <summary>Is the occupied slot held by THIS very spell? Picks "You already cast that spell." over
     /// "Another spell of this type is in effect." for the buffs that tell the two apart (not the Valor family, the rogue's
-    /// Might or Tiger's might, which have one line).</summary>
+    /// Might, Tiger's might or Second Sight and its versions, which have one line).</summary>
     public bool buffAlreadyCast()       => _s.LuaBuffAlreadyCast(_sp);
     /// <summary>Apply the buff to the resolved target, then play the fx and its flavor line once.
     /// <paramref name="stats"/>/<paramref name="amounts"/> are the export row's raw <c>'|'</c>-separated fields
@@ -446,10 +446,10 @@ public sealed class SpellContext
     /// checkIfCast guard — a same-category curse is then blocked, which is what makes self-pestilence a defense.)</summary>
     public bool hasStatus(string category) => _s.LuaCurseHasCategory(category, StatusTarget);
     /// <summary>Is the status occupying <paramref name="category"/> on the resolved target THIS spell's own? Pass
-    /// the category that blocked the cast — for a Blind, a Paralyze or a Static the answer picks the
+    /// the category that blocked the cast — for a hold with no line of its own (a slow) the answer picks the
     /// refusal wording: "You already cast that spell." when this spell is the one running, whoever cast it, "Another
-    /// spell of this type…" for any other. The curse verb does not ask, and a Sleep's or a Doze's line
-    /// does not turn on it: theirs are the same either way.</summary>
+    /// spell of this type…" for any other. The curse verb does not ask, and a Sleep's, a Doze's, a Blind's, a Paralyze's
+    /// or a Static's line does not turn on it: theirs are the same either way.</summary>
     public bool alreadyCast(string category) => _s.LuaAlreadyCastOnTarget(category, _sp, StatusTarget);
     /// <summary>Apply a categorized status to the resolved curse target: <paramref name="category"/> occupies the
     /// exclusivity slot; <paramref name="stat"/>/<paramref name="amount"/> is the effect (e.g. armor -5 → take more

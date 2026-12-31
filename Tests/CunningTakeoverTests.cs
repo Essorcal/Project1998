@@ -285,7 +285,7 @@ public sealed class CunningTakeoverTests
                 Climb(v, key, 1);
                 string said = string.Join(" | ", SpellCastSupport.MiniTexts(vOut));
                 Assert.True((6, 1, Hp, mana) == (SpellCastSupport.Rage(v).Amount, v.LuaCrRageTier, vc.Hp, vc.Mp)
-                            && (said is "You are already benefiting from a fury." or "This spell is already active."),
+                            && said == "This spell is already active.",
                             $"{key} was not refused: [{said}], rage {SpellCastSupport.Rage(v).Amount}, vita {vc.Hp}");
             }
             finally { _fx.World.LeaveMap(v, EveryMap); }

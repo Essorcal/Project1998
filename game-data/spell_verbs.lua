@@ -35,19 +35,14 @@ function verbs.arch_heal(ctx, row)
 end
 
 -- The refusal line for a blocked exclusivity slot, shared by four verbs: arch_buff, arch_targetbuff, arch_debuff
--- and curse. Not by every verb a slot can refuse: venom's and blind's lines are the engine's
--- (Session.PoisonRefusedMsg; Session.BlockedStatusMsg, which makes the choice below for the engine's own checks),
--- and soften says its two itself.
--- `already` = the slot is held by THIS VERY SPELL, still running, whoever cast it.
--- RTK words that case differently from somebody else's spell being in the way -- paralyze.lua answers "You
--- already cast that spell." off its own `target.paralyzed`, static.lua answers "A more powerful spell is in
--- effect." off the very same flag -- and the only reason it had to hand-write the choice per script is that a
--- mob stored one boolean per mechanic, never the identity of whatever set it. Our slots carry the spell key,
--- so the choice is made once, here, for the spells that make it: Blind, Paralyze, Static, mage Might, the blessings and the
--- other buffs. verbs.curse does not (it passes no `already`): every curse reads "Another spell of this type is in effect.",
+-- (through heldMsg, below) and curse. Not by every verb a slot can refuse: venom's and blind's lines are the engine's
+-- (Session.PoisonRefusedMsg; Session.BlockedStatusMsg), and soften says its two itself.
+-- `already` = the slot is held by THIS VERY SPELL, still running, whoever cast it. This server words that case differently
+-- from another spell being in the way, for the spells that have not been given RTK's one line: mage Might, the blessings and
+-- the other buffs. verbs.curse does not (it passes no `already`): every curse reads "Another spell of this type is in effect.",
 -- its own spell or not. Sleep, Doze and their kin have RTK's one line, below, whatever holds the slot (the project owner,
--- 2026-12-29, as RTK; rtklua/Accepted/Spells/mage/sleep.lua:15-16, mage/doze.lua:20-21 and kin). The rest of RTK's one-line
--- spells say OF_THAT_TYPE. A protection keeps its own more specific
+-- 2026-12-29, as RTK; rtklua/Accepted/Spells/mage/sleep.lua:15-16, mage/doze.lua:20-21 and kin). OF_THAT_TYPE,
+-- heldMsg and apply_buff, below, hold the other one-line spells' lines. A protection keeps its own more specific
 -- line: that isn't a same-type collision, it's the target being immune, and it can never be the spell you just cast.
 -- (Declared up here, not next to its curse caller, because a `local` further down the file would be
 -- invisible to arch_buff/arch_debuff above it.)
@@ -62,6 +57,17 @@ end
 -- the rogue's Might and Tiger's might, whatever holds the slot and whoever cast it. The line is the refused spell's, not the
 -- holder's.
 local OF_THAT_TYPE = "Another spell of that type is already in effect."
+
+-- What a hold (arch_debuff) says when its slot is taken. The mage's four Blinds, the four Paralyzes and Static have RTK's
+-- one line each, whatever holds the slot and whoever cast it (the project owner, 2026-12-31, as RTK; under
+-- rtklua/Accepted/Spells/mage/: blind.lua:25-26, :82-83, :139-140, :196-197; paralyze.lua:22-23, :78-79, :134-135,
+-- :190-191; static.lua:20-21). Session.BlockedStatusMsg is the engine's copy, for a slot that fills after this look, and
+-- holds the NPC Blind's line, which only the engine says.
+local function heldMsg(ctx, cat)
+  if cat == "paras" and ctx.spellKey == "static_mage" then return "A more powerful spell is in effect." end
+  if cat == "paras" or cat == "blinds" then return "You already cast that spell." end
+  return blockMsg(cat, ctx:alreadyCast(cat))
+end
 
 -- BUFF EXCLUSIVITY SLOTS -- RTK Spells/spellTables.lua, verbatim. Buffs were the ONE family that skipped the
 -- checkIfCast guard every other status obeys: arch_buff only cleared its own key and re-applied, so Might was
@@ -132,8 +138,11 @@ local function apply_buff(ctx, mode, fallbackDur)
   local cat = buff_slot(ctx)
   -- Slot check before the debit: a re-cast into an occupied slot is a plain "no", not a refresh you paid for.
   if cat and ctx:buffHasStatus(cat) then
-    local one_line = cat == "mights" and not REFRESHES_IN_RTK[ctx.spellKey]
-    ctx:say(one_line and OF_THAT_TYPE or blockMsg(cat, ctx:buffAlreadyCast()))
+    if cat == "mights" and not REFRESHES_IN_RTK[ctx.spellKey] then ctx:say(OF_THAT_TYPE)
+    -- Second Sight and its three versions, over any of the four (the project owner, 2026-12-31, as RTK: rtklua/Accepted/
+    -- Spells/poet/second_sight.lua:15-16, :65-66, :115-116, :165-166), with the name as this server shows it.
+    elseif cat == "secondSights" then ctx:say("Not enough time has elapsed. Please try to cast " .. ctx.spellName .. " again.")
+    else ctx:say(blockMsg(cat, ctx:buffAlreadyCast())) end
     return false
   end
   local dur = ctx.durationMs > 0 and ctx.durationMs or fallbackDur
@@ -254,7 +263,7 @@ function verbs.arch_debuff(ctx, row)
   -- Refuse an occupied slot BEFORE anything is charged, so a re-cast at something already held is a plain
   -- "no" rather than a roll you can lose and pay for. (holdTarget re-checks and is the real authority; this
   -- is the cheap early out.)
-  if ctx:hasStatus(d.cat) then ctx:say(blockMsg(d.cat, ctx:alreadyCast(d.cat))); return false end
+  if ctx:hasStatus(d.cat) then ctx:say(heldMsg(ctx, d.cat)); return false end
 
   -- Then the target itself, before the deflect and the roll below can charge, as curse asks canCurse before its
   -- roll: holdTarget's own refusals (a player for anything but the Doze family, a player off a PvP map, an NPC),
@@ -484,8 +493,11 @@ end
 
 -- Rage tier: a whole-swing damage MULTIPLIER (Wolf's/Tiger's/Dragon's Fury, Baekho's Rage). RTK blocks casting
 -- ANY fury while one is already active — you wait it out, no overwrite to a stronger tier. amount = the tier's xN.
+-- The line is RTK's, for all 24 (the project owner, 2026-12-31, as RTK; rtklua/Accepted/Spells/: warrior/ and rogue/
+-- wolfs_fury.lua and tigers_fury.lua, warrior/dragons_fury.lua, dog/serpents_fury.lua:11-12, dog/spirit_fury.lua:15-16,
+-- rogue/baekhos_rage.lua:14-15, Subpaths/Barbarian/barbarian_rage.lua:13-14).
 function verbs.stance_rage(ctx, row)
-  if ctx.rageActive then ctx:say("You are already benefiting from a fury."); return false end
+  if ctx.rageActive then ctx:say("This spell is already active."); return false end
   if not ctx:enoughMana(ctx.mana) then return false end
   ctx:debitMana(ctx.mana)
   ctx:rage(math.floor(ctx.amount), ctx.durationMs > 0 and ctx.durationMs or 60000)
