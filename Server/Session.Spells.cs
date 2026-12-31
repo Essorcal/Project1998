@@ -5331,8 +5331,11 @@ public sealed partial class Session
         return true;
     }
 
-    /// <summary>Is this player logging out, or has a second login replaced their session? Asked on their own thread, inside
-    /// their own monitor, which both writers take.</summary>
+    /// <summary>Is this player logging out, or has a second login replaced their session? Asked inside their own monitor, on
+    /// their own thread or on the world's: a creature's cast (<see cref="ApplyMobSpell"/>) and a bladestorm trap's drain
+    /// (<see cref="DrainForBladestorm"/>) ask it from the tick, once the world lock is let go. Which thread asks does not
+    /// matter: both writers (<see cref="TearDownWorldState"/>, <see cref="KickForReplacement"/>) write inside that monitor
+    /// too, so the answer cannot change while the asker holds it.</summary>
     internal bool LeavingOrReplaced => _leaving || IsReplaced;
 
     /// <summary>The Items.csv name of <paramref name="itemKey"/> (<c>ctx:itemName</c>; RTK <c>Item(name).name</c>, the

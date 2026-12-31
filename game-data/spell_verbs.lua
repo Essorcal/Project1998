@@ -139,8 +139,10 @@ local function apply_buff(ctx, mode, fallbackDur)
   -- Slot check before the debit: a re-cast into an occupied slot is a plain "no", not a refresh you paid for.
   if cat and ctx:buffHasStatus(cat) then
     if cat == "mights" and not REFRESHES_IN_RTK[ctx.spellKey] then ctx:say(OF_THAT_TYPE)
-    -- Second Sight and its three versions, over any of the four (the project owner, 2026-12-31, as RTK: rtklua/Accepted/
-    -- Spells/poet/second_sight.lua:15-16, :65-66, :115-116, :165-166), with the name as this server shows it.
+    -- Second Sight and its three versions, over any of the four. The line is RTK's (the project owner, 2026-12-31; rtklua/
+    -- Accepted/Spells/poet/second_sight.lua:15-16, :65-66, :115-116, :165-166), with the name as this server shows it. That
+    -- the four share a slot is this server's: each of those scripts asks only for its own spell, so there Hear Spirits lands
+    -- over Second Sight.
     elseif cat == "secondSights" then ctx:say("Not enough time has elapsed. Please try to cast " .. ctx.spellName .. " again.")
     else ctx:say(blockMsg(cat, ctx:buffAlreadyCast())) end
     return false

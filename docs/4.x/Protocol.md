@@ -3414,8 +3414,9 @@ have a row (100 % of the four caster classes' teachable sets); the rest fall bac
   Tiger's might and their kin *"Another spell of that type is already in effect."*. The line is the refused spell's, not
   the holder's: mage Might over a Valor still says the second line. Twenty of these are refused on a **dead player** too,
   for free and before the slot is asked, each in RTK's words: a Sanctuary *"You can't cast that now."*, a Harden Armor
-  *"That is no longer useful."*, a Bolster *"It doesn't work."*. Ensure and its versions, Valor and the rest still land on a
-  ghost. The slot is the point: Might used
+  *"That is no longer useful."*, a Bolster *"It doesn't work."*. Ensure, Valor and their versions still land on a ghost,
+  and so, on a PvP map, do a curse, a Dishearten and a Doze. A poison does not: its cast is charged and shown, but a ghost
+  takes no poison (`Session.ReceivePoison`). The slot is the point: Might used
   to be the one status family with no guard at all, so it was spammable *and* Might + Spirit Strength (one slot in
   RTK, two keys here) stacked into +6 might. The slot comes from
   `spell_verbs.lua`'s `BUFF_CATEGORY`, falling back to `spell_effects.csv`'s `cureCat` (which the extractor
