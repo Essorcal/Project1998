@@ -643,10 +643,22 @@ public sealed partial class Session
 
         // Mutate the shared map (so a later 'o' can toggle it back), then tell every client on the map to redraw.
         // In that order: whoever leaves before their patch is sent none, and reads the door as it is now if they
-        // come back (PatchDoor). For one who leaves as it goes out it waits for their monitor, and ours can be let go
-        // meanwhile (Session.State.cs, rule 2), so nothing below reads our own state.
+        // come back (PatchDoor).
         for (int i = 0; i < objs.Length; i++) md.SetObj(sx + i, fy, objs[i]);
-        _world.Broadcast(_char.Map, p => p.PatchDoor(md, (ushort)sx, (ushort)fy, objs));
+        List<Session>? left = null;
+        _world.Broadcast(_char.Map, p => { if (p.PatchDoor(md, (ushort)sx, (ushort)fy, objs)) (left ??= new()).Add(p); });
+
+        // Whoever left as their patch went out is sent their own map's cells, once everyone else has the door. This waits
+        // for their map change to end. Inside the broadcast, those after them on the roster waited too, and a second
+        // player's swing in that time reached them first: the older one, sent last, stayed on their screens. Our own monitor
+        // can be let go while we wait (Session.State.cs, rule 2), so nothing below reads our own state. One player's
+        // fault is theirs alone, as in the broadcast: the rest are still sent theirs, and the door is still saved.
+        if (left is not null)
+            foreach (var p in left)
+            {
+                try { p.SendOwnCells((ushort)sx, (ushort)fy, objs.Length); }
+                catch (Exception e) { Log.Error($"the cells owed to '{p.CharName}' after a door swing threw — skipped", e); }
+            }
 
         // Then save it, outside the world lock (Broadcast has let go of it): a door swung OPEN keeps a map_cells
         // row per cell and comes back at the next load, restart or @reload; swung shut, its rows go. A door that
@@ -718,22 +730,33 @@ public sealed partial class Session
     /// for everyone who was on that map's roster when it was read, and nothing holds us still meanwhile.
     /// <para><b>If we have left, nothing is sent.</b> The door was swung before that roster was read, so any map we load
     /// after leaving it, that one included, is read with the door as it is now.</para>
-    /// <para><b>If we left while the patch went out, the cells are sent again as our own map has them.</b> The client writes
-    /// a 0x06 into whichever map it holds, so behind the new map's 0x15 the patch put the old door there. We come off the
-    /// roster (<see cref="OnMap"/>) before that 0x15 is sent, so a patch behind it always finds us off the door's roster
-    /// here. A map change gives our monitor up only once the 0x15 is sent and we are on the new roster
-    /// (<c>Session.EnterMap</c>), so under the monitor <c>_char.Map</c> is the map the client holds, and what is sent
-    /// goes behind both. If we are back on the door's own map by then, its 0x15 is the last one sent, and there is nothing to
-    /// put right.</para></summary>
-    public void PatchDoor(MapData door, ushort startX, ushort y, ushort[] objs)
+    /// <para><b>If we left while the patch went out, the answer is true, and <see cref="SendOwnCells"/> is owed.</b> The client
+    /// writes a 0x06 into whichever map it holds, so behind the new map's 0x15 the patch put the old door there. We come off
+    /// the roster (<see cref="OnMap"/>) before that 0x15 is sent, so a patch behind it always finds us off the door's roster
+    /// here, or back on it behind the door's own 0x15, with nothing to put right. It is not put right here, because that waits
+    /// for our map change to end, and those after us on the roster are still to be sent the door.</para></summary>
+    /// <returns>Whether we left as the patch went out.</returns>
+    public bool PatchDoor(MapData door, ushort startX, ushort y, ushort[] objs)
     {
-        if (OnMap != door.Id) return;
+        if (OnMap != door.Id) return false;
         SendObjRow(door, startX, y, objs);
-        if (OnMap == door.Id) return;
+        return OnMap != door.Id;
+    }
 
+    /// <summary>Send a run of cells as the map we are on now has them, over a door of another map that may have been written
+    /// there (<see cref="PatchDoor"/>).
+    /// <para>It takes our monitor, however long after the patch. Once off the roster, a map change gives that up only when its
+    /// 0x15 is sent and we are on the new roster (<c>Session.EnterMap</c>). So under it <c>_char.Map</c> is the map of the last
+    /// 0x15 sent, after one move or several, and no other can go out until we are done: the cells land on their own map,
+    /// behind the patch. If that is the door's map again, they are the door as it is now. If we have moved on since the
+    /// patch, it went into a map the client no longer holds. A session that is closed, by a logout or a newer login, is sent
+    /// nothing.</para></summary>
+    public void SendOwnCells(ushort startX, ushort y, int width)
+    {
         using var _ = EnterState();
+        // The map we went to can end above the door's row, or inside its run.
         if (MapData.For(_char.Map, _char.MapXs, _char.MapYs) is not { } ours || y >= ours.Ys) return;
-        var own = new ushort[Math.Clamp(ours.Xs - startX, 0, objs.Length)];   // the new map can be the narrower one
+        var own = new ushort[Math.Clamp(ours.Xs - startX, 0, width)];
         for (int i = 0; i < own.Length; i++) own[i] = ours.Obj(startX + i, y);
         SendObjRow(ours, startX, y, own);
     }

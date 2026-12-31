@@ -11,18 +11,21 @@ namespace Tests;
 ///
 /// <para>The swing goes to everyone on the map's roster as it was read, one after the other. A player who changed maps
 /// meanwhile was sent the old door's objects behind the new map's <c>0x15</c>, and the client writes a <c>0x06</c> into
-/// whichever map it holds: the door stood on the new map until that was loaded again. <c>Session.PatchDoor</c> sends nothing
-/// to one who has left, and sends the cells again, as the new map has them, to one who left while the patch went out.</para>
+/// whichever map it holds: the door stood on the new map until those cells were sent again, by a walk away and back, Ctrl+R
+/// or the next visit. <c>Session.PatchDoor</c> sends nothing to one who has left, and one who left while the patch went out is
+/// sent the cells again as their own map has them, after everyone else has the door (<c>Session.SendOwnCells</c>).</para>
 ///
-/// <para>The client is modelled as what it does with those two frames: a <c>0x15</c> drops every cell and a <c>0x06</c>
-/// writes its own (<see cref="WrongCells"/>). The threads are real ones, held at a frame, so nothing here depends on
-/// timing. The door is Sun Moon Arena's at (16-18,9); no other class uses any of these maps, and the swings are saved in
+/// <para>The client is modelled by what those two frames do to the map on its screen: a <c>0x15</c> drops every cell and a
+/// <c>0x06</c> writes its own (<see cref="WrongCells"/>). That is a simplification. The 4.95 client keeps what it was sent in a
+/// file for each map, so a stray door can stay in the file of a map the player has only passed through; the server sends those
+/// cells again before they are seen (docs/4.x/Protocol.md §10.7 and §10.8). The threads are real ones, held at a frame, so
+/// nothing here depends on timing. The door is Sun Moon Arena's at (16-18,9); no other class uses any of these maps, and the swings are saved in
 /// each fact's own database.</para>
 /// </summary>
 [Collection("world")]
 public sealed class DoorTilesTests
 {
-    private const ushort Arena = 3922, Wide = 1613, Narrow = 2512, Short = 3541;
+    private const ushort Arena = 3922, Wide = 1613, Narrow = 2512, Short = 4916;
     private const int DoorX = 16, DoorY = 9, DoorW = 3;
     private const int V495 = 2005, V533 = 2006;
     private static readonly ushort[] AsShipped = { 111, 112, 113 }, Swung = { 99, 100, 101 };
@@ -36,7 +39,7 @@ public sealed class DoorTilesTests
 
     public static IEnumerable<object[]> Moves() =>
         from port in new[] { V495, V533 }
-        from to in new[] { "in sight", "out of sight", "narrow map", "short map", "there and back", "jump" }
+        from to in new[] { "in sight", "out of sight", "narrow map", "short map", "on again", "there and back", "jump" }
         select new object[] { port, to };
 
     /// <summary>The swing is on its way to a player when they leave: past its first look at the roster, its frame not yet
@@ -179,6 +182,136 @@ public sealed class DoorTilesTests
         finally { go.Set(); landed.Set(); arrived.Set(); LeaveAll(); }
     });
 
+    /// <summary>Nobody who stays waits for one who leaves. The patch is behind a leaver's 0x15 and their move is not over: the
+    /// others all have the door by then. A second player swings it back in that time, and everyone who stays ends with the
+    /// door as it is. Red with the leaver's cells sent inside the broadcast (after a minute, for the wait that never
+    /// ends): the older swing comes last to everyone after them on the roster.</summary>
+    [Theory]
+    [InlineData(V495)]
+    [InlineData(V533)]
+    public void NobodyWhoStaysWaitsForOneWhoLeaves(int port) => OnArena(() =>
+    {
+        var (v, _, c) = Player(Arena, 17, 21, port);
+        var (stayer, _, sc) = Player(Arena, 30, 30, port);
+        var (opener, _, oc) = Player(Arena, 17, 10, port);
+        var (second, _, bc) = Player(Arena, 17, 10, port);   // last on the roster
+        using var waiting = new ManualResetEventSlim();
+        using var go = new ManualResetEventSlim();
+        using var moving = new ManualResetEventSlim();
+        using var end = new ManualResetEventSlim();
+        using var everyone = new ManualResetEventSlim();
+        Thread? swing = null, leaver = null;
+        int sent = 0;
+        bool onTime = true;
+        bool Patch(byte[] f) => Thread.CurrentThread == swing && f[3] == ServerOp.MapCells;
+        try
+        {
+            var sees = GateFigureTests.Tap(v, f => { if (Patch(f) && sent++ == 0) { waiting.Set(); onTime &= go.Wait(Limit); } },
+                f => { if (Thread.CurrentThread == leaver && f[3] == ServerOp.MapInfo) { moving.Set(); onTime &= end.Wait(Limit * 2); } });
+            var a = GateFigureTests.Tap(stayer, _ => { });
+            var b = GateFigureTests.Tap(opener, _ => { });
+            var d = GateFigureTests.Tap(second, _ => { }, f => { if (Patch(f)) everyone.Set(); });
+            swing = new Thread(() => DoorSavingTests.Open(opener)) { IsBackground = true };
+            swing.Start();
+            Assert.True(waiting.Wait(Limit), "the swing never came");
+            leaver = new Thread(() => Go(v, "out of sight")) { IsBackground = true };
+            leaver.Start();
+            Assert.True(moving.Wait(Limit), "the leaver never left");
+            go.Set();
+            bool waited = !everyone.Wait(Limit);
+            DoorSavingTests.Open(second);
+            end.Set();
+            Assert.True(leaver.Join(Limit) && swing.Join(Limit) && onTime, "a thread was never let go");
+
+            Assert.Equal(AsShipped, Door());
+            Assert.Empty(WrongCells(a, sc, port).Concat(WrongCells(b, oc, port)).Concat(WrongCells(d, bc, port)));
+            Assert.False(waited, "the swing waited for the leaver");
+            Assert.Equal(2, sent);
+            Assert.Empty(WrongCells(sees, c, port));
+        }
+        finally { go.Set(); end.Set(); LeaveAll(); }
+    });
+
+    /// <summary>Two leave as their patches go out, and one is in no state to be sent their cells: gone from the game, or the
+    /// send throws. The other is sent theirs and the door is saved. Red, for the throw, without the guard round each of
+    /// them.</summary>
+    [Theory]
+    [InlineData("logged out")]
+    [InlineData("throws")]
+    public void OneLeaversFaultIsTheirsAlone(string how) => OnArena(() =>
+    {
+        var (bad, _, _) = Player(Arena, 17, 21, V495);
+        var (v, _, c) = Player(Arena, 17, 22, V495);
+        var (opener, _, _) = Player(Arena, 17, 10, V495);
+        int main = Environment.CurrentManagedThreadId, badSent = 0, sent = 0;
+        void OnAnotherThread(Action leave)
+        {
+            var t = new Thread(() => leave()) { IsBackground = true };
+            t.Start();
+            Assert.True(t.Join(Limit), "the move never ended");
+        }
+        try
+        {
+            // The swing is this thread, and each leaves inside their own frame.
+            bool Patch(byte[] f) => Environment.CurrentManagedThreadId == main && f[3] == ServerOp.MapCells;
+            GateFigureTests.Tap(bad, f =>
+            {
+                if (!Patch(f)) return;
+                if (badSent++ > 0) throw new InvalidOperationException("a leaver's own fault");
+                OnAnotherThread(how == "throws" ? () => Go(bad, "out of sight") : () => bad.EndReadLoopAsync(Task.CompletedTask).Wait(Limit));
+            });
+            var sees = GateFigureTests.Tap(v, f => { if (Patch(f) && sent++ == 0) OnAnotherThread(() => Go(v, "out of sight")); });
+            int saves = 0;
+            MapStore.DoorWriteReadProbeForTest = id => { if (id == Arena) saves++; };
+            DoorSavingTests.Open(opener);
+
+            Assert.Equal(how == "throws" ? 2 : 1, badSent);
+            Assert.Equal(2, sent);
+            Assert.Empty(WrongCells(sees, c, V495));
+            Assert.Equal(1, saves);
+        }
+        finally { MapStore.DoorWriteReadProbeForTest = null; LeaveAll(); }
+    });
+
+    /// <summary>The patch has the ground of the door's own map. A player past the first look at the roster can be on another map
+    /// as the cells are read, and back on the door's before the second look: the door would then stand on the other map's
+    /// ground, with nothing owed. The door's roster is put back by hand for that moment, since the read has no frame to hold
+    /// it at. Red with the ground read from the map the player is on.</summary>
+    [Theory]
+    [InlineData(V495)]
+    [InlineData(V533)]
+    public void TheGroundUnderTheDoorIsItsOwnMaps(int port) => OnArena(() =>
+    {
+        var (v, _, _) = Player(Arena, 17, 21, port);
+        try
+        {
+            Go(v, "in sight");
+            var sees = GateFigureTests.Tap(v, _ => { });
+            v.OnMap = Arena;
+            bool owed;
+            try { owed = v.PatchDoor(DoorSavingTests.Live(Arena), DoorX, DoorY, AsShipped); }
+            finally { v.OnMap = Wide; }
+            Assert.False(owed);
+            Assert.Equal(new[] { "001000090301" + string.Concat(Enumerable.Range(DoorX, DoorW).Select(x => Cell(DoorSavingTests.Live(Arena), x, DoorY, port))) },
+                sees.BodiesOf(ServerOp.MapCells).Select(Convert.ToHexString));
+        }
+        finally { LeaveAll(); }
+    });
+
+    /// <summary>A map that ends above the door's row has none of those cells: nothing is read, and nothing sent. Red without that
+    /// test: the read runs off the end of the map and throws.</summary>
+    [Fact]
+    public void AMapThatEndsAboveTheDoorIsSentNothing()
+    {
+        var (v, sees, _) = Player(Short, 4, 4, V495);
+        try
+        {
+            v.SendOwnCells(DoorX, DoorY, DoorW);
+            Assert.Empty(sees.Frames);
+        }
+        finally { LeaveAll(); }
+    }
+
     /// <summary>Whoever stays, the one who swung it among them, is sent the one frame they always were, on each client, and
     /// one again when the door is swung back. Green before this change and after it.</summary>
     [Fact]
@@ -220,7 +353,8 @@ public sealed class DoorTilesTests
             case "in sight": GateFigureTests.Move(v, Wide, 17, 12); break;
             case "out of sight": GateFigureTests.Move(v, Wide, 13, 40); break;   // the terrain sent on arrival stops short of row 9
             case "narrow map": GateFigureTests.Move(v, Narrow, 9, 12); break;    // 18 wide: two of the door's three columns
-            case "short map": GateFigureTests.Move(v, Short, 4, 4); break;       // 9 high: none of its row
+            case "short map": GateFigureTests.Move(v, Short, 4, 4); break;       // 25 wide and 9 high: none of its row
+            case "on again": GateFigureTests.Move(v, Narrow, 9, 12); GateFigureTests.Move(v, Wide, 13, 40); break;
             case "there and back": GateFigureTests.Move(v, Wide, 13, 40); GateFigureTests.Move(v, Arena, 17, 21); break;
             case "jump": GateFigureTests.Move(v, Arena, 17, 22); break;
             default: throw new ArgumentException(to);
@@ -250,11 +384,19 @@ public sealed class DoorTilesTests
         foreach (var ((x, y), cell) in holds)
         {
             if (x >= map.Xs || y >= map.Ys) continue;
-            var own = new List<byte>();
-            MapCell.Write(own, TileTranslation.Ground(map.GroundWord(x, y), ver), map.Pass(x, y), TileTranslation.Object(map.Obj(x, y), ver), ver);
-            if (cell != Convert.ToHexString(own.ToArray())) wrong.Add($"({x},{y}) on map {c.Map} is {cell}, not {Convert.ToHexString(own.ToArray())}");
+            string own = Cell(map, x, y, port);
+            if (cell != own) wrong.Add($"({x},{y}) on map {c.Map} is {cell}, not {own}");
         }
         return wrong;
+    }
+
+    /// <summary>One cell of <paramref name="map"/> as it is now, as this client is sent it.</summary>
+    private static string Cell(MapData map, int x, int y, int port)
+    {
+        var ver = port == V533 ? Session.ClientVersion.V533 : Session.ClientVersion.V495;
+        var cell = new List<byte>();
+        MapCell.Write(cell, TileTranslation.Ground(map.GroundWord(x, y), ver), map.Pass(x, y), TileTranslation.Object(map.Obj(x, y), ver), ver);
+        return Convert.ToHexString(cell.ToArray());
     }
 
     /// <summary>Run <paramref name="body"/> with the arena loaded fresh and its doors saved in a database of the fact's own.</summary>
