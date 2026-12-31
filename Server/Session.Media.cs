@@ -286,18 +286,21 @@ public sealed partial class Session
     // keeps the server bit in phase with the on-screen radio, so the bare `1b <sub>` toggle lands the way the
     // user intended instead of flipping to the opposite state. The handler lives on the options-window object,
     // so this only takes effect once that window exists — hence we send it on F10-open (HandleSetting's sub-0
-    // branch) and re-seed after every synced toggle.
+    // branch) and re-seed after a weather, magic or advice toggle. Fast move, the fourth, is not re-seeded after
+    // its toggle (HandleSetting's 0x09 branch says why).
     internal void SendOptions()
     {
         // 5.33 DIVERGENCE (live-captured 2026-08-21): do NOT re-seed the 5.33 options window. Its inbound
         // 0x1b toggles carry the SAME sub-commands as 4.95 (0x04 advice / 0x05 magic / 0x06 weather /
         // 0x09 fast-move / 0x0D sounds — verified from the server log), and each toggle already updates
-        // that client's own radio correctly, so the server state stays right without any seed. But 0x23
-        // is NOT handled by any of 5.33's three receive dispatchers (all resolve it to the shared no-op),
-        // so our 4.95-format seed lands somewhere it shouldn't and visibly flips the NEIGHBOURING radios —
-        // the reported "toggling Magic also flips Weather/Wisdom/Sound" intermingling. 5.33 tracks its own
-        // option state client-side; sending nothing is correct. If 5.33's real seed opcode/format is ever
-        // found, seed through that instead. 4.95 keeps the re-seed it needs (stored-byte sync, §9.5).
+        // that client's own radio correctly, so a toggle needs no seed. And 0x23 is NOT handled by any of
+        // 5.33's three receive dispatchers (all resolve it to the shared no-op), so our 4.95-format seed
+        // lands somewhere it shouldn't and visibly flips the NEIGHBOURING radios — the reported "toggling
+        // Magic also flips Weather/Wisdom/Sound" intermingling. The cost of sending nothing: the server's bits
+        // are saved and no packet sets 5.33's radios from them, so after a relog a radio can disagree with its
+        // bit (untested on a client; docs/5.x/Wire-Divergences.md §6.6). If 5.33's real seed opcode/format is
+        // ever found, seed through that instead. 4.95 keeps the re-seed it needs (stored-byte sync,
+        // docs/4.x/Protocol.md §7.1, "Edge-trigger").
         if (_ver == ClientVersion.V533) return;
 
         byte Box(int sub) => (byte)(_char.HasSetting(sub) ? 1 : 0);   // 1 = feature ON (OFF-radio unchecked → ON shown)

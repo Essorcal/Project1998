@@ -896,9 +896,12 @@ the play wrapper dispatches modes 0–4 and **only mode 1 reaches the audio play
 play fn via the "type-group" (`[ebp-0x1c/18/14]`, only populated by the type-0/1/2 prologue — `type 3` leaves
 them garbage, the other reason RTK's format failed). `volume` is log-scaled: `dB = 2000·log10(vol·0.01)` (const
 `@0x4cc408 = 0.0`, so `vol>0` audible; `100` = 0 dB). `Session.SendSound`/`SoundAt`; `BroadcastFx` sends the
-cast's effect (`0x29`) + this sound (`0x19`) to the whole map. **NOT** the `0x1A` action 4th byte: the client
-picks an action's sound from a fixed *action-type → sound* table (emote 22→311, sit 4→406), and **magic type 6
-→ sound 0 → silent** no matter what byte we send (proven: `byte8=0` even on the audible emotes). Effect
+cast's effect (`0x29`) to the players within ±19 tiles across and ±17 down of the entity it plays over
+(`World.BroadcastWideArea`), and this sound (`0x19`) only to those in RTK's smaller SAMEAREA box around it, ±9
+across and ±8 down and edge-shifted (`World.BroadcastSameArea`). If the entity is already gone, both are centred
+on the caster. A viewer with Magic Effect off (`0x1b` sub-`0x05`) is sent neither. **NOT** the `0x1A` action 4th
+byte: the client picks an action's sound from a fixed *action-type → sound* table (emote 22→311, sit 4→406),
+and **magic type 6 → sound 0 → silent** no matter what byte we send (proven: `byte8=0` even on the audible emotes). Effect
 animation and sound are **separate** — the `0x29` effect ctor chain makes no play call, so sound rides its own
 `0x19`. Per-spell sound + graphic come from the spell's own `spell_effects.csv` row (`Content.EffectSound` /
 `EffectAnim` are now plain column reads — see **Spell FX are data, not a ladder** below). Sound files are `NexusTK.snd` (a PAK of `NNN.wav` + `N.mid`, non-contiguous, ids up to ~720);
@@ -2249,15 +2252,15 @@ decoded — the fix is simply to send a real `percent`/`critical`, which is what
 
 **Emotes (`:` wheel).** Client sends `0x1d` = `idx(u8) 00`. The emote plays as an action,
 `type = idx + 11`, sent as `0x1A` (RTK `clif_parseemotion`: `sendaction(&bl, RFIFOB(5)+11, 0x4E, 0)`).
-- **To the emoter** (`Server/Session.Combat.cs:472`).
-- **To every peer in RTK's SAMEAREA box around the emoter, not the whole map** (`Server/Session.Combat.cs:473`). The box is ±9 tiles across
+- **To the emoter** (`Session.HandleEmotion`).
+- **To every peer in RTK's SAMEAREA box around the emoter, not the whole map.** The box is ±9 tiles across
   and ±8 down, and it is edge-shifted: against a map edge it slides inward rather than being clipped. It is sent
-  with `World.BroadcastSameArea` (`Server/World.cs:1648-1649`).
+  with `World.BroadcastSameArea`.
 
 So `:` `l` = `idx 0x0b → type 22 = dance`.
 
 **Only an alive, visible, unmounted and untransformed player emotes.** For a dead, invisible, mounted or
-transformed player, the server drops the `0x1d` silently (`Server/Session.Combat.cs:467`):
+transformed player, the server drops the `0x1d` silently (the first line of `Session.HandleEmotion`):
 - no `0x1A` to the emoter or to any peer;
 - no line;
 - invisibility is not broken.
@@ -2275,7 +2278,8 @@ player, which renders). With no weapon the space-bar attack plays the empty-hand
 **Combat (server-authoritative).** The server owns mob HP (`Shared/Mob.cs` + `World`). On client `0x13`: send
 the player swing (`0x1A`), then resolve melee against the mob on the tile *in front* of the player (facing
 tracked from the last walk `0x32`); apply `might + weapon bonus`, broadcast the **`0x13` over-head HP bar + hit
-spark** to the whole map (`ShowDamageResult`), and on death send `percent=0` (empty bar + final spark) then a
+spark** to the players within ±19 tiles across and ±17 down of the mob (`ShowDamageResult`, through
+`World.BroadcastWideArea`), and on death send `percent=0` (empty bar + final spark) then a
 **delayed `0x0E`** despawn (the "death beat" — 4.95 has no monster death frames, see §7.2) + exp via a fresh
 `0x08`. Spell damage (`CastDamage`/`ApplyCastGeneric`) shows the same HP bar on top of the cast effect. **This
 targets real `0x07` monsters (§7.2, §11a) — visible, with collision, killable.** Verified end-to-end live:

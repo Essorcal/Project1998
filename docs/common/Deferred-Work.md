@@ -22,49 +22,38 @@ it is built), `docs/common/Crafting-Values.md`.
 
 The karma system itself is built (`Server/Karma.cs`, `Tests/KarmaTests.cs`) — fractional score, the named
 ladder, `Meets` gates, `AddKarma`/`RemoveKarma`, and RTK's `Tools.checkKarma` scum floor, with Lua bindings.
-What is missing is almost everything that *uses* it.
+It is in use too: quests and spells pay it and take it, the armour chains, the NPC subpaths and Forgive ask for
+a named tier, and the NPC handlers that call `KarmaTooLow()` turn a Snake away. What we know to be missing is
+below.
 
-### Nothing removes karma
+### Two of RTK's karma drains are not ported
 
-The only call site in our content is Chu Rua's `addKarma(1)`. Karma is therefore monotonically increasing:
-the Rat and Snake bands and the `<= -3` scum floor are unreachable, and `KarmaTooLow()` is wired into the
-Chu Rua speech NPCs but can never fire. RTK's drains, none of which are ported:
+Karma goes down here as well as up. Of the drains in RTK's scripts, four are ported and two are not:
 
-| Source | Amount | RTK path |
-|---|---|---|
-| Class trainers, failed oath | -3 (mage/rogue/warrior), -5 (poet) | `NPCs/Common/*_trainer.lua` |
-| Dog linguist | -4 | `NPCs/Common/dog_linguist.lua:433` |
-| Monk `forgive` | variable penalty | `Spells/Subpaths/Monk/forgive.lua:50` |
-| Faerie light | -25 to -30 | `Scripts/faerieLight.lua:19` |
-| Fishing (level 15+ branch) | -0.001 | `NPCs/Common/fishnpc.lua:78` |
+| Source | Amount | RTK path | Here |
+|---|---|---|---|
+| Class trainers, the price of a finished armour | Star -1, Moon -2, Sun -3 (mage/rogue/warrior) or -5 (poet) | `NPCs/Common/*_trainer.lua` | Ported: the `Final` steps in `Server/ArmorQuest.cs`, taken in `Server/ArmorQuestAbility.cs` |
+| Dog linguist, `"cleanse"` | -4 | `NPCs/Common/dog_linguist.lua:433` | Ported: `dog_cleanse` in `game-data/npc_dialog.lua` |
+| Monk `forgive`, from the caster | -1 to -2 | `Spells/Subpaths/Monk/forgive.lua:50` | Ported: `verbs.forgive_pick` in `game-data/spell_verbs.lua` |
+| Geomancer `reveal_fate`, "The gods frown upon you.", from the player whose fate it is | -0.25 | `Spells/Subpaths/Geomancer/reveal_fate.lua:142` | Ported: `FATE_OUTCOME` in `game-data/spell_verbs.lua` |
+| Faerie light | -25 to -30 | `Scripts/faerieLight.lua:19` | **Not ported** |
+| Fishing (level 15+ branch) | -0.001 | `NPCs/Common/fishnpc.lua:78` | **Not ported**, nor is the rest of that branch (see "Fishing" below) |
 
-### Star / Moon / Sun armour chains
+So the bands below zero can be reached. Reveal fate can take a player under 0, into Rat. The only karma the
+dogs' cleanse asks for is more than the `<= -3` scum floor, so a player who has 1 or less when they cleanse comes
+out at -3 or below, a Snake. From then on `KarmaTooLow()` turns them away ("Go away scum!") at every NPC handler
+that asks it. Forgive, cast on a Snake, puts their karma back to 0.
 
-RTK's four class trainers each run a three-tier armour questline, and **every numbered step re-checks
-karma** before advancing (`"Your soul is too impure to master the stars. Improve your karma and return."`).
-None of it is ported — our trainers have no armour chain at all. The gates, from
-`NPCs/Common/{mage,poet,rogue,warrior}_trainer.lua`:
-
-| Tier | Warrior | Rogue | Mage | Poet |
-|---|---|---|---|---|
-| Star (3 steps) | Rabbit (2) | Rabbit (2) | Rabbit (2) | Rabbit (2) |
-| Moon (4–5 steps) | Dog (3) | Dog (3) | Ox (6) | Ox (6) |
-| Sun (5–8 steps) | Tiger (11) | Bear (8) | Tiger (11) | Bear (8) |
-
-The check sits *inside* each step, after the intro dialog and before the objective is given or completed, so
-dropping below the tier mid-chain stalls you where you stand rather than locking the door.
-
-### Three other karma gates
+### Two karma gates that are not built
 
 * **Exp Seller, `"kawlana"`** — Spirit (19), part of the wind-armour chain (`ExpSeller.lua:395`). Note it is
   a *hidden* gate: failing it gives `"I really have no idea what you are talking about."`, the same line as
   missing the prerequisite quests. Do not "improve" that into a helpful message; the opacity is the design.
-* **Monk `forgive`** — Dragon (14) (`Monk/forgive.lua:21`). The spell that restores someone else's karma
-  costs high karma to cast.
-* **Faerie light** — Angel (30) (`faerieLight.lua:7`), the top of the ladder, and the biggest sink in the
-  game: casting it drops you roughly Angel → Bear.
+* **Faerie light** — Angel (30) (`faerieLight.lua:7`), the top of the ladder, and the biggest sink in RTK's
+  scripts: it takes 25 to 30, so a player with exactly 30 is left with 0 to 5, a Cat to a Monkey.
 
-That last pair is the shape of the system — karma is a currency you spend, not only a badge.
+Karma is a currency you spend, not only a badge. Forgive, which is ported, has the same shape: it asks for
+Dragon (14) and then takes 1 to 2.
 
 ### Karma is not displayed
 
@@ -73,6 +62,30 @@ The 4.95 `0x39` self-profile grammar has no karma field and the client cannot re
 exists for dialog and GM inspection. If we ever surface it, note that RTK's smallest penalty (0.001) is
 3,000× too weak to move a real tier yet still flips the displayed name Cat → Rat instantly — a small dead
 zone around zero would be worth adding at that point, not before.
+
+---
+
+## Star / Moon / Sun / Wind armour — what is still open
+
+The Star, Moon and Sun chains of all four paths are written (`Server/ArmorQuest.cs`,
+`Server/ArmorQuestAbility.cs`); their steps, gates and sources are in [Armor-Quests.md](Armor-Quests.md). Open:
+
+* **Poet Star cannot be finished in play, so Poet Moon and Sun cannot be started.** Its first step counts nine
+  kills of `nine_tailed_fox`, and nothing places that creature. The only Nine-tailed foxes in `Spawns.csv` are
+  `nine_tailed_fox_buya`, `_buya2` and `_buya3`, on map 4, which no warp from another map reaches, and a kill
+  counts under the creature's own key. RTK puts `nine_tailed_fox` out from a timer, on maps 73 and 75-78 and on
+  393-399 (`Mobs/boss_spawn.lua`).
+* **Poet Sun has two more stops.** Step 3 asks for ten `crafted_white_amber`, which nothing here sells, drops or
+  crafts. Step 5 asks for Adept in Tailoring, Smithing or Carpentry, and nothing here raises those skills
+  (`ArmorQuest.ManufactureSkills`). Both wait on crafting.
+* **Warrior Sun, step 1,** asks for two carnage wins. There is no carnage system; a GM records a win with
+  `@carnage`.
+* **Rogue Sun's karma gate is a source conflict.** nexusatlas says Bear, the tutor board says Tiger. Bear is what
+  `game-data/ArmorQuests.csv` holds.
+* **Wind is not built, for any path.** The period pages give level 96, Spirit karma and the Scribe atop Scribe's
+  Mountain in Vale, and no steps (see the tswolf table under "Tiger Mail" below). RTK has a chain, which starts
+  at `NPCs/vale/zephyr.lua` and asks for level 96, the Moon legend and Spirit; the Exp Seller gate above is part
+  of it.
 
 ---
 
@@ -154,7 +167,8 @@ The quest is built (`Server/SuteQuest.cs`): Eldritch's tale, the 200-gold powder
 key, the legend. So is Sute's combat kit (`Server/SuteAi.cs`): two ranged zaps, a wounded self-heal,
 hit-and-run, a cornered rout, and the cave's cold-blast tiles. The first rests on period sources; the
 second rests on one player's account of one fight, which is why it is written up here rather than only in
-code. What is genuinely still missing is the two armour chains that consume this quest's outputs.
+code. The two armour chains that use this quest's outputs are written too: Mage Moon asks for Sute's key and Poet
+Sun for his death (see "Star / Moon / Sun / Wind armour" above for what still stops the Poet).
 
 ### Sute's combat kit is built from ONE eyewitness report
 
@@ -262,19 +276,6 @@ one was found by playing it — none was reachable by reading the code or by any
    centre and `FreeSpawnTile` to the spawn tile, so a point spawn cannot silently vanish.
    **A give-up budget scaled to a population is not a budget at all for a population of one.**
 
-### The two armour chains that need Sute
-
-Sute's key and Sute's corpse are both *ingredients* of chains listed under "Star / Moon / Sun armour chains"
-above, which is why `SuteQuestAbility` deliberately stops eating the key once you hold the legend:
-
-* **Mage, Moon armour** — `mage_trainer.lua:595` asks for nine keys at once: "Key to Earth / Fire / Heaven /
-  Mountain / Wind / Pond / Thunder / Water / **Sute's Key**". Atlas's quest page says the same ("Mages need
-  the key for their Moon armor quest").
-* **Poet, Sun armour** — `poet_trainer.lua:826` gates on `killCount("massive_scorpion") >= 1 and
-  killCount("sute") >= 1`. Atlas: "Poets must kill Sute as part of their Sun armor quest."
-
-Nothing needs to change in `SuteQuest.cs` when those land; the key already survives repeat runs.
-
 ### Nexus Atlas says the cooldown is a day, not an hour
 
 Recorded because it is a genuine three-way disagreement and the next person will re-find it.
@@ -333,10 +334,11 @@ in a different place — tswolf `quests/armor/warrior.shtml` (Wayback 2001-01-28
 | Wind | 96 | Scribe atop Scribe's Mountain, Vale, say `"Wind"` | Spirit karma | undocumented in period ("Nexon has not officially released them") |
 
 Every kill step must be solo, at full experience, and the LAST thing killed before returning. The rewards
-are **BONDED**, and each tier's turn-in accepts an unbonded predecessor bought from a tailor. Unported —
-it belongs with the "Star / Moon / Sun armour chains" entry above, whose karma table already covers its
-gates. `game-data/Items.csv` already carries the whole scale mail / mail dress ladder (35001-35009,
-36001-36009), so it is a quest-script gap, not a data gap.
+are **BONDED**, and each tier's turn-in accepts an unbonded predecessor bought from a tailor.
+
+That is the period account, kept here as the record of it, not a description of what runs. Star, Moon and Sun are
+built, at the guildmasters of Kugnae and Buya, and [Armor-Quests.md](Armor-Quests.md) has the steps as built and
+how the sources were weighed. Wind is not built (see "Star / Moon / Sun / Wind armour" above).
 
 ### Three source conflicts, and how each was called
 
