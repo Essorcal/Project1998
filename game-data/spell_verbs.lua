@@ -150,11 +150,14 @@ local function apply_buff(ctx, mode, fallbackDur)
   -- lands on players only. That slot is the family's exclusivity slot too, so the engine asks it and fills it in one
   -- step: a player already in a sanctuary, by one of these, a potion, a Muse's song or a Good earth trap, is refused
   -- and keeps the one they have (the project owner, 2026-12-29, "Refuse, as RTK"; rtklua/Accepted/Spells/
-  -- mage/sanctuary.lua:24-25, poet/sanctuary.lua:24-25 and kin). Baekho's Cunning is no sanctuary. The debit comes
-  -- after it lands, so neither refusal spends anything.
+  -- mage/sanctuary.lua:24-25, poet/sanctuary.lua:24-25 and kin). Baekho's Cunning is no sanctuary. A dead player is
+  -- refused before the slot is asked (the project owner, 2026-12-31, as RTK; mage/sanctuary.lua:19-20, :79-80, :139-140,
+  -- :199-200, poet/sanctuary.lua:19-20, :83-84, :146-147, :209-210), in that same step. The debit comes after it lands, so
+  -- no refusal spends anything.
   if ctx.buffStat == "deduction" then
     local got = ctx:applyDeduction(tonumber(ctx.buffAmt) or 1.0, dur)
     if got == "creature" then ctx:say(ctx.spellName .. " has no effect on that."); return false end
+    if got == "dead" then ctx:say("You can't cast that now."); return false end
     if got == "held" then ctx:say(OF_THAT_TYPE); return false end
     ctx:debitMana(ctx.mana)
     return true
@@ -1015,17 +1018,34 @@ end
 -- or a Bolster (poet/bolster.lua:20-27, :77-84, :134-141, :191-198; Ensure and its three versions have no RTK script, share
 -- the slot and take its line), a Harden Armor over a Harden Armor (mage/harden_armor.lua:24-25, poet/harden_armor.lua:23-24
 -- and kin). A protection is never refused (BLOCKS).
+-- A Harden Armor or a Bolster on a dead player is refused for free, after the mana is asked and before the slot is, in its
+-- script's own line (GHOST_LINE; the project owner, 2026-12-31, as RTK: mage/harden_armor.lua:19-20, :81-82, :143-144,
+-- :205-206, poet/harden_armor.lua:18-19, :79-80, :140-141, :201-202, poet/bolster.lua:15-16, :72-73, :129-130, :186-187).
+-- Ensure and its three versions have no script to follow, so they land on the dead as before. applyWard asks again inside
+-- the target's own monitor, in the step that writes, so one who dies after the look here is refused too: hence the debit
+-- after it.
 local WARD_SELF     = { protections = true }        -- hoche/immunity/... are self-cast (no target arg)
 local WARD_COOLDOWN = { protections = 180000 }      -- RTK setAether("hoche_warrior", 180000)
+local GHOST_LINE = {}
+for _, k in ipairs({ "harden_armor", "thicken_skin", "shield_of_life", "elemental_armor" }) do
+  GHOST_LINE[k .. "_mage"] = "That is no longer useful."
+  GHOST_LINE[k .. "_poet"] = "That is no longer useful."
+end
+for _, k in ipairs({ "bolster_poet", "dark_armor_poet", "life_armor_poet", "armor_of_elements_poet" }) do
+  GHOST_LINE[k] = "It doesn't work."
+end
 function verbs.ward(ctx, row)
   local mana = row.mana or 0
   local cd = WARD_COOLDOWN[row.category]
   if cd and ctx:onCooldown(ctx.spellKey) then ctx:say(ctx.spellName .. " isn't ready yet."); return false end
   if not ctx:enoughMana(mana) then return false end
   if not ctx:wardTarget(WARD_SELF[row.category] and "self" or "ally") then return false end
+  local ghost = GHOST_LINE[ctx.spellKey]
+  if ghost and ctx:wardTargetIsDead() then ctx:say(ghost); return false end
   if blockedBy(function(c) return ctx:wardHasStatus(c) end, row.category) then ctx:say(OF_THAT_TYPE); return false end
+  if not ctx:applyWard(row.category, row.stat or "", math.floor(tonumber(row.amount) or 0), row.duration or 60000,
+                       ghost ~= nil) then ctx:say(ghost); return false end
   ctx:debitMana(mana)
-  ctx:applyWard(row.category, row.stat or "", math.floor(tonumber(row.amount) or 0), row.duration or 60000)
   if cd then ctx:setCooldown(ctx.spellKey, cd) end
   return true
 end

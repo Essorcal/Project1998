@@ -1826,13 +1826,14 @@ public sealed partial class Session
 
     /// <summary>Apply a damage-reduction multiplier (Sanctuary &amp;c) to the resolved target — its own scalar
     /// slot, not a stat delta, and PLAYERS ONLY. Answers <c>"landed"</c>; or, having done and spent nothing,
-    /// <c>"creature"</c> if the cast resolved to a mob, or <c>"held"</c> if that player is already in a sanctuary
-    /// (<see cref="TakeSanctuary"/>). The verb has a line for each and aborts.</summary>
+    /// <c>"creature"</c> if the cast resolved to a mob, or <c>"dead"</c> or <c>"held"</c> if that player is dead or already in
+    /// a sanctuary (<see cref="TakeSanctuary"/>). The verb has a line for each and aborts.</summary>
     internal string LuaApplyDeduction(double mult, int durMs, SpellDef sp)
     {
         if (_buffPc is null) return "creature";
-        if (!_buffPc.TakeSanctuary(mult, durMs, sp.Name))
-        { Log.Info($"      -x {sp.Name}: '{_buffPc._char.Name}' is already in a sanctuary"); return "held"; }
+        string got = _buffPc.TakeSanctuary(mult, durMs, sp.Name);
+        if (got != "landed")
+        { Log.Info($"      -x {sp.Name}: '{_buffPc._char.Name}' is {(got == "dead" ? "dead" : "already in a sanctuary")}"); return got; }
         var fx = Content.FxFor(sp);
         if (fx is not null) BroadcastFx(_buffPc._char.Id, Content.EffectAnim(fx, sp.PathId), Content.EffectSound(fx, sp.PathId));
         TellTarget(_buffPc, sp);
@@ -3397,14 +3398,19 @@ public sealed partial class Session
     }
     // Category check for the ward's own target (PC only — mobs don't carry categories, matching the curse side).
     internal bool LuaWardHasStatus(string category) => _wardPc?.HasStatusCategory(category) ?? false;
+    /// <summary>Is the ward's target a dead player? A bare read, for the order RTK asks in (the dead before the slot);
+    /// <see cref="TakeWard"/> asks again where it writes.</summary>
+    internal bool LuaWardTargetIsDead => _wardPc?.IsDead ?? false;
     // Apply the ward: a PC gets the categorized status (ReceiveCurse — shared curse/ward storage, folds into
     // Totals()/AC and expires+reverts on its own); a mob gets just the stat buff (no category). Plays fx + flavor.
-    internal void LuaApplyWard(string category, string stat, int amount, int durMs, SpellDef sp)
+    // False, with nothing done, for a dead player when livingOnly asks for a living one.
+    internal bool LuaApplyWard(string category, string stat, int amount, int durMs, SpellDef sp, bool livingOnly = false)
     {
         var fx = Content.FxFor(sp);
         if (_wardPc is not null)
         {
-            _wardPc.ReceiveCurse(stat, amount, durMs, sp.Key, sp.Name, category);   // zero-amount ok (a protection slot has no stat)
+            if (!_wardPc.TakeWard(stat, amount, durMs, sp.Key, sp.Name, category, livingOnly))   // zero-amount ok (a protection slot has no stat)
+            { Log.Info($"      -x {sp.Name}: '{_wardPc._char.Name}' is dead"); return false; }
             if (fx is not null) BroadcastFx(_wardPc._char.Id, Content.EffectAnim(fx, sp.PathId), Content.EffectSound(fx, sp.PathId));
             TellTarget(_wardPc, sp);   // self: flavor before "You cast X"; ally: "<caster> casts <X> on you."
             Log.Info($"      (lua) {sp.Name} -> ward [{category}] {stat}{amount:+0;-0} on player {_wardPc._char.Id} '{_wardPc._char.Name}' {durMs}ms");
@@ -3416,6 +3422,19 @@ public sealed partial class Session
             Log.Info($"      (lua) {sp.Name} -> ward [{category}] {stat}{amount:+0;-0} on mob {_wardMob.Id} '{_wardMob.Name}' {durMs}ms");
         }
         SendStats();
+        return true;
+    }
+
+    /// <summary>A ward spell lands on THIS player (<see cref="ReceiveCurse"/>). With <paramref name="livingOnly"/>, not if they
+    /// are dead: false, with nothing changed. Asked and written inside this player's own monitor, which their death takes
+    /// too (<see cref="Die"/> then clears it with the rest), so no such ward is left on a ghost. Cross-session as
+    /// <see cref="ReceiveCurse"/> is.</summary>
+    private bool TakeWard(string stat, int amount, int durMs, string key, string name, string category, bool livingOnly)
+    {
+        using var _ = EnterState();   // #29: cross-thread entry into this session's state
+        if (livingOnly && IsDead) return false;
+        ReceiveCurse(stat, amount, durMs, key, name, category);
+        return true;
     }
 
     /// <summary>An NPC lays one of its own spells on the player — the scripted counterpart of a player cast
@@ -6496,16 +6515,18 @@ public sealed partial class Session
         _sancDeductName = name ?? "";
         SendStats();
     }
-    /// <summary>A Sanctuary spell lands on THIS player unless they are already in a sanctuary (<see cref="SancDeductActive"/>,
-    /// RTK's <c>checkIfCast(sanctuaries)</c>), asked and answered inside this player's own monitor, so of two casts at once
-    /// only one lands. False, with nothing changed, if they were. Cross-session as <see cref="ApplySanctuaryDeduction"/>
-    /// is.</summary>
-    internal bool TakeSanctuary(double mult, int durMs, string name)
+    /// <summary>A Sanctuary spell lands on THIS player (<c>"landed"</c>) unless they are dead (<c>"dead"</c>, RTK's
+    /// <c>target.state == 1</c>, asked first) or already in a sanctuary (<c>"held"</c>, <see cref="SancDeductActive"/>, RTK's
+    /// <c>checkIfCast(sanctuaries)</c>): then nothing changes. Asked and answered inside this player's own monitor, so of two
+    /// casts at once only one lands, and none on one who died after the cast found them. Cross-session as
+    /// <see cref="ApplySanctuaryDeduction"/> is.</summary>
+    internal string TakeSanctuary(double mult, int durMs, string name)
     {
         using var _ = EnterState();   // #29: cross-thread entry into this session's state
-        if (SancDeductActive) return false;
+        if (IsDead) return "dead";
+        if (SancDeductActive) return "held";
         ApplySanctuaryDeduction(mult, durMs, name);
-        return true;
+        return "landed";
     }
     // Baekho's Cunning tier deduction — its own slot, suppressed while Sanctuary is up, re-asserts when it lapses.
     internal void ApplyCunningDeduction(double mult, int durMs)
