@@ -896,9 +896,12 @@ the play wrapper dispatches modes 0–4 and **only mode 1 reaches the audio play
 play fn via the "type-group" (`[ebp-0x1c/18/14]`, only populated by the type-0/1/2 prologue — `type 3` leaves
 them garbage, the other reason RTK's format failed). `volume` is log-scaled: `dB = 2000·log10(vol·0.01)` (const
 `@0x4cc408 = 0.0`, so `vol>0` audible; `100` = 0 dB). `Session.SendSound`/`SoundAt`; `BroadcastFx` sends the
-cast's effect (`0x29`) + this sound (`0x19`) to the whole map. **NOT** the `0x1A` action 4th byte: the client
-picks an action's sound from a fixed *action-type → sound* table (emote 22→311, sit 4→406), and **magic type 6
-→ sound 0 → silent** no matter what byte we send (proven: `byte8=0` even on the audible emotes). Effect
+cast's effect (`0x29`) to the players within ±19 tiles across and ±17 down of the entity it plays over
+(`World.BroadcastWideArea`), and this sound (`0x19`) only to those in RTK's smaller SAMEAREA box around it, ±9
+across and ±8 down and edge-shifted (`World.BroadcastSameArea`). If the entity is already gone, both are centred
+on the caster. A viewer with Magic Effect off (`0x1b` sub-`0x05`) is sent neither. **NOT** the `0x1A` action 4th
+byte: the client picks an action's sound from a fixed *action-type → sound* table (emote 22→311, sit 4→406),
+and **magic type 6 → sound 0 → silent** no matter what byte we send (proven: `byte8=0` even on the audible emotes). Effect
 animation and sound are **separate** — the `0x29` effect ctor chain makes no play call, so sound rides its own
 `0x19`. Per-spell sound + graphic come from the spell's own `spell_effects.csv` row (`Content.EffectSound` /
 `EffectAnim` are now plain column reads — see **Spell FX are data, not a ladder** below). Sound files are `NexusTK.snd` (a PAK of `NNN.wav` + `N.mid`, non-contiguous, ids up to ~720);
