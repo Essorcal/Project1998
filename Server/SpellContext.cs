@@ -595,9 +595,10 @@ public sealed class SpellContext
     /// <summary>Place a hidden trap on the caster's own tile — resolves kind/level/mana from the spell (or the
     /// typed answer for the set_trap dispatcher) and owns its own mana debit. False, with a line, on a bad answer, a level too
     /// low, that kind's wait still running (Flash, Poison, Death, Sleep) or too little mana; false in silence while the 10 s of
-    /// a Repeating dart run. A refusal costs nothing.</summary>
+    /// a Repeating dart run, or for a caster who is leaving or replaced. A refusal costs nothing.</summary>
     public bool placeTrap()     => _s.LuaPlaceTrap(_sp, answer);
-    /// <summary>Place a bladestorm trap on the caster's tile, auto-expiring in <paramref name="lifetimeMs"/> ms.</summary>
+    /// <summary>Place a bladestorm trap on the caster's tile, auto-expiring in <paramref name="lifetimeMs"/> ms;
+    /// none for a caster who is leaving or replaced.</summary>
     public void placeBladestorm(double lifetimeMs) => _s.LuaPlaceBladestorm((int)lifetimeMs);
     /// <summary>Spy kit's pick and Ranger's Pit trap: set a trap of <paramref name="kind"/> ("toxic_spray", "tripwire",
     /// "smoke_screen" or "pit_trap", RTK's trap NPCs) on the caster's own tile, owned by the caster, gone in

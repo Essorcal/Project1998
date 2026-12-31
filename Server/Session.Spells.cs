@@ -3947,9 +3947,13 @@ public sealed partial class Session
     // tests only the spell in the book (rtk/src/map/clif.c:8826), so there the single trap spells wait and Set Trap does not.
     // A Repeating dart is one at a time: its trap goes after 10 s, and setting another is refused in silence, after the mana
     // is asked, while those 10 s run, even once it has sprung (repeating_dart_trap.lua:3-32; the same day).
+    // Nothing is placed, charged or started for a caster who is leaving or replaced (CasterGone, as LuaSetSpyTrap): the verb
+    // can wait at the Lua gate while a kick lands, and a trap is a world write.
     private const int TrapWaitMs = 20_000, RepeatingDartMs = 10_000;
     internal bool LuaPlaceTrap(SpellDef sp, string? answer)
     {
+        using var held = EnterState();   // #29: held by the verb already; the gone-caster test reads under it
+        if (CasterGone("trap")) return false;
         SpellDef trapSpell; Content.TrapKind kind; int level, mana;
         if (Content.IsTrapDispatcher(sp))
         {
@@ -3993,9 +3997,11 @@ public sealed partial class Session
         SendStats();
     }
 
-    // Bladestorm core: place the trap; the verb owns mana/cooldown/fx.
+    // Bladestorm core: place the trap; the verb owns mana/cooldown/fx. None for a caster who is leaving or replaced, as above.
     internal void LuaPlaceBladestorm(int lifetimeMs)
     {
+        using var _ = EnterState();   // #29: held by the verb already; the gone-caster test reads under it
+        if (CasterGone("bladestorm trap")) return;
         _world.PlaceTrap(_char.Map, _char.X, _char.Y, World.Bladestorm, _char.Id, Environment.TickCount64 + lifetimeMs);
         Log.Info($"      Bladestorm(lua) -> trap placed at ({_char.X},{_char.Y}), expires in {lifetimeMs}ms");
     }
