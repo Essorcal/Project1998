@@ -514,7 +514,7 @@ public sealed class GateFigureTests
     }
 
     /// <summary>The move every way off a map ends in, as a door, a scroll, a Gateway or an NPC calls it.</summary>
-    private static void Move(Session who, ushort map, int x, int y)
+    internal static void Move(Session who, ushort map, int x, int y)
     {
         var size = Content.Maps.TryGetValue(map, out var m) ? (m.Xs, m.Ys) : ((ushort)100, (ushort)100);
         Assert.NotNull(EnterMapMethod.Invoke(who, new object[]

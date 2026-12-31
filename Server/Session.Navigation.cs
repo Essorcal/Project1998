@@ -1528,7 +1528,7 @@ public sealed partial class Session
         if (md is null) return;
         // ForceOpen tiles used to be stamped on here, per session, which mutated shared map state from a
         // session path — they are an AUTHORED override now and applied once in MapData.Load.
-        foreach (var (x, y, objs) in md.PatchRuns()) PatchObjRow(x, y, objs);
+        foreach (var (x, y, objs) in md.PatchRuns()) SendObjRow(md, x, y, objs);
     }
 
     // "@warp <map name or id> [x y]": jump to another map by fuzzy name or numeric id, optional coords.

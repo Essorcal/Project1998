@@ -596,7 +596,7 @@ public sealed partial class Session
     //   patched rectangle (tail 0x44df30 re-renders objects regardless of whether the ground word changed). We
     //   keep the ground word unchanged (tile+pass) and set only the object word to the toggled door id.
     // The next 'o' reads the mutated object back (via MapData.SetObj) and toggles the door closed again.
-    // A door swung open is saved (MapStore.SaveDoorRun, at the end) and restored when the map next loads.
+    // A door swung open is saved (MapStore.SaveDoorRun, once everyone has been sent it) and restored when the map next loads.
     private void HandleOpen(byte[] dec)
     {
         int dx = 0, dy = 0;
@@ -642,8 +642,11 @@ public sealed partial class Session
         if (sx < 0 || sx + objs.Length > _char.MapXs) return;   // door run would fall off the map edge
 
         // Mutate the shared map (so a later 'o' can toggle it back), then tell every client on the map to redraw.
+        // In that order: whoever leaves before their patch is sent none, and reads the door as it is now if they
+        // come back (PatchDoor).
         for (int i = 0; i < objs.Length; i++) md.SetObj(sx + i, fy, objs[i]);
-        _world.Broadcast(_char.Map, p => p.PatchObjRow((ushort)sx, (ushort)fy, objs));
+        List<Session>? left = null;
+        _world.Broadcast(_char.Map, p => { if (p.PatchDoor(md, (ushort)sx, (ushort)fy, objs)) (left ??= new()).Add(p); });
 
         // Then save it, outside the world lock (Broadcast has let go of it): a door swung OPEN keeps a map_cells
         // row per cell and comes back at the next load, restart or @reload; swung shut, its rows go. A door that
@@ -651,6 +654,19 @@ public sealed partial class Session
         // memory-only); this is a deliberate departure. One SQLite write on this connection's thread per swing,
         // serialized per map (MapStore.SaveDoorRun); a failed write logs and the door stays swung.
         MapStore.SaveDoorRun(md, sx, fy, objs.Length);
+
+        // Last, whoever left as their patch went out is sent their own map's cells. This waits for their map change to end, so
+        // it comes after everyone else has the door: inside the broadcast, those after them on the roster waited too, and a
+        // second player's swing in that time reached them first, so that the older one, sent last, stayed on their screens.
+        // And it comes after the save: a @reload in the wait would load the map without this swing. Our own monitor can be
+        // let go while we wait (Session.State.cs, rule 2), so nothing from here on reads our own state. One player's fault is
+        // theirs alone, as in the broadcast: the rest are still sent theirs.
+        if (left is not null)
+            foreach (var p in left)
+            {
+                try { p.SendOwnCells((ushort)sx, (ushort)fy, objs.Length); }
+                catch (Exception e) { Log.Error($"the cells owed to '{p.CharName}' after a door swing threw — skipped", e); }
+            }
     }
 
     // The door-object toggle table now lives in game-data/DoorObjects.csv (RTK open.lua `openDoors`), loaded
@@ -670,6 +686,7 @@ public sealed partial class Session
     // Server->client 0x06 CELL PATCH: redraw a horizontal run of cells starting at (startX, y), setting each
     // cell's object to objs[i] while keeping its ground (tile + passability) unchanged. This is how doors
     // open/close on the client (see HandleOpen). Header: startX(u16BE) y(u16BE) width(u8) height=1(u8).
+    // The ground is md's, the map the run belongs to, never "the viewer's map now": they can be changing it.
     //
     // Wire: startX(u16BE) y(u16BE) width(u8) height=1(u8) then, PER CLIENT VERSION:
     //   4.95  ground(u16BE) object(u16BE)                 -- 2 shorts, ground word carries passability
@@ -688,10 +705,9 @@ public sealed partial class Session
     //
     // Ground DOES go through TileTranslation: identity for sheet 1, table lookup for sheet 2. This strip
     // has to move with the terrain around it rather than stay a tile off.
-    private void SendObjRow(ushort startX, ushort y, ushort[] objs)
+    private void SendObjRow(MapData md, ushort startX, ushort y, ushort[] objs)
     {
-        var md = MapData.For(_char.Map, _char.MapXs, _char.MapYs);
-        if (md is null || objs.Length == 0) return;
+        if (objs.Length == 0) return;
         var d = new List<byte>();
         d.AddRange(PacketWriter.U16BEBytes(startX));
         d.AddRange(PacketWriter.U16BEBytes(y));
@@ -710,7 +726,41 @@ public sealed partial class Session
                 $"cellpatch(0x06) ({startX},{y}) w{objs.Length} " +
                 $"{(_ver == ClientVersion.V533 ? "3-short" : "2-short")} cells objs=[{string.Join(",", objs)}]");
     }
-    public void PatchObjRow(ushort startX, ushort y, ushort[] objs) => SendObjRow(startX, y, objs);   // peer-facing (0x06)
+
+    /// <summary>A door on <paramref name="door"/> was swung: show us its new run. Called on the swinging player's thread,
+    /// for everyone who was on that map's roster when it was read, and nothing holds us still meanwhile.
+    /// <para><b>If we have left, nothing is sent.</b> The door was swung before that roster was read, so any map we load
+    /// after leaving it, that one included, is read with the door as it is now.</para>
+    /// <para><b>If we left while the patch went out, the answer is true, and <see cref="SendOwnCells"/> is owed.</b> The client
+    /// writes a 0x06 into whichever map it holds, so behind the new map's 0x15 the patch put the old door there. We come off
+    /// the roster (<see cref="OnMap"/>) before that 0x15 is sent, so a patch behind it always finds us off the door's roster
+    /// here, or back on it behind the door's own 0x15, with nothing to put right. It is not put right here, because that waits
+    /// for our map change to end, and those after us on the roster are still to be sent the door, and the door saved.</para></summary>
+    /// <returns>Whether we left as the patch went out.</returns>
+    public bool PatchDoor(MapData door, ushort startX, ushort y, ushort[] objs)
+    {
+        if (OnMap != door.Id) return false;
+        SendObjRow(door, startX, y, objs);
+        return OnMap != door.Id;
+    }
+
+    /// <summary>Send a run of cells as the map we are on now has them, over a door of another map that may have been written
+    /// there (<see cref="PatchDoor"/>).
+    /// <para>It takes our monitor, however long after the patch. Once off the roster, a map change gives that up only when its
+    /// 0x15 is sent and we are on the new roster (<c>Session.EnterMap</c>). So under it <c>_char.Map</c> is the map of the last
+    /// 0x15 sent, after one move or several, and no other can go out until we are done: the cells land on their own map,
+    /// behind the patch. If that is the door's map again, they are the door as it is now. If we have moved on since the
+    /// patch, it went into a map the client no longer holds. A session that is closed, by a logout or a newer login, is sent
+    /// nothing.</para></summary>
+    public void SendOwnCells(ushort startX, ushort y, int width)
+    {
+        using var _ = EnterState();
+        // The map we went to can end above the door's row, or inside its run.
+        if (MapData.For(_char.Map, _char.MapXs, _char.MapYs) is not { } ours || y >= ours.Ys) return;
+        var own = new ushort[Math.Clamp(ours.Xs - startX, 0, width)];
+        for (int i = 0; i < own.Length; i++) own[i] = ours.Obj(startX + i, y);
+        SendObjRow(ours, startX, y, own);
+    }
 
     // 0x1b = client setting toggle (F-keys). body[0] = setting id (matches RTK's settings-parse switch):
     //   0x07 = Realm center (F4, camera lock)   0x09 = Fast move   0x00 = Ride or F10   0x02 = group
