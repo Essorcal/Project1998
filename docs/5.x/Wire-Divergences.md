@@ -473,14 +473,16 @@ same 2-byte `<sub> 00` shape, and the server flips the right `SettingFlags` bit 
 needs no change.**
 
 The bug was OUTBOUND. 4.95 needs a `0x23` re-seed after the weather, magic and advice toggles to keep
-the options window's stored byte in sync (§9.5), so `HandleSetting` calls `SendOptions()` on
-`0x04/0x05/0x06` and on F10-open (not after fast-move `0x09`, whose value reaches a 4.95 client in the stats
+the options window's stored byte in sync (`docs/4.x/Protocol.md` §7.1, "Edge-trigger"), so `HandleSetting`
+calls `SendOptions()` on `0x04/0x05/0x06` and on F10-open (not after fast-move `0x09`, whose value reaches a 4.95 client in the stats
 packet instead: `docs/4.x/Protocol.md` §7.1, "Fast Move is the exception"). But `0x23` is **not handled by
 any of 5.33's three receive dispatchers** (all resolve it to the shared no-op `0x4d6002`/`0x463c77`) — it
 must have a separate options-window handler as on 4.95,
 and our 4.95-format seed reaches it wrong, visibly flipping the NEIGHBOURING radios. Symptom: toggling
-Magic also flipped Weather/Wisdom/Sound. Fix: `SendOptions()` early-returns for V533 — 5.33 tracks its
-own radio state client-side, so sending nothing keeps server and client in phase. If 5.33's real seed
+Magic also flipped Weather/Wisdom/Sound. Fix: `SendOptions()` early-returns for V533. On a toggle 5.33
+updates its own radio and the server flips its own bit, so a toggle needs no seed. A relog is different: the
+server's bits are saved with the character, and no packet we send sets 5.33's radios from them, so a radio can
+then disagree with its bit (Magic's case is below). Nobody has tested this on a client. If 5.33's real seed
 opcode/format is found later, seed through that instead.
 
 **Likely tie-in to spell FX.** The server tests "Believe in magic" (`0x05`), for 5.33 too: with its bit off
