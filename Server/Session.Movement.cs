@@ -596,7 +596,7 @@ public sealed partial class Session
     //   patched rectangle (tail 0x44df30 re-renders objects regardless of whether the ground word changed). We
     //   keep the ground word unchanged (tile+pass) and set only the object word to the toggled door id.
     // The next 'o' reads the mutated object back (via MapData.SetObj) and toggles the door closed again.
-    // A door swung open is saved (MapStore.SaveDoorRun, at the end) and restored when the map next loads.
+    // A door swung open is saved (MapStore.SaveDoorRun, once everyone has been sent it) and restored when the map next loads.
     private void HandleOpen(byte[] dec)
     {
         int dx = 0, dy = 0;
@@ -648,24 +648,25 @@ public sealed partial class Session
         List<Session>? left = null;
         _world.Broadcast(_char.Map, p => { if (p.PatchDoor(md, (ushort)sx, (ushort)fy, objs)) (left ??= new()).Add(p); });
 
-        // Whoever left as their patch went out is sent their own map's cells, once everyone else has the door. This waits
-        // for their map change to end. Inside the broadcast, those after them on the roster waited too, and a second
-        // player's swing in that time reached them first: the older one, sent last, stayed on their screens. Our own monitor
-        // can be let go while we wait (Session.State.cs, rule 2), so nothing below reads our own state. One player's
-        // fault is theirs alone, as in the broadcast: the rest are still sent theirs, and the door is still saved.
-        if (left is not null)
-            foreach (var p in left)
-            {
-                try { p.SendOwnCells((ushort)sx, (ushort)fy, objs.Length); }
-                catch (Exception e) { Log.Error($"the cells owed to '{p.CharName}' after a door swing threw — skipped", e); }
-            }
-
         // Then save it, outside the world lock (Broadcast has let go of it): a door swung OPEN keeps a map_cells
         // row per cell and comes back at the next load, restart or @reload; swung shut, its rows go. A door that
         // starts open and is shut is not saved, so it comes back open. RTK saves no door (sl.c setobject is
         // memory-only); this is a deliberate departure. One SQLite write on this connection's thread per swing,
         // serialized per map (MapStore.SaveDoorRun); a failed write logs and the door stays swung.
         MapStore.SaveDoorRun(md, sx, fy, objs.Length);
+
+        // Last, whoever left as their patch went out is sent their own map's cells. This waits for their map change to end, so
+        // it comes after everyone else has the door: inside the broadcast, those after them on the roster waited too, and a
+        // second player's swing in that time reached them first, so that the older one, sent last, stayed on their screens.
+        // And it comes after the save: a @reload in the wait would load the map without this swing. Our own monitor can be
+        // let go while we wait (Session.State.cs, rule 2), so nothing from here on reads our own state. One player's fault is
+        // theirs alone, as in the broadcast: the rest are still sent theirs.
+        if (left is not null)
+            foreach (var p in left)
+            {
+                try { p.SendOwnCells((ushort)sx, (ushort)fy, objs.Length); }
+                catch (Exception e) { Log.Error($"the cells owed to '{p.CharName}' after a door swing threw — skipped", e); }
+            }
     }
 
     // The door-object toggle table now lives in game-data/DoorObjects.csv (RTK open.lua `openDoors`), loaded
@@ -734,7 +735,7 @@ public sealed partial class Session
     /// writes a 0x06 into whichever map it holds, so behind the new map's 0x15 the patch put the old door there. We come off
     /// the roster (<see cref="OnMap"/>) before that 0x15 is sent, so a patch behind it always finds us off the door's roster
     /// here, or back on it behind the door's own 0x15, with nothing to put right. It is not put right here, because that waits
-    /// for our map change to end, and those after us on the roster are still to be sent the door.</para></summary>
+    /// for our map change to end, and those after us on the roster are still to be sent the door, and the door saved.</para></summary>
     /// <returns>Whether we left as the patch went out.</returns>
     public bool PatchDoor(MapData door, ushort startX, ushort y, ushort[] objs)
     {

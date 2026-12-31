@@ -19,7 +19,8 @@ namespace Tests;
 /// <c>0x06</c> writes its own (<see cref="WrongCells"/>). That is a simplification. The 4.95 client keeps what it was sent in a
 /// file for each map, so a stray door can stay in the file of a map the player has only passed through; the server sends those
 /// cells again before they are seen (docs/4.x/Protocol.md §10.7 and §10.8). The threads are real ones, held at a frame, so
-/// nothing here depends on timing. The door is Sun Moon Arena's at (16-18,9); no other class uses any of these maps, and the swings are saved in
+/// nothing here depends on timing. The door is Sun Moon Arena's at (16-18,9); no other class uses any of these maps, but for
+/// the one <see cref="DoorSavingTests"/> lends (this collection runs one class at a time), and the swings are saved in
 /// each fact's own database.</para>
 /// </summary>
 [Collection("world")]
@@ -273,6 +274,44 @@ public sealed class DoorTilesTests
         finally { MapStore.DoorWriteReadProbeForTest = null; LeaveAll(); }
     });
 
+    /// <summary>The door is saved before anything waits for one who left. A reload comes while the swing is still at a leaver's
+    /// own cells: the map loads with the door open, as everyone who stayed sees it. Red with the save after those cells: no
+    /// row yet, so the door loads shut, and the save then writes what that load shows.</summary>
+    [Fact]
+    public void AReloadWhileTheSwingIsAtALeaverKeepsTheDoor() => On(DoorSavingTests.ShutDoorMap, () =>
+    {
+        const ushort map = DoorSavingTests.ShutDoorMap;
+        var (v, _, c) = Player(map, 15, 8, V495);
+        var (opener, _, _) = Player(map, 15, 7, V495);
+        int main = Environment.CurrentManagedThreadId, sent = 0;
+        ushort loaded = 0;
+        try
+        {
+            var sees = GateFigureTests.Tap(v, f =>
+            {
+                if (Environment.CurrentManagedThreadId != main || f[3] != ServerOp.MapCells) return;
+                if (sent++ == 0)
+                {
+                    var leave = new Thread(() => Go(v, "out of sight")) { IsBackground = true };
+                    leave.Start();
+                    Assert.True(leave.Join(Limit), "the move never ended");
+                    return;
+                }
+                MapData.ForgetForTest(map);   // what a reload does to each map
+                loaded = DoorSavingTests.Live(map).Obj(15, 6);
+            });
+            Assert.Equal(340, DoorSavingTests.Live(map).Obj(15, 6));
+            DoorSavingTests.Open(opener);
+
+            Assert.Equal(2, sent);
+            Assert.Equal(360, loaded);
+            Assert.Equal(360, DoorSavingTests.Live(map).Obj(15, 6));
+            Assert.Contains(MapStore.Cells(map), r => (r.X, r.Y, r.Obj) == (15, 6, 360));
+            Assert.Empty(WrongCells(sees, c, V495));
+        }
+        finally { LeaveAll(); }
+    });
+
     /// <summary>The patch has the ground of the door's own map. A player past the first look at the roster can be on another map
     /// as the cells are read, and back on the door's before the second look: the door would then stand on the other map's
     /// ground, with nothing owed. The door's roster is put back by hand for that moment, since the read has no frame to hold
@@ -399,15 +438,18 @@ public sealed class DoorTilesTests
         return Convert.ToHexString(cell.ToArray());
     }
 
-    /// <summary>Run <paramref name="body"/> with the arena loaded fresh and its doors saved in a database of the fact's own.</summary>
-    private static void OnArena(Action body)
+    private static void OnArena(Action body) => On(Arena, body);
+
+    /// <summary>Run <paramref name="body"/> with <paramref name="map"/> loaded fresh and its doors saved in a database of the
+    /// fact's own.</summary>
+    private static void On(ushort map, Action body)
     {
         using var db = new IsolatedDatabase();
         MapStore.WithDatabaseForTest(db.Path, () =>
         {
-            MapData.ForgetForTest(Arena);
+            MapData.ForgetForTest(map);
             try { body(); }
-            finally { MapData.ForgetForTest(Arena); }
+            finally { MapData.ForgetForTest(map); }
         });
     }
 
