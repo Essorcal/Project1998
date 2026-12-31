@@ -160,6 +160,7 @@ public sealed class PoisonRelogTests
         var (s, _, c, _, _) = Load(_fx, v.C.Name);
         s.WithState(() => Next.SetValue(s, 0L));
         c.Hp = Vita;
+        _fx.World.RegenClockMsForTest = 0;   // the 25 s regeneration, on the beat below, would give back more than the dart takes
         _fx.World.TickOnceForTest();
         Assert.Equal((Vita, true), (c.Hp, s.Poisoned));
         _fx.World.EnterMap(s, Arena);

@@ -135,6 +135,7 @@ public sealed class SetTrapSettingTests
         _fx.World.AddMob(map, mob);
         try
         {
+            _fx.World.RegenClockMsForTest = 0;   // the 25 s regeneration, on this beat, would give the trap's mana back
             _fx.World.FlushTickForTest(Step(_fx.World, map, mob, s.PlayerX, s.PlayerY, 3));
             Assert.Equal(999_500, mob.Hp);   // one hit, and it is gone
         }
