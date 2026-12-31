@@ -632,8 +632,8 @@ public sealed partial class World
         /// ends in 0, a try each second, and each try is up to five draws of a random map and a random cell of it,
         /// given up at the first map that already has one. By the end of that minute the region is in practice
         /// full, so it is filled here in one step: for each creature missing, a random map of those without one,
-        /// and a random open tile of it (<see cref="Placeable(ushort, IReadOnlySet{ValueTuple{int, int}}, int, int)"/>,
-        /// the test every other creature here is placed by). A map with no open tile is passed over for another.
+        /// and a random tile of it (<see cref="RegionTiles"/>: open by the test every other creature here is placed
+        /// by, and not walled off). A map with no such tile is passed over for another.
         /// RTK's Kugnae half tries every ten seconds instead; the project owner's word (2026-12-31) is that
         /// Kugnae's come back no faster than Buya's, because each gives far more experience than anything else in
         /// those caves.</para>
@@ -659,7 +659,7 @@ public sealed partial class World
                 int i = Random.Shared.Next(free.Count);
                 ushort id = free[i];
                 free.RemoveAt(i);
-                var open = OpenTiles(id, world.OccupiedTiles(id, id == watched ? arriving : null), 0, 0, 0, 0);
+                var open = RegionTiles(id, world.OccupiedTiles(id, id == watched ? arriving : null));
                 if (open.Count == 0) continue;
                 var (x, y) = open[Random.Shared.Next(open.Count)];
                 world.BuildMob(id, r.Def, x, y);
@@ -667,6 +667,29 @@ public sealed partial class World
             }
             r.NextFillUnix = NextMark(now, r.EverySec);
         }
+
+        /// <summary>The tiles of a map a region's creature may be put on: the open ones
+        /// (<see cref="OpenTiles"/>) that a step can leave (<see cref="StepLeaves"/>). Only the regions ask the
+        /// second question. Their number is kept over a whole cave, so a creature nobody can get at would hold
+        /// its place in it until a restart, and the cave would be one short from then on.</summary>
+        internal static List<(ushort X, ushort Y)> RegionTiles(ushort mapId, IReadOnlySet<(int, int)> taken)
+        {
+            var open = OpenTiles(mapId, taken, 0, 0, 0, 0);
+            var terrain = TerrainOf(mapId);
+            open.RemoveAll(t => !StepLeaves(terrain, t.X, t.Y));
+            return open;
+        }
+
+        /// <summary>Can a creature on this tile step off it, in any of the four directions
+        /// (<see cref="MapData.BlockedMove"/>)? Walkable ground can be shut in on all four sides by the walls that
+        /// objects make. On the fox's twelve maps those tiles are exactly the ones no player can walk to or stand
+        /// beside: all of them are shut in singly, so no wider search is needed
+        /// (<c>Tests/SpawnRegionTests.cs</c>, <c>NoRegionTileIsOutOfAPlayersReach</c>, walks every map from its
+        /// warps to hold that). A map with no <c>.map</c> file has no walls to ask about.</summary>
+        internal static bool StepLeaves(MapData? terrain, int x, int y) =>
+            terrain is null
+            || !terrain.BlockedMove(x, y - 1, 0) || !terrain.BlockedMove(x + 1, y, 1)
+            || !terrain.BlockedMove(x, y + 1, 2) || !terrain.BlockedMove(x - 1, y, 3);
 
         /// <summary>Create the live mob for a spawn point and register it. Caller holds <c>_lock</c>.</summary>
         private void Materialize(ushort mapId, Spawn sp)

@@ -19,8 +19,8 @@ namespace Tests;
 /// mark has gone by" and an hour ahead for "none has". Where the draw is random, a fact asserts what holds for
 /// every draw, or fills the caves with standing creatures (<see cref="Stuff"/>) until one answer is left.</para>
 ///
-/// <para>Only <see cref="AnEntryWarmsAndFillsTheWholeBuyaRegion"/> goes to the Buya maps: it needs their terrain
-/// not to have been read yet.</para>
+/// <para>The Buya maps are this class's alone: <see cref="AnEntryWarmsAndFillsTheWholeBuyaRegion"/> drops their
+/// terrain from the cache to start cold.</para>
 /// </summary>
 [Collection("world")]
 public class SpawnRegionTests
@@ -102,6 +102,7 @@ public class SpawnRegionTests
     {
         var world = new World();
         var cold = Buya.Where(m => m != 393).ToArray();
+        foreach (var m in cold) MapData.ForgetForTest(m);
         Assert.All(cold, m => Assert.False(MapData.IsLoadedForTest(m), $"map {m} should be cold to start with; something else loaded it"));
 
         var s = Seat(world, 393, (1, 27));
@@ -176,6 +177,57 @@ public class SpawnRegionTests
         var fox = Assert.Single(Foxes(world, other, Kugnae));
         Assert.Equal((77, tile.X, tile.Y), (fox.Map, fox.Mob.X, fox.Mob.Y));
     }
+
+    /// <summary>Open ground that walls shut in on all four sides, on the maps that have any, as (x, y).</summary>
+    private static readonly Dictionary<ushort, (ushort X, ushort Y)[]> WalledOff = new()
+    {
+        [73]  = new (ushort, ushort)[] { (8, 0), (16, 0), (11, 17) },
+        [76]  = new (ushort, ushort)[] { (3, 16), (7, 16), (10, 29), (11, 29), (12, 29) },
+        [78]  = new (ushort, ushort)[] { (21, 24) },
+        [393] = new (ushort, ushort)[] { (8, 0), (16, 0), (11, 17) },
+        [394] = new (ushort, ushort)[] { (11, 2), (28, 3) },
+        [395] = new (ushort, ushort)[] { (28, 3), (2, 19) },
+        [396] = new (ushort, ushort)[] { (3, 16), (7, 16), (10, 29), (11, 29), (12, 29) },
+    };
+
+    /// <summary>What a fill chooses among, on each of the twelve maps: every open tile but the walled-off ones, and
+    /// nothing else is lost. Then the reason for the rule, asked without it: walking from the tiles the warps set a
+    /// player down on, by the player's own step test, a player can stand on or beside every tile that is left.
+    /// <para>Red with <c>RegionTiles</c> answering <c>OpenTiles</c>.</para></summary>
+    [Fact]
+    public void NoRegionTileIsOutOfAPlayersReach()
+    {
+        foreach (var map in Kugnae.Concat(Buya))
+        {
+            var open = World.SpawnDirector.OpenTiles(map, Nobody, 0, 0, 0, 0);
+            var chosenFrom = World.SpawnDirector.RegionTiles(map, Nobody);
+            Assert.Equal(WalledOff.GetValueOrDefault(map, Array.Empty<(ushort, ushort)>()), open.Except(chosenFrom));
+            Assert.Empty(chosenFrom.Except(open));
+
+            var walked = WalkedFromTheWarps(map);
+            Assert.All(chosenFrom, t => Assert.True(
+                walked.Contains((t.X, t.Y)) || Around(t.X, t.Y).Any(n => walked.Contains((n.X, n.Y))),
+                $"no player can get to {map}:{t.X}:{t.Y}"));
+        }
+    }
+
+    /// <summary>The fill itself: with a walled-off tile the only one free in the whole region, no fox is placed. An
+    /// ordinary last tile is used (<see cref="TheOneOpenTileIsFoundAndAnArrivingPlayersTileIsNot"/>).
+    /// <para>Red with <c>FillRegion</c> choosing among <c>OpenTiles</c>.</para></summary>
+    [Fact]
+    public void AFillLeavesAWalledOffTileEmptyThoughItIsTheOnlyOne()
+    {
+        var world = new World();
+        foreach (var map in Kugnae) Stuff(world, map, map == 73 ? (11, 17) : null);
+        var s = Seat(world, 75, OpenTile(75));
+        world.EnterMap(s, 75);
+        Assert.Empty(Foxes(world, s, Kugnae));
+    }
+
+    /// <summary>A map with no <c>.map</c> file has no walls, so no tile of it is refused for them. Every map has its
+    /// file today (<c>ContentSmokeTests</c>), so the question is asked without a map.</summary>
+    [Fact]
+    public void AMapWithoutTerrainRefusesNoTile() => Assert.True(World.SpawnDirector.StepLeaves(null, 0, 0));
 
     // ---- when they come back ------------------------------------------------------------------------------------
 
@@ -423,6 +475,25 @@ public class SpawnRegionTests
     {
         var open = World.SpawnDirector.OpenTiles(map, Nobody, 0, 0, 0, 0);
         return open[open.Count / 2];
+    }
+
+    /// <summary>The four tiles beside one, each with the heading that steps onto it.</summary>
+    private static (int X, int Y, int Dir)[] Around(int x, int y) =>
+        new[] { (x, y - 1, 0), (x + 1, y, 1), (x, y + 1, 2), (x - 1, y, 3) };
+
+    /// <summary>Every tile a player can walk to from where the warps onto a map set them down. A warp tile is
+    /// reached and not walked on from: it takes the player away.</summary>
+    private static HashSet<(int, int)> WalkedFromTheWarps(ushort map)
+    {
+        var terrain = MapData.For(map)!;
+        var walked = Content.Warps.Values.Where(w => w.m == map).Select(w => ((int)w.x, (int)w.y)).ToHashSet();
+        Assert.NotEmpty(walked);
+        var next = new Queue<(int, int)>(walked);
+        while (next.TryDequeue(out var at))
+            foreach (var (x, y, dir) in Around(at.Item1, at.Item2))
+                if (!terrain.BlockedMove(x, y, dir) && walked.Add((x, y)) && !Content.TryWarp(map, (ushort)x, (ushort)y, out _))
+                    next.Enqueue((x, y));
+        return walked;
     }
 
     /// <summary>Stand a creature on every open tile of a map, but for <paramref name="keep"/>.</summary>

@@ -53,8 +53,8 @@ namespace Server;
 /// return, and that is kept: once you hold the legend the turn-in branch stops firing, so a second run
 /// leaves the key in your pack instead of eating it. That is the right behaviour — Sute's key is a
 /// component of the Mage Moon armor quest (mage_trainer.lua asks for it alongside eight elemental keys),
-/// and killing Sute is a step of the Poet Sun armor quest. Neither of those chains is ported yet, but this
-/// one must not consume their ingredient.</para>
+/// and killing Sute is a step of the Poet Sun armor quest. Both chains are in <see cref="ArmorQuest"/>, so
+/// this one must not consume their ingredient.</para>
 ///
 /// <para>State is the two RTK registry keys plus the legend, so nothing new is persisted.</para>
 /// </summary>
