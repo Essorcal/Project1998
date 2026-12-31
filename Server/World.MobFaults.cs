@@ -149,8 +149,13 @@ public sealed partial class World
     /// enters, so the log names this map beside it, as a map-entry fault names the map entered
     /// (<see cref="EntryFault.Entered"/>). It names the fault and nothing else: the fault is still recorded and
     /// throttled under <paramref name="Map"/>, so a boss whose rooms span three maps writes one stack, not one
-    /// per map a player happens to stand on. Null for every other fault, which is named under <paramref name="Map"/>.</para></summary>
-    internal readonly record struct PhaseFault(int Phase, Exception Error, bool Row = false, ushort Map = 0, MobDef? Def = null, ushort? RoomMap = null);
+    /// per map a player happens to stand on. Null for every other fault, which is named under <paramref name="Map"/>.</para>
+    ///
+    /// <para><paramref name="Region"/> is a region's fill (<see cref="SpawnDirector.RefillDueGroups"/> and the map
+    /// entry), which runs in the group members' phase but comes from another table, so the log calls it by its own
+    /// name (<see cref="RowKind"/>). Its <paramref name="Map"/> is the map of the region a player is on or entered,
+    /// not the one the fill had drawn.</para></summary>
+    internal readonly record struct PhaseFault(int Phase, Exception Error, bool Row = false, ushort Map = 0, MobDef? Def = null, ushort? RoomMap = null, bool Region = false);
 
     /// <summary>What the throttle counts as "the same phase fault": the phase and the exception's type, so a
     /// second, unrelated bug in the same phase gets its own stack instead of hiding in the first one's
@@ -211,7 +216,7 @@ public sealed partial class World
             if (_phaseFaultThrottle.Admit(key, beat))
             {
                 Log.Error(f.Row
-                    ? $"world tick phase {phase}: {RowKind(f.Phase)} threw — '{f.Def?.Key}' (creature id {key.DefId}) on map {PhaseMapOf(f)} is skipped this beat, the rest of the phase continues (repeats are counted, not re-logged)"
+                    ? $"world tick phase {phase}: {RowKind(f)} threw — '{f.Def?.Key}' (creature id {key.DefId}) on map {PhaseMapOf(f)} is skipped this beat, the rest of the phase continues (repeats are counted, not re-logged)"
                     : $"world tick phase {phase} threw — the rest of that phase is skipped this beat, the later phases, the mob sweep and the flush continue (repeats are named, not re-logged)",
                     f.Error);
                 continue;
@@ -247,8 +252,12 @@ public sealed partial class World
         Log.Error(sb.ToString());
     }
 
-    /// <summary>What a spawn row is in each phase that has them, for the log.</summary>
-    private static string RowKind(int phase) => phase == PhRespawns ? "a spawn point" : "a spawn group member";
+    /// <summary>What a spawn row is, for the log: by its phase, and in the refill phase by which roster it is of. A
+    /// region's name says where it is written, because its creature has no spawn row to look for.</summary>
+    private static string RowKind(PhaseFault f) =>
+        f.Phase == PhRespawns ? "a spawn point"
+        : f.Region ? "a spawn region (MobSpawnRules.csv, Regions)"
+        : "a spawn group member";
 
     // ---- the map-entry path (World.EnterMap) ---------------------------------------------------------
     //
@@ -294,7 +303,7 @@ public sealed partial class World
             int defId = f.Def?.Id ?? 0;
             if (e.Stack)
             {
-                Log.Error($"map entry: {RowKind(f.Phase)} threw — '{f.Def?.Key}' (creature id {defId}) on map {EntryMapOf(e)} is skipped, the entry and the map's other spawns go ahead (a repeat on a later entry is named, not re-logged)",
+                Log.Error($"map entry: {RowKind(f)} threw — '{f.Def?.Key}' (creature id {defId}) on map {EntryMapOf(e)} is skipped, the entry and the map's other spawns go ahead (a repeat on a later entry is named, not re-logged)",
                     f.Error);
                 continue;
             }
@@ -313,7 +322,7 @@ public sealed partial class World
         {
             var (e, k, n) = repeats[i];
             if (i > 0) sb.Append(", ");
-            sb.Append(RowKind(k.Phase)).Append(" '").Append(e.Row.Def?.Key).Append("' (creature id ").Append(k.DefId)
+            sb.Append(RowKind(e.Row)).Append(" '").Append(e.Row.Def?.Key).Append("' (creature id ").Append(k.DefId)
               .Append(") on map ").Append(EntryMapOf(e)).Append(' ').Append(k.ErrorType.Name).Append(" x").Append(n);
         }
         Log.Error(sb.ToString());

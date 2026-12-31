@@ -621,7 +621,7 @@ public sealed partial class World
                 long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
                 if (now < r.NextFillUnix) continue;
                 try { FillRegion(r, now, mapId, arriving); }
-                catch (Exception e) when (guarded) { (faults ??= new()).Add(new PhaseFault(PhRefills, e, Row: true, mapId, r.Def)); }
+                catch (Exception e) when (guarded) { (faults ??= new()).Add(new PhaseFault(PhRefills, e, Row: true, mapId, r.Def, Region: true)); }
             }
         }
 
@@ -676,20 +676,21 @@ public sealed partial class World
         {
             var open = OpenTiles(mapId, taken, 0, 0, 0, 0);
             var terrain = TerrainOf(mapId);
-            open.RemoveAll(t => !StepLeaves(terrain, t.X, t.Y));
+            open.RemoveAll(t => !StepLeaves(mapId, terrain, t.X, t.Y));
             return open;
         }
 
-        /// <summary>Can a creature on this tile step off it, in any of the four directions
-        /// (<see cref="MapData.BlockedMove"/>)? Walkable ground can be shut in on all four sides by the walls that
-        /// objects make. On the fox's twelve maps those tiles are exactly the ones no player can walk to or stand
-        /// beside: all of them are shut in singly, so no wider search is needed
+        /// <summary>Can a creature on this tile step off it, in any of the four directions, by the test its own
+        /// steps are held to (<see cref="MobMovement.MobBlocked"/>)? Walkable ground can be shut in on all four
+        /// sides by the walls that objects make, or on three of them with a warp on the fourth, which no creature
+        /// may step on and which carries a player away. On the fox's twelve maps those tiles are exactly the ones a
+        /// player cannot stand on or beside: all of them are shut in singly, so no wider search is needed
         /// (<c>Tests/SpawnRegionTests.cs</c>, <c>NoRegionTileIsOutOfAPlayersReach</c>, walks every map from its
         /// warps to hold that). A map with no <c>.map</c> file has no walls to ask about.</summary>
-        internal static bool StepLeaves(MapData? terrain, int x, int y) =>
+        internal static bool StepLeaves(ushort mapId, MapData? terrain, int x, int y) =>
             terrain is null
-            || !terrain.BlockedMove(x, y - 1, 0) || !terrain.BlockedMove(x + 1, y, 1)
-            || !terrain.BlockedMove(x, y + 1, 2) || !terrain.BlockedMove(x - 1, y, 3);
+            || !MobMovement.MobBlocked(mapId, terrain, x, y - 1, 0) || !MobMovement.MobBlocked(mapId, terrain, x + 1, y, 1)
+            || !MobMovement.MobBlocked(mapId, terrain, x, y + 1, 2) || !MobMovement.MobBlocked(mapId, terrain, x - 1, y, 3);
 
         /// <summary>Create the live mob for a spawn point and register it. Caller holds <c>_lock</c>.</summary>
         private void Materialize(ushort mapId, Spawn sp)
@@ -932,7 +933,7 @@ public sealed partial class World
                 {
                     if (!world._maps.TryGetValue(mapId, out var pm) || pm.Players.Count == 0) continue;
                     try { FillRegion(r, now, mapId, arriving: null); }
-                    catch (Exception e) { (faults ??= new()).Add(new PhaseFault(PhRefills, e, Row: true, mapId, r.Def)); }
+                    catch (Exception e) { (faults ??= new()).Add(new PhaseFault(PhRefills, e, Row: true, mapId, r.Def, Region: true)); }
                     break;                                  // the whole region, once
                 }
             }
@@ -1045,6 +1046,14 @@ public sealed partial class World
         {
             Debug.Assert(world.HoldsWorldLock, LockNote);
             return _groups[mapId].Single().NextBatchUnix;
+        }
+
+        /// <summary>Register a synthetic region, due at once, ahead of the ones content filed, so that what it does
+        /// to the regions after it shows. Caller holds <c>_lock</c>.</summary>
+        internal void AddRegionForTest(MobDef def, int cap, int everySec, params ushort[] maps)
+        {
+            Debug.Assert(world.HoldsWorldLock, LockNote);
+            _regions.Insert(0, new SpawnRegion { Def = def, Maps = maps, Cap = cap, EverySec = everySec });
         }
 
         /// <summary>When each region of a creature may next be filled (unix seconds), in its rule's order.

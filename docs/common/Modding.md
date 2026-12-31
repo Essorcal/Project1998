@@ -153,7 +153,7 @@ four simultaneous lesser alliances is the ceiling.
   how Sute went missing from ~7% of visits to his own nest.
 - A creature that lives **somewhere in a whole cave**: the `Regions` column of `MobSpawnRules.csv`, and no spawn row
   at all. `73+75+76+77+78:2:600` is at most two alive over those five maps together, never two placed on one map, on
-  a random map and tile each time (never a tile walled off on all four sides), filled up at every whole multiple of
+  a random map and tile each time (never a tile no creature could step off), filled up at every whole multiple of
   600 seconds on the clock (:00, :10, :20...). `|` separates regions. The Nine-tailed fox is the only one.
 - **Hidden ambush tiles**: `AmbushConfig.csv` (per map: how many tiles, the `MobCap` that governs refills, the
   message, and which burst fires) + `AmbushBursts.csv` (what each burst is made of). Step on one and the burst

@@ -178,7 +178,8 @@ public class SpawnRegionTests
         Assert.Equal((77, tile.X, tile.Y), (fox.Map, fox.Mob.X, fox.Mob.Y));
     }
 
-    /// <summary>Open ground that walls shut in on all four sides, on the maps that have any, as (x, y).</summary>
+    /// <summary>Open ground shut in on all four sides, on the maps that have any, as (x, y): by walls, and 396's
+    /// (24,26) by three walls and the warp to 398 on its south side.</summary>
     private static readonly Dictionary<ushort, (ushort X, ushort Y)[]> WalledOff = new()
     {
         [73]  = new (ushort, ushort)[] { (8, 0), (16, 0), (11, 17) },
@@ -187,13 +188,15 @@ public class SpawnRegionTests
         [393] = new (ushort, ushort)[] { (8, 0), (16, 0), (11, 17) },
         [394] = new (ushort, ushort)[] { (11, 2), (28, 3) },
         [395] = new (ushort, ushort)[] { (28, 3), (2, 19) },
-        [396] = new (ushort, ushort)[] { (3, 16), (7, 16), (10, 29), (11, 29), (12, 29) },
+        [396] = new (ushort, ushort)[] { (3, 16), (7, 16), (24, 26), (10, 29), (11, 29), (12, 29) },
     };
 
     /// <summary>What a fill chooses among, on each of the twelve maps: every open tile but the walled-off ones, and
     /// nothing else is lost. Then the reason for the rule, asked without it: walking from the tiles the warps set a
-    /// player down on, by the player's own step test, a player can stand on or beside every tile that is left.
-    /// <para>Red with <c>RegionTiles</c> answering <c>OpenTiles</c>.</para></summary>
+    /// player down on, by the player's own step test, a player can stand on or beside every tile that is left. A warp
+    /// tile is no place to stand: it takes the player away.
+    /// <para>Red with <c>RegionTiles</c> answering <c>OpenTiles</c>, and on 396 with <c>StepLeaves</c> counting a
+    /// step onto a warp as a way out.</para></summary>
     [Fact]
     public void NoRegionTileIsOutOfAPlayersReach()
     {
@@ -227,7 +230,7 @@ public class SpawnRegionTests
     /// <summary>A map with no <c>.map</c> file has no walls, so no tile of it is refused for them. Every map has its
     /// file today (<c>ContentSmokeTests</c>), so the question is asked without a map.</summary>
     [Fact]
-    public void AMapWithoutTerrainRefusesNoTile() => Assert.True(World.SpawnDirector.StepLeaves(null, 0, 0));
+    public void AMapWithoutTerrainRefusesNoTile() => Assert.True(World.SpawnDirector.StepLeaves(73, null, 0, 0));
 
     // ---- when they come back ------------------------------------------------------------------------------------
 
@@ -350,6 +353,94 @@ public class SpawnRegionTests
         }
     }
 
+    // ---- a region whose fill throws -------------------------------------------------------------------------------
+
+    /// <summary>A region that throws on a map entry costs only itself: the player is in, the map's own creatures and
+    /// the fox's region, which is filled after it, are all there, and the region stays due. Each entry writes it once,
+    /// after the lock, as a region and with where it is written: the first with its stack, the next without.
+    /// <para>The creature is one <c>BuildMob</c> refuses, a negative move time, as in <c>SpawnRowGuardTests</c>. Red
+    /// with the catch in <c>EnterRegions</c> gone (the entry throws), and with the log calling it a group
+    /// member.</para></summary>
+    [Fact]
+    public void ARegionThatThrowsOnAnEntryCostsOnlyItself()
+    {
+        var world = new World();
+        var broken = Broken(990_301);
+        world.UnderWorldLockForTest(() => world.SpawnsForTest.AddRegionForTest(broken, 1, TenMinutes, Kugnae));
+        var s = Seat(world, 75, OpenTile(75));
+        var later = Seat(world, 75, World.SpawnDirector.OpenTiles(75, Nobody, 0, 0, 0, 0)[0]);
+
+        IReadOnlyList<LogLineSink.Entry> lines;
+        using (var sink = LogLineSink.Acquire(probe: () => world.HoldsWorldLock))
+        {
+            world.EnterMap(s, 75);
+            AssertPlacedWell(world, s, Kugnae, KugnaeCap);
+            AssertTheOthersAreAsTheirRowsSay(world, s, 75);
+            Assert.Equal(75, s.OnMap);
+            world.EnterMap(later, 75);
+            lines = sink.Lines;
+        }
+
+        Assert.Equal(0, Assert.Single(ClocksOf(world, broken.Key)));
+        var ours = Ours(lines, broken);
+        Assert.Equal(2, ours.Count);
+        AssertSays(ours[0], $"map entry: {RegionKind} threw — '{broken.Key}' (creature id {broken.Id}) on map 75 is skipped");
+        Assert.Contains("\n      ", ours[0]);        // the stack is on it
+        AssertSays(ours[1], $"{RegionKind} '{broken.Key}' (creature id {broken.Id}) on map 75 {nameof(ArgumentOutOfRangeException)} x1");
+        Assert.DoesNotContain("\n", ours[1]);        // named, with no stack
+    }
+
+    /// <summary>And on the beat: the fox's region, swept after it, is filled in the same sweep, the bad one stays due
+    /// and is tried again on the next, and the log writes one stack and then a count.
+    /// <para>Red with the catch in <c>RefillDueGroups</c> gone: the phase ends at the throw and the foxes wait. Red
+    /// with the log calling it a group member.</para></summary>
+    [Fact]
+    public void ARegionThatThrowsOnTheBeatCostsOnlyItself()
+    {
+        var world = new World();
+        var broken = Broken(990_302);
+        var s = Seat(world, 75, OpenTile(75));
+        world.EnterMap(s, 75);
+        foreach (var f in Foxes(world, s, Kugnae)) Assert.True(world.DespawnMob(f.Map, f.Mob));
+        AMarkGoesBy(world);
+        world.UnderWorldLockForTest(() => world.SpawnsForTest.AddRegionForTest(broken, 1, TenMinutes, Kugnae));
+
+        IReadOnlyList<LogLineSink.Entry> lines;
+        using (var sink = LogLineSink.Acquire(probe: () => world.HoldsWorldLock))
+        {
+            Sweep(world);
+            Assert.Equal(KugnaeCap, Foxes(world, s, Kugnae).Count);
+            Sweep(world);
+            lines = sink.Lines;
+        }
+
+        Assert.Equal(0, Assert.Single(ClocksOf(world, broken.Key)));
+        var ours = Ours(lines, broken);
+        Assert.Equal(2, ours.Count);
+        AssertSays(ours[0], $"world tick phase (1.1) refills: {RegionKind} threw — '{broken.Key}' (creature id {broken.Id}) on map 75 is skipped this beat");
+        Assert.Contains("\n      ", ours[0]);
+        AssertSays(ours[1], $"(1.1) refills '{broken.Key}' (creature id {broken.Id}) on map 75 {nameof(ArgumentOutOfRangeException)} x1");
+        Assert.DoesNotContain("\n", ours[1]);
+    }
+
+    private const string RegionKind = "a spawn region (MobSpawnRules.csv, Regions)";
+
+    private static MobDef Broken(int id) =>
+        new() { Id = id, Key = $"test_region_{id}", Name = $"Test {id}", Look = 1, Color = 0, Hp = 100, Exp = 0, Level = 1, MoveTime = -1 };
+
+    /// <summary>The lines about one creature, each written at Error with the world lock released.</summary>
+    private static List<string> Ours(IReadOnlyList<LogLineSink.Entry> lines, MobDef def)
+    {
+        var ours = lines.Where(e => e.Line.Contains($"(creature id {def.Id})")).ToList();
+        Assert.All(ours, e => Assert.Equal(LogLevel.Error, e.Level));
+        Assert.All(ours, e => Assert.False(e.Probe, $"written with World._lock held: {e.Line}"));
+        return ours.Select(e => e.Line).ToList();
+    }
+
+    /// <summary>With both lines in the message in full: xUnit's own Contains failure cuts them short.</summary>
+    private static void AssertSays(string line, string want) =>
+        Assert.True(line.Contains(want), $"the line should carry \"{want}\"; it reads: {line.Split('\n')[0]}");
+
     // ---- what a kill is worth -------------------------------------------------------------------------------------
 
     /// <summary>The Poet's Star armour, step 1, with foxes the caves themselves put out: the guildmaster asks, eight
@@ -421,10 +512,12 @@ public class SpawnRegionTests
     private static void NoMarkComes(World world) =>
         world.UnderWorldLockForTest(() => world.SpawnsForTest.SetRegionClocksForTest(Fox, Now() + 3600));
 
-    private static long[] Clocks(World world)
+    private static long[] Clocks(World world) => ClocksOf(world, Fox);
+
+    private static long[] ClocksOf(World world, string key)
     {
         long[] clocks = Array.Empty<long>();
-        world.UnderWorldLockForTest(() => clocks = world.SpawnsForTest.RegionClocksForTest(Fox));
+        world.UnderWorldLockForTest(() => clocks = world.SpawnsForTest.RegionClocksForTest(key));
         return clocks;
     }
 
@@ -481,8 +574,8 @@ public class SpawnRegionTests
     private static (int X, int Y, int Dir)[] Around(int x, int y) =>
         new[] { (x, y - 1, 0), (x + 1, y, 1), (x, y + 1, 2), (x - 1, y, 3) };
 
-    /// <summary>Every tile a player can walk to from where the warps onto a map set them down. A warp tile is
-    /// reached and not walked on from: it takes the player away.</summary>
+    /// <summary>Every tile a player can walk to and stand on, from where the warps onto a map set them down. A warp
+    /// tile is not one: it takes the player away.</summary>
     private static HashSet<(int, int)> WalkedFromTheWarps(ushort map)
     {
         var terrain = MapData.For(map)!;
@@ -491,7 +584,7 @@ public class SpawnRegionTests
         var next = new Queue<(int, int)>(walked);
         while (next.TryDequeue(out var at))
             foreach (var (x, y, dir) in Around(at.Item1, at.Item2))
-                if (!terrain.BlockedMove(x, y, dir) && walked.Add((x, y)) && !Content.TryWarp(map, (ushort)x, (ushort)y, out _))
+                if (!terrain.BlockedMove(x, y, dir) && !Content.TryWarp(map, (ushort)x, (ushort)y, out _) && walked.Add((x, y)))
                     next.Enqueue((x, y));
         return walked;
     }
