@@ -9,7 +9,8 @@ using Xunit;
 namespace Tests;
 
 /// <summary>
-/// The poet's four Resurrects cast on a living player, as RTK (the project owner, 2026-12-29). It used to say "Resurrect has no
+/// The poet's four Resurrects cast on a living player, as RTK (the project owner, 2026-12-29), and on a dead one on a PvP map, whom
+/// they no longer raise (2026-12-31, as RTK). A cast at the living used to say "Resurrect has no
 /// effect on the living." for free, and still show the pose and "You cast Resurrect.".
 /// <para>RTK's script (<c>rtklua/Accepted/Spells/poet/resurrect.lua:9-35</c>) asks the mana, then <c>player:canPK(target)</c>,
 /// where it returns with nothing done, then plays the pose and the graphic, takes 3,000 mana, says its line and starts its 8 s
@@ -93,53 +94,87 @@ public sealed class ResurrectLivingTests
         Assert.Equal(0, SpellCastSupport.AetherLeft(caster.S, "resurrect_poet"));
     });
 
-    /// <summary>The dead still come back where they lie, on a PvP map as well (RTK raises nobody there): full vita, their line,
-    /// the cost and the wait. Red with the PvP test asked of the dead too.</summary>
+    /// <summary>Off a PvP map the dead come back where they lie: full vita, their line, the graphic, the cost and the wait. Red
+    /// with the refusal given to the dead everywhere.</summary>
     [Theory]
-    [InlineData(Town)]
-    [InlineData(Arena)]
-    public void TheDeadAreRaisedAsBefore(ushort map) => With(map, "resurrect_poet", (caster, other) =>
+    [MemberData(nameof(TheFour))]
+    public void OffAPvpMapTheDeadAreRaisedAsBefore(string key, int graphic) => With(Town, key, (caster, other) =>
     {
-        other.S.ReceiveEnvironmentDamage(1_000_000, "A test.");
-        Assert.True(other.S.IsDead);
-        other.Out.Clear();
-
+        Kill(other);
         Cast(caster, other);
 
+        string name = Content.SpellByKey(key)!.Name;
         Assert.Equal((false, 1_000u), (other.S.IsDead, other.C.Hp));
-        Assert.Contains($"{caster.C.Name} cast Resurrect on you.", SpellCastSupport.MiniTexts(other.Out));
-        Assert.Equal(new[] { "You cast Resurrect." }, SpellCastSupport.MiniTexts(caster.Out));
+        Assert.Contains($"{caster.C.Name} cast {name} on you.", SpellCastSupport.MiniTexts(other.Out));
+        Assert.Equal(new[] { $"You cast {name}." }, SpellCastSupport.MiniTexts(caster.Out));
+        Assert.Equal(new[] { (other.S.PlayerId, graphic) }, Graphics(other.Out));
+        Assert.Equal(new[] { (caster.S.PlayerId, Pose) }, Poses(other.Out));
         Assert.Equal(Mana - Cost, caster.C.Mp);
-        Assert.InRange(SpellCastSupport.AetherLeft(caster.S, "resurrect_poet"), 3_000, 8_000);
+        Assert.InRange(SpellCastSupport.AetherLeft(caster.S, key), 3_000, 8_000);
     });
+
+    /// <summary>On a PvP map nobody comes back: the ghost stays one, and there is no line, mana, wait, pose or graphic, aimed or by the
+    /// tile faced (RTK <c>rtklua/Accepted/Spells/poet/resurrect.lua:14</c>, <c>:61</c>, <c>:108</c>, <c>:155</c>). Red with the
+    /// PvP test asked of the living alone.</summary>
+    [Theory]
+    [MemberData(nameof(TheFour))]
+    public void OnAPvpMapTheDeadStayDead(string key, int _) => With(Arena, key, (caster, other) =>
+    {
+        Kill(other);
+        foreach (bool aimed in new[] { true, false })
+        {
+            Cast(caster, other, aimed);
+            foreach (var p in new[] { caster, other })
+            {
+                Assert.Empty(SpellCastSupport.MiniTexts(p.Out));
+                Assert.Empty(Graphics(p.Out));
+                Assert.Empty(Poses(p.Out));
+                Assert.Equal(Mana, p.C.Mp);
+            }
+            Assert.Equal((true, 0u), (other.S.IsDead, other.C.Hp));
+            Assert.Equal(0, SpellCastSupport.AetherLeft(caster.S, key));
+        }
+    }, beside: true);
+
+    public static TheoryData<string, int> TheFour => new()
+    {
+        { "resurrect_poet", 11 }, { "return_spirit_poet", 96 }, { "mingken_blessing_poet", 116 }, { "death_undone_poet", 92 },
+    };
+
+    private static void Kill(Who who)
+    {
+        who.S.ReceiveEnvironmentDamage(1_000_000, "A test.");
+        Assert.True(who.S.IsDead);
+        who.Out.Clear();
+    }
 
     // ===== helpers =======================================================================================
 
     private sealed record Who(Session S, RecordingOutbound Out, Character C);
 
-    private void With(ushort map, string key, Action<Who, Who> body)
+    private void With(ushort map, string key, Action<Who, Who> body, bool beside = false)
     {
         Who Player(int x, params string[] book)
         {
             var (s, o, ch) = _fx.PlayerWith($"RezLiving{Interlocked.Increment(ref _serial)}", c =>
             {
-                c.ClassName = "Poet"; c.Level = 99; c.MaxHp = 1_000; c.Hp = Hurt; c.MaxMp = Mana; c.Mp = Mana;
+                c.ClassName = "Poet"; c.Level = 99; c.MaxHp = 1_000; c.Hp = Hurt; c.MaxMp = Mana; c.Mp = Mana; c.Dir = 1;
                 c.MapXs = 100; c.MapYs = 100;
                 foreach (string k in book) c.Spells.Add(Content.SpellByKey(k)!.Id);
             }, map, (ushort)x, 16);
             return new Who(s, o, ch);
         }
         var caster = Player(16, key);
-        var other = Player(18);
+        var other = Player(beside ? 17 : 18);
         try { body(caster, other); }
         finally { _fx.World.LeaveMap(other.S, map); _fx.World.LeaveMap(caster.S, map); }
     }
 
-    private static void Cast(Who caster, Who target)
+    private static void Cast(Who caster, Who target, bool aimed = true)
     {
         caster.S.WithState(() => { NextActionTick.SetValue(caster.S, 0L); ActionCount.SetValue(caster.S, 0); });
         caster.Out.Clear(); target.Out.Clear();
-        caster.S.Receive(SpellCastSupport.CastFrame(0, target.S.PlayerId));
+        caster.S.Receive(SpellCastSupport.CastFrame(0, aimed ? target.S.PlayerId : null));
     }
 
     private static List<(uint, int)> Graphics(RecordingOutbound to) =>

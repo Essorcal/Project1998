@@ -859,15 +859,16 @@ end
 -- On the living it is cast all the same and does nothing for them (the project owner, 2026-12-29, "as RTK"): the pose, the
 -- graphic, the mana, the wait and the caster's "You cast X.", and no line to the target (RTK Spells/poet/resurrect.lua:14-27,
 -- where only the revival itself asks target.state == 1). On a PvP map, where the caster may fight them, nothing at all, and
--- free (:14, player:canPK(target)). RTK's canPK also counts a marked player killer on any map; this server has no such mark.
--- Yourself is a living target like any other. The dead come back on a PvP map too, where RTK raises nobody.
+-- free, for the living and the dead alike (:14, :61, :108, :155, player:canPK(target); the dead by the project owner's
+-- answer of 2026-12-31). RTK's canPK also counts a marked player killer on any map; this server has no such mark.
+-- Yourself is a living target like any other.
 function verbs.revive(ctx, row)
   local cost = row.mana or 3000
   if ctx:onCooldown(ctx.spellKey) then ctx:say(ctx.spellName .. " isn't ready yet."); return false end
   if ctx.mp < cost then ctx:say("Your will is too weak."); return false end
   if not ctx:pcTarget() then return false end
+  if ctx:mapPvp(ctx.map) then return false end      -- silent, free
   local dead = ctx.targetIsDead
-  if not dead and ctx:mapPvp(ctx.map) then return false end      -- silent, free
   ctx:setMana(ctx.mp - cost)
   ctx:setCooldown(ctx.spellKey, 8000)
   if dead then ctx:reviveTarget() end
