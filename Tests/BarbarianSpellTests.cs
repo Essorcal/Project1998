@@ -1007,7 +1007,7 @@ public sealed class BarbarianSpellTests
             cOut.Clear();
             FreeSlot(caster);
             caster.Receive(SpellCastSupport.CastFrame(0));
-            Assert.True(Lines(cOut) == "You are already benefiting from a fury." && cc.Mp == Mana - 90, $"again [{Lines(cOut)}]");
+            Assert.True(Lines(cOut) == "This spell is already active." && cc.Mp == Mana - 90, $"again [{Lines(cOut)}]");
         }
         finally { Leave(SelfMap, caster); }
     }

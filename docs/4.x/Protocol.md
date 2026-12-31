@@ -3403,16 +3403,24 @@ have a row (100 % of the four caster classes' teachable sets); the rest fall bac
   `ActiveBuff`, folded live into the HUD/profile/melee through `Session.Totals()` (gear + buffs) and persisted
   across a relog (§ timed-effect persistence): its clock runs on while the player is away. Three things' clocks stop at the
   logout instead, as RTK's do, and go on at the next login with the time they had left: a spell's own wait, any poison
-  (its beats, slot and line) and the four Dozes (the hold, slot, line and harder next hit) (`Session.CaptureHeld`).
+  (its beats, slot and line) and the four Dozes (the hold, slot, line and harder next hit) (`Session.CaptureHeld`). A
+  Sleep trap's sleep does as a Doze's, by the project owner's rule: RTK's login wakes a trapped player.
   A buff belongs to an **exclusivity slot** (RTK `checkIfCast` /
   `spellTables.lua`: `mights`, `blessings`, `potency`, `shadowFigures`), and while that slot is running the
   cast is **refused** — *"You already cast that spell."* when the slot holds that same spell, *"Another spell of
   this type is in effect."* when it holds a different one — rather than refreshed. Same slot machinery as curses,
   wards and holds. Many spells say one line instead, RTK's own, the same spell or not and whoever cast it: a curse over a
-  curse the second line; a poison over a poison *"Another spell of this type is already cast."*; a Sleep or a Doze *"This
+  curse the second line, and so the Blind a weapon casts; a mage's Blind, a Paralyze and their kin the first; Static *"A
+  more powerful spell is in effect."*; a single-tier fury *"This spell is already active."*; Second Sight and its three
+  versions *"Not enough time has elapsed. Please try to cast Second sight again."*, each with its own name; a poison over a
+  poison *"Another spell of this type is already cast."*; a Sleep or a Doze *"This
   spell is already in effect."*; and a Dishearten, a Bolster, a Harden Armor, a Valor, a Sanctuary, a rogue's Might,
   Tiger's might and their kin *"Another spell of that type is already in effect."*. The line is the refused spell's, not
-  the holder's: mage Might over a Valor still says the second line. The slot is the point: Might used
+  the holder's: mage Might over a Valor still says the second line. Twenty of these are refused on a **dead player** too,
+  for free and before the slot is asked, each in RTK's words: a Sanctuary *"You can't cast that now."*, a Harden Armor
+  *"That is no longer useful."*, a Bolster *"It doesn't work."*. Ensure, Valor and their versions still land on a ghost,
+  and so, on a PvP map, do a curse, a Dishearten and a Doze. A poison does not: its cast is charged and shown, but a ghost
+  takes no poison (`Session.ReceivePoison`). The slot is the point: Might used
   to be the one status family with no guard at all, so it was spammable *and* Might + Spirit Strength (one slot in
   RTK, two keys here) stacked into +6 might. The slot comes from
   `spell_verbs.lua`'s `BUFF_CATEGORY`, falling back to `spell_effects.csv`'s `cureCat` (which the extractor
@@ -4141,9 +4149,8 @@ lives in `Server/Combat.cs` so both attack directions use one verified implement
     ghost player back to full in place, reusing the existing `ReviveAt` (Silver Thread no longer shares this
     path — as of 2026-08-06 it only warps; see §11k).
     Fixed 3000 mana, 8s cooldown (`verbs.revive`). A living target takes the graphic and nothing else, and the caster
-    pays the mana and the wait, as in RTK. On a PvP map a cast at the living does nothing and is free (RTK's
-    `player:canPK`, which also counts a marked player killer; this server has no such mark). RTK does not raise the dead
-    on a PvP map either; this server does.
+    pays the mana and the wait, as in RTK. On a PvP map a cast does nothing and is free, at the living and at the dead
+    (RTK's `player:canPK`, which also counts a marked player killer; this server has no such mark).
   - **What those sixteen draw and play**: each its own graphic over the target and its own sound from the caster
     (`ctx:fxPcTarget()`, `Session.LuaFxPcTarget`), both from its `spell_effects.csv` row. The graphics are the ones
     identified against the original client's captures (above), not RTK's where the two differ: Remove Magic 71 (RTK 77),

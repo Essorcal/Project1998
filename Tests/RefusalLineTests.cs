@@ -16,8 +16,10 @@ namespace Tests;
 /// (his answer after it, "Build all three", as RTK); it is a ward, so it is in a table of its own.
 ///
 /// <para>So do Harden Armor, Valor, Sanctuary, the rogue's Might and their kin and Tiger's might, by his later answer again ("as RTK"),
-/// and a Sleep or a Doze says "This spell is already in effect." (<see cref="OneLine"/>). The spells his answers do not name
-/// keep the two lines of before (<see cref="TheOthersStillTellTheirOwnSpellFromAnother"/>).</para>
+/// and a Sleep or a Doze says "This spell is already in effect." (<see cref="OneLine"/>). By his answer of 2026-12-31
+/// ("Refusals") 38 more say RTK's line: a Blind, a Paralyze and Static (<see cref="Holds"/>), the furies
+/// (<see cref="EveryFuryIsRefusedInOneLine"/>) and Second Sight (<see cref="EverySecondSightIsRefusedInItsOwnName"/>). The
+/// spells his answers do not name keep the two lines of before (<see cref="TheOthersStillTellTheirOwnSpellFromAnother"/>).</para>
 ///
 /// <para>RTK's lines were read spell by spell (<see cref="Refusals"/>; paths under <c>rtklua/Accepted/Spells/</c>). Hindrance
 /// and Ju Jak Curse word theirs "Another spell of that type is already in effect."; the project owner's words cover every
@@ -40,7 +42,9 @@ public sealed class RefusalLineTests
                          DisheartenLine = "Another spell of that type is already in effect.",
                          Protected = "The target is already protected.",
                          SleepLine = "This spell is already in effect.",
-                         SameSpell = "You already cast that spell.";
+                         SameSpell = "You already cast that spell.",
+                         StaticLine = "A more powerful spell is in effect.",
+                         FuryLine = "This spell is already active.";
 
     private static readonly FieldInfo NextActionTick =
         typeof(Session).GetField("_nextActionTick", BindingFlags.Instance | BindingFlags.NonPublic)!;
@@ -518,31 +522,144 @@ public sealed class RefusalLineTests
     [InlineData("potence_warrior", "sharpen_warrior", CurseLine)]
     [InlineData("shadow_figure_rogue", "shadow_figure_rogue", SameSpell)]
     [InlineData("shadow_figure_rogue", "natural_defense_rogue", CurseLine)]
+    [InlineData("barrier_poet", "barrier_poet", SameSpell)]
     public void TheOthersStillTellTheirOwnSpellFromAnother(string key, string holder, string line) =>
         OverALaidBuff(key, holder, true, (cast, unchanged) =>
             Assert.Equal((line, 0, true), (string.Join(" | ", cast.Lines), cast.Spent, unchanged)));
 
-    /// <summary>The other holds, the same: Blind, Paralyze and Static on a creature. By the real cast and by the engine's own
-    /// refusal. Red with the sleeps' line given to every hold, in the verb and in the engine.</summary>
+    /// <summary>The ten Blinds, Paralyzes and Static: the slot, RTK's one line for it, and where its script says it.</summary>
+    private static readonly Dictionary<string, (string Slot, string Line, string Rtk)> Holds = new()
+    {
+        ["blind_mage"]          = ("blinds", SameSpell, "mage/blind.lua:25-26"),
+        ["dark_veil_mage"]      = ("blinds", SameSpell, "mage/blind.lua:82-83"),
+        ["winters_shadow_mage"] = ("blinds", SameSpell, "mage/blind.lua:139-140"),
+        ["ice_glare_mage"]      = ("blinds", SameSpell, "mage/blind.lua:196-197"),
+        ["blind"]               = ("blinds", CurseLine, "NPCs/blind.lua:26-27"),
+        ["paralyze_mage"]       = ("paras", SameSpell, "mage/paralyze.lua:22-23"),
+        ["spirit_leash_mage"]   = ("paras", SameSpell, "mage/paralyze.lua:78-79"),
+        ["cold_binds_mage"]     = ("paras", SameSpell, "mage/paralyze.lua:134-135"),
+        ["lockup_mage"]         = ("paras", SameSpell, "mage/paralyze.lua:190-191"),
+        ["static_mage"]         = ("paras", StaticLine, "mage/static.lua:20-21"),
+    };
+
+    public static TheoryData<string> TheHolds { get { var d = new TheoryData<string>(); foreach (string k in Holds.Keys) d.Add(k); return d; } }
+
+    /// <summary>A hold given to either slot later, and never read, fails here. (A guard on the table.)</summary>
+    [Fact]
+    public void EveryBlindAndParalysisIsInTheTable() =>
+        Assert.Equal(Content.SpellFx.Where(kv => kv.Value.Debuff is "blind" or "paralyze").Select(kv => kv.Key)
+                            .Concat(Content.SpellParams.Where(kv => kv.Value.GetValueOrDefault("verb", "") == "blind").Select(kv => kv.Key)).Order(),
+                     Holds.Keys.Order());
+
+    /// <summary>Each of the ten on a creature, over every spell of its slot, itself included, and over a holder that is no
+    /// spell of theirs: its one line, for free, and the creature as it was. By the real cast, and by the engine's own refusals,
+    /// <c>ctx.canHold</c> and <c>ctx.holdTarget</c>, which a slot that fills after the verb's look meets. Red with the two lines
+    /// of before in the verb (<c>heldMsg</c>); red with them in the engine (<c>Session.BlockedStatusMsg</c>).</summary>
     [Theory]
-    [InlineData("blind_mage", "blinds", "blind_mage", SameSpell)]
-    [InlineData("blind_mage", "blinds", "ice_glare_mage", CurseLine)]
-    [InlineData("paralyze_mage", "paras", "paralyze_mage", SameSpell)]
-    [InlineData("paralyze_mage", "paras", "static_mage", CurseLine)]
-    [InlineData("static_mage", "paras", "static_mage", SameSpell)]
-    [InlineData("static_mage", "paras", "paralyze_mage", CurseLine)]
-    public void TheOtherHoldsStillTellTheirOwnSpellFromAnother(string key, string slot, string holder, string line) =>
-        Scene(key, false, (caster, target) =>
+    [MemberData(nameof(TheHolds))]
+    public void EveryBlindParalyzeAndStaticIsRefusedInOneLineByBothRoutes(string key)
+    {
+        var (slot, line, rtk) = Holds[key];
+        foreach (string holder in Holds.Keys.Where(k => Holds[k].Slot == slot).Append("something_else"))
+            Scene(key, false, (caster, target) =>
+            {
+                Assert.True(_fx.World.ApplyMobStatus(target.Mob!, slot, TenMinutes, hold: false, blind: false, spellKey: holder));
+                string held = target.State();
+                Assert.Contains(holder, held);
+                var cast = Cast(caster, target.Id);
+                Assert.True(string.Join(" | ", cast.Lines) == line && cast.Spent == 0 && target.State() == held,
+                            $"{key} ({rtk}) under {holder}: [{string.Join(" | ", cast.Lines)}], spent {cast.Spent}");
+                foreach (bool hold in new[] { false, true })
+                {
+                    var ctx = new SpellContext(caster.S, Content.SpellByKey(key)!, target.Id, null);
+                    caster.Out.Clear();
+                    bool landed = true;
+                    caster.S.WithState(() => landed = hold ? ctx.holdTarget(slot, 8_000, false, false, 0) : ctx.canHold(slot));
+                    string lines = string.Join(" | ", SpellCastSupport.MiniTexts(caster.Out));
+                    Assert.True(!landed && lines == line && target.State() == held,
+                                $"{key} under {holder}, {(hold ? "holdTarget" : "canHold")}: [{lines}], landed {landed}");
+                }
+            });
+    }
+
+    /// <summary>On a player whose slot is taken (a Flash trap's blind, a Human Barrier's hold) the mage's nine say their line, as they
+    /// said one of the two before; the NPC Blind asks what it may hold first, and says "It doesn't work.", as on any player.
+    /// Red with the two lines of before in the verb.</summary>
+    [Theory]
+    [MemberData(nameof(TheHolds))]
+    public void OnAPlayerWhoseSlotIsTakenTheSame(string key) => Scene(key, true, (caster, target) =>
+    {
+        target.Pc!.ReceiveCurse("", 0, TenMinutes, "something_else", "Something else", Holds[key].Slot);
+        string held = target.State();
+        var cast = Cast(caster, target.Id);
+        Assert.Equal((key == "blind" ? "It doesn't work." : Holds[key].Line, 0, held),
+                     (string.Join(" | ", cast.Lines), cast.Spent, target.State()));
+    });
+
+    /// <summary>The 24 single-tier furies, each while a fury runs: itself, one of another tier, one that is not in the 24 (Golden
+    /// fist) and a climbing one (Crossing swords). RTK's one line, for free, and the running fury as it was. RTK, under
+    /// <c>Spells/</c>: <c>warrior/wolfs_fury.lua:13-14</c>, <c>:55-56</c>, <c>:97-98</c>, <c>:139-140</c>,
+    /// <c>warrior/tigers_fury.lua:12-13</c>, <c>:53-54</c>, <c>:94-95</c>, <c>:135-136</c>, <c>warrior/dragons_fury.lua:12-13</c>,
+    /// <c>:59-60</c>, <c>:106-107</c>, <c>:153-154</c>, <c>rogue/wolfs_fury.lua:12-13</c>, <c>:53-54</c>, <c>:94-95</c>,
+    /// <c>:135-136</c>, <c>rogue/tigers_fury.lua:12-13</c>, <c>:58-59</c>, <c>:104-105</c>, <c>:150-151</c>,
+    /// <c>dog/serpents_fury.lua:11-12</c>, <c>dog/spirit_fury.lua:15-16</c>, <c>rogue/baekhos_rage.lua:14-15</c>,
+    /// <c>Subpaths/Barbarian/barbarian_rage.lua:13-14</c>. Red with the line of before.</summary>
+    [Fact]
+    public void EveryFuryIsRefusedInOneLine()
+    {
+        var furies = Content.Spells.Where(s => Content.RageAmountFor(s) is not null).Select(s => s.Key).ToList();
+        Assert.Equal(24, furies.Count);
+        foreach (string key in furies)
+        foreach (string holder in new[] { key, key == "wolfs_fury_warrior" ? "spirit_fury" : "wolfs_fury_warrior", "golden_fist", "crossing_swords" })
         {
-            Assert.True(_fx.World.ApplyMobStatus(target.Mob!, slot, TenMinutes, hold: false, blind: false, spellKey: holder));
+            var caster = Player("Fury", X, Y, holder);
+            try
+            {
+                if (holder != key) caster.Item3.Spells.Add(Content.SpellByKey(key)!.Id);
+                Cast(caster, 0);
+                int rage = SpellCastSupport.Rage(caster.Item1).Amount;
+                Assert.True(rage > 1, $"{holder} armed nothing");
+                SpellCastSupport.ClearAether(caster.Item1, key);   // Serpent's Fury has a wait of its own, which comes first
+                var cast = Cast(caster, 0, holder == key ? 0 : 1);
+                Assert.True(string.Join(" | ", cast.Lines) == FuryLine && cast.Spent == 0 && SpellCastSupport.Rage(caster.Item1).Amount == rage,
+                            $"{key} under {holder}: [{string.Join(" | ", cast.Lines)}], spent {cast.Spent}");
+            }
+            finally { _fx.World.LeaveMap(caster.Item1, Arena); }
+        }
+    }
+
+    /// <summary>Second Sight and its three versions, each over any of the four: RTK's one line with the refused spell's own name, as
+    /// this server shows it ("Second sight"), for free, and the running one as it was (<c>poet/second_sight.lua:15-16</c>,
+    /// <c>:65-66</c>, <c>:115-116</c>, <c>:165-166</c>). Red with the two lines of before.</summary>
+    [Theory]
+    [InlineData("second_sight_poet", "Second sight")]
+    [InlineData("hear_spirits_poet", "Hear Spirits")]
+    [InlineData("improve_sight_poet", "Improve Sight")]
+    [InlineData("show_hidden_poet", "Show Hidden")]
+    public void EverySecondSightIsRefusedInItsOwnName(string key, string name)
+    {
+        var four = Content.SpellFx.Where(kv => kv.Value.CureCat == Session.SecondSightSlot).Select(kv => kv.Key).ToList();
+        Assert.Equal(4, four.Count);
+        foreach (string holder in four)
+            OverALaidBuff(key, holder, true, (cast, unchanged) =>
+                Assert.Equal(($"Not enough time has elapsed. Please try to cast {name} again.", 0, true),
+                             (string.Join(" | ", cast.Lines), cast.Spent, unchanged)));
+    }
+
+    /// <summary>A hold in a slot no decision names still tells its own spell from another: the staff's Follow, in the slows. By
+    /// the engine's own refusal. Red with one line given to every hold.</summary>
+    [Theory]
+    [InlineData("follow", SameSpell)]
+    [InlineData("spin", CurseLine)]
+    public void AnyOtherHoldStillTellsItsOwnSpellFromAnother(string holder, string line) =>
+        Scene("follow", false, (caster, target) =>
+        {
+            Assert.True(_fx.World.ApplyMobStatus(target.Mob!, "slows", TenMinutes, hold: false, blind: false, spellKey: holder));
             string held = target.State();
-            var cast = Cast(caster, target.Id);
-            Assert.Equal((line, 0), (string.Join(" | ", cast.Lines), cast.Spent));
-            var ctx = new SpellContext(caster.S, Content.SpellByKey(key)!, target.Id, null);
+            var ctx = new SpellContext(caster.S, Content.SpellByKey("follow")!, target.Id, null);
             caster.Out.Clear();
-            caster.S.WithState(() => ctx.holdTarget(slot, 8_000, false, false, 0));
-            Assert.Equal(line, string.Join(" | ", SpellCastSupport.MiniTexts(caster.Out)));
-            Assert.Equal(held, target.State());
+            caster.S.WithState(() => ctx.holdTarget("slows", 8_000, false, false, 0));
+            Assert.Equal((line, held), (string.Join(" | ", SpellCastSupport.MiniTexts(caster.Out)), target.State()));
         });
 
     // ===== helpers =======================================================================================

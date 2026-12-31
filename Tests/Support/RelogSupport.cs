@@ -7,7 +7,7 @@ using Xunit;
 namespace Tests.Support;
 
 /// <summary>
-/// A logout and a login for the facts about what a poison and a Doze leave in the row (<c>PoisonRelogTests</c>,
+/// A logout and a login for the facts about what a poison and a sleep leave in the row (<c>PoisonRelogTests</c>,
 /// <c>DozeRelogTests</c>): the real teardown with its save, the store, a fresh session and the arrival's own restore, and the
 /// time away moved on both sides of it instead of waited for.
 /// </summary>

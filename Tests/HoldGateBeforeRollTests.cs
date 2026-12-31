@@ -59,7 +59,7 @@ public sealed class HoldGateBeforeRollTests
         { "blind", Town, Faced.Npc, "It doesn't work." },
         { "blind", Town, Faced.Nothing, "" },
         { "blind", Arena, Faced.Nothing, "It doesn't work." },   // nothing faced on a PvP map resolves the caster
-        { "blind", Town, Faced.HeldCreature, "You already cast that spell." },
+        { "blind", Town, Faced.HeldCreature, "Another spell of this type is in effect." },
     };
 
     /// <summary>Each target the spell may not hold, cast at <see cref="RefusedCasts"/> times with the slot alone: every

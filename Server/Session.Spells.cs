@@ -471,8 +471,8 @@ public sealed partial class Session
         // (Chung Ryong's Rage — an INCREMENTAL fury that climbs tier 1→6 on recast — used to be intercepted
         // here by a hardcoded key check. It is the same shape as Baekho's Cunning, which reaches its verb
         // through a SpellParams row, so it now does too: both bind at the top of ApplyCast and never reach
-        // this dispatch at all. That also keeps it away from the flat CastRage path below, whose "already
-        // benefiting from a fury" block would forbid the climb — the reason for the old interception.)
+        // this dispatch at all. That also keeps it away from the flat CastRage path below, whose refusal
+        // of any fury over a running one would forbid the climb — the reason for the old interception.)
         // A fury whose row carries an aether arms it here, on a cast that landed: this branch returns before the
         // archetype tail that arms every other row's aether (the last lines of this method). Serpent's Fury is the
         // one today, 25 s (the Atlas dog page and tswolf from July 2001; #334). The gate above already refuses a
@@ -1826,13 +1826,14 @@ public sealed partial class Session
 
     /// <summary>Apply a damage-reduction multiplier (Sanctuary &amp;c) to the resolved target — its own scalar
     /// slot, not a stat delta, and PLAYERS ONLY. Answers <c>"landed"</c>; or, having done and spent nothing,
-    /// <c>"creature"</c> if the cast resolved to a mob, or <c>"held"</c> if that player is already in a sanctuary
-    /// (<see cref="TakeSanctuary"/>). The verb has a line for each and aborts.</summary>
+    /// <c>"creature"</c> if the cast resolved to a mob, or <c>"dead"</c> or <c>"held"</c> if that player is dead or already in
+    /// a sanctuary (<see cref="TakeSanctuary"/>). The verb has a line for each and aborts.</summary>
     internal string LuaApplyDeduction(double mult, int durMs, SpellDef sp)
     {
         if (_buffPc is null) return "creature";
-        if (!_buffPc.TakeSanctuary(mult, durMs, sp.Name))
-        { Log.Info($"      -x {sp.Name}: '{_buffPc._char.Name}' is already in a sanctuary"); return "held"; }
+        string got = _buffPc.TakeSanctuary(mult, durMs, sp.Name);
+        if (got != "landed")
+        { Log.Info($"      -x {sp.Name}: '{_buffPc._char.Name}' is {(got == "dead" ? "dead" : "already in a sanctuary")}"); return got; }
         var fx = Content.FxFor(sp);
         if (fx is not null) BroadcastFx(_buffPc._char.Id, Content.EffectAnim(fx, sp.PathId), Content.EffectSound(fx, sp.PathId));
         TellTarget(_buffPc, sp);
@@ -2114,7 +2115,7 @@ public sealed partial class Session
     /// (<see cref="HoldRefused"/>'s, or <see cref="LuaHoldTarget"/>'s own under the world lock).</summary>
     private void SayMobSlotTaken(string category, SpellDef sp, Mob mob)
     {
-        SendMiniText(BlockedStatusMsg(category, _world.MobStatusKey(mob, category) == sp.Key));
+        SendMiniText(BlockedStatusMsg(category, sp, _world.MobStatusKey(mob, category) == sp.Key));
         Log.Info($"      -x {sp.Name}: mob {mob.Id} already carries a [{category}]");
     }
 
@@ -2171,26 +2172,34 @@ public sealed partial class Session
     }
 
     // ---- "You already cast that spell." vs "Another spell of this type is in effect." -------------------------
-    // Both are RTK lines, and RTK picks between them by WHAT IS IN THE SLOT: paralyze.lua answers "You already
-    // cast that spell." off its own `target.paralyzed`, static.lua answers "A more powerful spell is in effect."
-    // off the same flag. It could only ever manage that by hand, per script, because a mob carried one boolean
-    // per mechanic and not the identity of what set it. Now that a slot remembers its spell key on both sides
-    // (Mob.MobStatus.Key / ActiveBuff.Key), the distinction is general: re-casting the spell that is running reads
-    // as "you already cast that", whoever cast it, and anything else in the slot reads as "another spell".
+    // Both are RTK lines, and in RTK each script has one of its own, whatever holds the slot. Telling the two cases
+    // apart is this server's: a slot remembers its spell key on both sides (Mob.MobStatus.Key / ActiveBuff.Key), so
+    // re-casting the spell that is running reads as "you already cast that", whoever cast it, and anything else in
+    // the slot reads as "another spell".
     //
-    // Many spells do not draw it, and say one line for both cases (the project owner, 2026-12-29, "RTK's lines", then as
-    // RTK). A curse in the curses slot always answers "Another spell of this type is in effect." (mage/vex.lua:25-26 and kin; spell_verbs.lua's verbs.curse, and LuaApplyCurse below), a poison PoisonRefusedMsg, and
+    // Most spells do not draw it, and say one line for both cases, RTK's own (the project owner, 2026-12-29, "RTK's lines",
+    // then as RTK, and again 2026-12-31). A curse in the curses slot always answers "Another spell of this type is in effect." (mage/vex.lua:25-26 and kin; spell_verbs.lua's verbs.curse, and LuaApplyCurse below), a poison PoisonRefusedMsg, and
     // the Dishearten family, which runs the curse verb in a slot of its own, DisheartenRefusedMsg. The wards (Bolster,
     // Harden Armor), the Valor family, the Sanctuary family, the rogue's Might and Tiger's might say that same line, from
-    // their verbs (spell_verbs.lua's OF_THAT_TYPE). Sleep, Doze and their kin say SleepRefusedMsg. What is left to draw it: Blind, Paralyze, Static, mage
-    // Might and the other buffs.
+    // their verbs (spell_verbs.lua's OF_THAT_TYPE). Sleep, Doze and their kin say SleepRefusedMsg; the Blinds, the
+    // Paralyzes and Static say BlockedStatusMsg's below, and Second Sight and the furies a line of their verb's. What is left
+    // to draw it: mage Might and the other buffs.
 
-    /// <summary>The refusal line for a blocked categorised status. <paramref name="sameSpell"/> = the slot is
-    /// held by the very spell being cast again, and the slot is one that says so (a Blind's or a Paralyze's; not a curse's,
-    /// and not a sleep's, which has one line).</summary>
-    private static string BlockedStatusMsg(string category, bool sameSpell) =>
-        category == "sleeps" ? SleepRefusedMsg
-        : sameSpell ? "You already cast that spell." : "Another spell of this type is in effect.";
+    /// <summary>The refusal line for <paramref name="sp"/>, refused by a blocked categorised status: the refused spell's own
+    /// line, not the holder's. A Sleep, a Blind, a Paralyze and Static have one, RTK's (the project owner, 2026-12-31, for the
+    /// last three; <c>rtklua/Accepted/Spells/mage/blind.lua:25-26</c>, <c>mage/paralyze.lua:22-23</c> and their kin,
+    /// <c>mage/static.lua:20-21</c>, <c>NPCs/blind.lua:26-27</c>); the verb's own check says the same (spell_verbs.lua's
+    /// <c>heldMsg</c>), but for the NPC Blind, whose verb leaves its line to this. <paramref name="sameSpell"/> = the slot is
+    /// held by the very spell being cast again, which only a slot with no line of its own here reads; a curse passes
+    /// false.</summary>
+    private static string BlockedStatusMsg(string category, SpellDef sp, bool sameSpell) => (category, sp.Key) switch
+    {
+        ("sleeps", _) => SleepRefusedMsg,
+        ("paras", "static_mage") => "A more powerful spell is in effect.",
+        ("blinds", "blind") => "Another spell of this type is in effect.",
+        ("paras" or "blinds", _) => "You already cast that spell.",
+        _ => sameSpell ? "You already cast that spell." : "Another spell of this type is in effect.",
+    };
 
     /// <summary>The refusal line for a Sleep, a Doze or their kin at anyone already asleep, by whichever of them and
     /// whoever's (RTK <c>rtklua/Accepted/Spells/mage/sleep.lua:15-16</c>, <c>mage/doze.lua:20-21</c> and kin). The verb's own
@@ -2309,7 +2318,7 @@ public sealed partial class Session
             string slot = CatFamily(category);
             if (!_world.ApplyMobCurse(mob, slot, stat, amount, durMs, sp.Key, beatAnim, beatMs))
             {
-                SendMiniText(slot == "disheartens" ? DisheartenRefusedMsg : BlockedStatusMsg(slot, sameSpell: false));
+                SendMiniText(slot == "disheartens" ? DisheartenRefusedMsg : BlockedStatusMsg(slot, sp, sameSpell: false));
                 LuaMarkNarrated();
                 Log.Info($"      -x {sp.Name}: mob {mob.Id} already carries a [{slot}]");
                 return;
@@ -2337,7 +2346,7 @@ public sealed partial class Session
         if (_leaving || IsReplaced) return;   // one who has gone keeps what they left with
         ReceiveCurse("", 0, durMs, key, name, category);   // no stat effect — the slot IS the effect
         _sleepUntil = Environment.TickCount64 + durMs;
-        MarkDirty();   // a Doze holds after a relog (CaptureHeld)
+        MarkDirty();   // it holds after a relog (CaptureHeld)
         // The drowse keeps redrawing over your head for as long as it holds (RTK doze's `while_cast`), which
         // is also what tells everyone watching that you're out of the fight.
         if (anim > 0 && repeatFxMs > 0)
@@ -3389,14 +3398,19 @@ public sealed partial class Session
     }
     // Category check for the ward's own target (PC only — mobs don't carry categories, matching the curse side).
     internal bool LuaWardHasStatus(string category) => _wardPc?.HasStatusCategory(category) ?? false;
+    /// <summary>Is the ward's target a dead player? A bare read, for the order RTK asks in (the dead before the slot);
+    /// <see cref="TakeWard"/> asks again where it writes.</summary>
+    internal bool LuaWardTargetIsDead => _wardPc?.IsDead ?? false;
     // Apply the ward: a PC gets the categorized status (ReceiveCurse — shared curse/ward storage, folds into
     // Totals()/AC and expires+reverts on its own); a mob gets just the stat buff (no category). Plays fx + flavor.
-    internal void LuaApplyWard(string category, string stat, int amount, int durMs, SpellDef sp)
+    // False, with nothing done, for a dead player when livingOnly asks for a living one.
+    internal bool LuaApplyWard(string category, string stat, int amount, int durMs, SpellDef sp, bool livingOnly = false)
     {
         var fx = Content.FxFor(sp);
         if (_wardPc is not null)
         {
-            _wardPc.ReceiveCurse(stat, amount, durMs, sp.Key, sp.Name, category);   // zero-amount ok (a protection slot has no stat)
+            if (!_wardPc.TakeWard(stat, amount, durMs, sp.Key, sp.Name, category, livingOnly))   // zero-amount ok (a protection slot has no stat)
+            { Log.Info($"      -x {sp.Name}: '{_wardPc._char.Name}' is dead"); return false; }
             if (fx is not null) BroadcastFx(_wardPc._char.Id, Content.EffectAnim(fx, sp.PathId), Content.EffectSound(fx, sp.PathId));
             TellTarget(_wardPc, sp);   // self: flavor before "You cast X"; ally: "<caster> casts <X> on you."
             Log.Info($"      (lua) {sp.Name} -> ward [{category}] {stat}{amount:+0;-0} on player {_wardPc._char.Id} '{_wardPc._char.Name}' {durMs}ms");
@@ -3408,6 +3422,19 @@ public sealed partial class Session
             Log.Info($"      (lua) {sp.Name} -> ward [{category}] {stat}{amount:+0;-0} on mob {_wardMob.Id} '{_wardMob.Name}' {durMs}ms");
         }
         SendStats();
+        return true;
+    }
+
+    /// <summary>A ward spell lands on THIS player (<see cref="ReceiveCurse"/>). With <paramref name="livingOnly"/>, not if they
+    /// are dead: false, with nothing changed. Asked and written inside this player's own monitor, which their death takes
+    /// too (<see cref="Die"/> then clears it with the rest), so no such ward is left on a ghost. Cross-session as
+    /// <see cref="ReceiveCurse"/> is.</summary>
+    private bool TakeWard(string stat, int amount, int durMs, string key, string name, string category, bool livingOnly)
+    {
+        using var _ = EnterState();   // #29: cross-thread entry into this session's state
+        if (livingOnly && IsDead) return false;
+        ReceiveCurse(stat, amount, durMs, key, name, category);
+        return true;
     }
 
     /// <summary>An NPC lays one of its own spells on the player — the scripted counterpart of a player cast
@@ -3920,9 +3947,13 @@ public sealed partial class Session
     // tests only the spell in the book (rtk/src/map/clif.c:8826), so there the single trap spells wait and Set Trap does not.
     // A Repeating dart is one at a time: its trap goes after 10 s, and setting another is refused in silence, after the mana
     // is asked, while those 10 s run, even once it has sprung (repeating_dart_trap.lua:3-32; the same day).
+    // Nothing is placed, charged or started for a caster who is leaving or replaced (CasterGone, as LuaSetSpyTrap): the verb
+    // can wait at the Lua gate while a kick lands, and a trap is a world write.
     private const int TrapWaitMs = 20_000, RepeatingDartMs = 10_000;
     internal bool LuaPlaceTrap(SpellDef sp, string? answer)
     {
+        using var held = EnterState();   // #29: held by the verb already; the gone-caster test reads under it
+        if (CasterGone("trap")) return false;
         SpellDef trapSpell; Content.TrapKind kind; int level, mana;
         if (Content.IsTrapDispatcher(sp))
         {
@@ -3966,9 +3997,11 @@ public sealed partial class Session
         SendStats();
     }
 
-    // Bladestorm core: place the trap; the verb owns mana/cooldown/fx.
+    // Bladestorm core: place the trap; the verb owns mana/cooldown/fx. None for a caster who is leaving or replaced, as above.
     internal void LuaPlaceBladestorm(int lifetimeMs)
     {
+        using var _ = EnterState();   // #29: held by the verb already; the gone-caster test reads under it
+        if (CasterGone("bladestorm trap")) return;
         _world.PlaceTrap(_char.Map, _char.X, _char.Y, World.Bladestorm, _char.Id, Environment.TickCount64 + lifetimeMs);
         Log.Info($"      Bladestorm(lua) -> trap placed at ({_char.X},{_char.Y}), expires in {lifetimeMs}ms");
     }
@@ -4067,7 +4100,8 @@ public sealed partial class Session
     /// blinds slot for 10 s with the script's line. The view is not darkened, as for a Smoke screen
     /// (<see cref="SpringSpyTrap"/>). RTK's line opens with the caster's name, which for its trap is the engine's "nothing", so it is the trap's name here.</item>
     /// <item>sleep (<c>sleep_trap.lua</c>): the sleep and the 1.3 next hit a Doze gives a player, for 38 s, graphic 2 each
-    /// second. No protection stops it, and it takes the place of any sleep that is running.</item>
+    /// second. No protection stops it, and it takes the place of any sleep that is running. What is left of it at a logout
+    /// holds at the next login, by the project owner's rule, not RTK's (<see cref="CaptureHeld"/>).</item>
     /// <item>poison (<c>poison_dart_trap.lua</c>): refused while a protection or a venom holds; else graphic 11 and 224 s of
     /// poison (<see cref="ReceivePoison"/>), graphic 1 and 1% of base vita every 1.5 s, with no line: the script has none.</item>
     /// </list>
@@ -5297,8 +5331,11 @@ public sealed partial class Session
         return true;
     }
 
-    /// <summary>Is this player logging out, or has a second login replaced their session? Asked on their own thread, inside
-    /// their own monitor, which both writers take.</summary>
+    /// <summary>Is this player logging out, or has a second login replaced their session? Asked inside their own monitor, on
+    /// their own thread or on the world's: a creature's cast (<see cref="ApplyMobSpell"/>) and a bladestorm trap's drain
+    /// (<see cref="DrainForBladestorm"/>) ask it from the tick, once the world lock is let go. Which thread asks does not
+    /// matter: both writers (<see cref="TearDownWorldState"/>, <see cref="KickForReplacement"/>) write inside that monitor
+    /// too, so the answer cannot change while the asker holds it.</summary>
     internal bool LeavingOrReplaced => _leaving || IsReplaced;
 
     /// <summary>The Items.csv name of <paramref name="itemKey"/> (<c>ctx:itemName</c>; RTK <c>Item(name).name</c>, the
@@ -6488,16 +6525,18 @@ public sealed partial class Session
         _sancDeductName = name ?? "";
         SendStats();
     }
-    /// <summary>A Sanctuary spell lands on THIS player unless they are already in a sanctuary (<see cref="SancDeductActive"/>,
-    /// RTK's <c>checkIfCast(sanctuaries)</c>), asked and answered inside this player's own monitor, so of two casts at once
-    /// only one lands. False, with nothing changed, if they were. Cross-session as <see cref="ApplySanctuaryDeduction"/>
-    /// is.</summary>
-    internal bool TakeSanctuary(double mult, int durMs, string name)
+    /// <summary>A Sanctuary spell lands on THIS player (<c>"landed"</c>) unless they are dead (<c>"dead"</c>, RTK's
+    /// <c>target.state == 1</c>, asked first) or already in a sanctuary (<c>"held"</c>, <see cref="SancDeductActive"/>, RTK's
+    /// <c>checkIfCast(sanctuaries)</c>): then nothing changes. Asked and answered inside this player's own monitor, so of two
+    /// casts at once only one lands, and none on one who died after the cast found them. Cross-session as
+    /// <see cref="ApplySanctuaryDeduction"/> is.</summary>
+    internal string TakeSanctuary(double mult, int durMs, string name)
     {
         using var _ = EnterState();   // #29: cross-thread entry into this session's state
-        if (SancDeductActive) return false;
+        if (IsDead) return "dead";
+        if (SancDeductActive) return "held";
         ApplySanctuaryDeduction(mult, durMs, name);
-        return true;
+        return "landed";
     }
     // Baekho's Cunning tier deduction — its own slot, suppressed while Sanctuary is up, re-asserts when it lapses.
     internal void ApplyCunningDeduction(double mult, int durMs)

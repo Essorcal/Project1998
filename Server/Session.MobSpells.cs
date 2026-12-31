@@ -130,11 +130,15 @@ public sealed partial class Session
         string say = spell.PickSay();   // one of the row's "|"-separated alternatives
         if (say.Length > 0) _world.BroadcastArea(_char.Map, caster.X, caster.Y, SayHalfW, SayHalfH,
             p => p.SpeakEntity(0, caster.Id, AsciiBytes($"{caster.Name}: {say}")));
-        if (spell.Anim > 0 || spell.Sound > 0)
-            // Both halves ride OUR tile (the spell lands on us) and are range-gated the way RTK gates them:
-            // the graphic over the AREA box, the sound over the tighter SAMEAREA one. See World.SoundHalfW.
-            _world.BroadcastWideArea(_char.Map, _char.X, _char.Y, p => { if (spell.Anim > 0) p.EffectOver(_char.Id, spell.Anim); });
+        // Both halves ride OUR tile (the spell lands on us) and are range-gated the way RTK gates them:
+        // the graphic over the AREA box, the sound over the tighter SAMEAREA one. See World.SoundHalfW.
+        // Neither when we are leaving or replaced: we are no longer standing there. What the spell does is not decided here: a
+        // blow still lands on one who is leaving (the project owner, 2026-12-30), and TakeDamage refuses it for one replaced.
+        if (!LeavingOrReplaced)
+        {
+            if (spell.Anim > 0) _world.BroadcastWideArea(_char.Map, _char.X, _char.Y, p => p.EffectOver(_char.Id, spell.Anim));
             if (spell.Sound > 0) _world.BroadcastSameArea(_char.Map, _char.X, _char.Y, p => p.SoundAt(spell.Sound, _char.Id));
+        }
 
         switch (spell.Effect)
         {

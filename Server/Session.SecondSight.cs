@@ -18,8 +18,8 @@ namespace Server;
 ///
 /// <para><b>Data and engine.</b> The four spell_effects.csv rows carry the cast: 140 mana, a 325 s run and the
 /// <see cref="SecondSightSlot"/> slot, which <c>arch_buff</c> fills as it fills any slot-only buff. That entry is
-/// the run: the buff box shows it, a recast meets "You already cast that spell.", a relog restores it, and death or
-/// a dispel clears it. This file gives the slot its meaning, because a periodic notice needs a beat and a verb has
+/// the run: the buff box shows it, a recast meets RTK's "Not enough time has elapsed. Please try to cast Second sight
+/// again.", a relog restores it, and death or a dispel clears it. This file gives the slot its meaning, because a periodic notice needs a beat and a verb has
 /// none: <see cref="RegenTick"/>, the per-player beat, asks <see cref="SecondSightScanDue"/> before it takes the
 /// monitor and runs <see cref="SecondSightScan"/> inside it.</para>
 ///

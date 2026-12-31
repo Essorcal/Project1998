@@ -135,6 +135,7 @@ public sealed class SetTrapSettingTests
         _fx.World.AddMob(map, mob);
         try
         {
+            _fx.World.RegenClockMsForTest = 0;   // the 25 s regeneration, on this beat, would give the trap's mana back
             _fx.World.FlushTickForTest(Step(_fx.World, map, mob, s.PlayerX, s.PlayerY, 3));
             Assert.Equal(999_500, mob.Hp);   // one hit, and it is gone
         }
@@ -162,6 +163,41 @@ public sealed class SetTrapSettingTests
         _fx.World.TickOnceForTest();
         var left = Assert.Single(_fx.World.TrapsNear(map, s.PlayerX, s.PlayerY, 0));
         Assert.True(left.Kind == "dart" && Marked(left) && !Marked(repeating));
+    });
+
+    /// <summary>A caster who is leaving, or whose session a second login has replaced, sets no trap: nothing placed, charged,
+    /// started, drawn or said. The verb can wait at the Lua gate while a kick lands, so the primitive asks inside the caster's
+    /// monitor. Then the same caster, back, sets it. Red with <c>CasterGone</c> out of <c>Session.LuaPlaceTrap</c>, and for the last
+    /// row out of <c>Session.LuaPlaceBladestorm</c>, whose verb owns the mana and the wait.</summary>
+    [Theory]
+    [InlineData("set_sleep_trap", "_leaving")]
+    [InlineData("set_sleep_trap", "_replaced")]
+    [InlineData(Repeating, "_leaving")]
+    [InlineData(Repeating, "_replaced")]
+    [InlineData("bladestorm", "_leaving")]
+    [InlineData("bladestorm", "_replaced")]
+    public void AGoneCasterSetsNothing(string key, string gone) => With(Pvp, (s, o, c, map) =>
+    {
+        bool Place()
+        {
+            if (key != "bladestorm") return s.LuaPlaceTrap(Content.SpellByKey(key)!, null);
+            s.LuaPlaceBladestorm(600_000);
+            return false;
+        }
+        o.Clear();
+        s.WithState(() =>
+        {
+            var field = Private(gone);
+            field.SetValue(s, gone == "_leaving" ? true : 1);
+            try { Assert.False(Place()); }
+            finally { field.SetValue(s, gone == "_leaving" ? false : 0); }
+        });
+        Assert.Equal((0, Mana, 0L, false), (TrapsAt(_fx.World, map, s.PlayerX, s.PlayerY), c.Mp, SpellCastSupport.AetherLeft(s, key),
+                                            s.WithState(() => s.LuaHasDuration(key))));
+        Assert.Empty(o.Frames);
+        s.WithState(() => { Place(); });
+        Assert.Equal(1, TrapsAt(_fx.World, map, s.PlayerX, s.PlayerY));
+        Assert.Equal(key != "bladestorm", c.Mp < Mana);
     });
 
     // ===== helpers =============================================================================================

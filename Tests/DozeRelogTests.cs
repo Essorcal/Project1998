@@ -14,7 +14,11 @@ namespace Tests;
 /// <para>RTK stops the player's timers at the disconnect (<c>rtk/src/map/clif.c:10946</c>), saves each duration as time left
 /// (<c>rtk/src/char/char_db.c:640</c>, <c>:1380</c>), and its login runs the spell's <c>recast</c>, which sets <c>sleep = 1.3</c>
 /// again (<c>rtklua/Accepted/Spells/mage/doze.lua</c>).</para>
-/// <para>Each Doze is laid by another player's real 0x0F frame. The logout is the real teardown; the time away is moved, not
+/// <para>A Sleep trap's sleep is held the same way, by the project owner's own rule (2026-12-31, "Hold them anyway"), not RTK's: there
+/// the login wakes a trapped player. The duration is named <c>sleep_trap</c> and no Lua table has that name (its script's is
+/// <c>SleepTrapNpc</c>, <c>rtklua/Accepted/NPCs/trap/rogue_traps/sleep_trap.lua</c>), so no <c>recast</c> runs, and the login sets
+/// <c>sleep = 1.0</c> (<c>rtk/src/map/pc.c:823</c>).</para>
+/// <para>Each Doze is laid by another player's real 0x0F frame, the trap's sleep by the trap's own step. The logout is the real teardown; the time away is moved, not
 /// waited for.</para>
 /// </summary>
 [Collection("world")]
@@ -33,13 +37,15 @@ public sealed class DozeRelogTests
     private static int _serial;
     public DozeRelogTests(SessionFixture fx) => _fx = fx;
 
-    public static TheoryData<string> Dozes => new() { "doze_mage", "voids_touch_mage", "still_ethers_mage", "still_waters_mage" };
+    public static TheoryData<string> Sleeps => new()
+        { "doze_mage", "voids_touch_mage", "still_ethers_mage", "still_waters_mage", World.SleepTrapKey };
 
-    /// <summary>All four, a day away: asleep for what was left at the logout, the slot and the harder next hit ending with the hold,
+    /// <summary>The four Dozes and a Sleep trap, a day away: asleep for what was left at the logout, the slot and the harder next hit ending with the hold,
     /// no cast while it lasts, the graphic on its beat, and the first real hit wakes them and lands 1.3 times, once. Red with
-    /// <c>RestoreHeld</c>'s Doze half out (free, and the hit lands 333), and with the slot left to the clock.</summary>
+    /// <c>RestoreHeld</c>'s sleep half out (free, and the hit lands 333), and with the slot left to the clock; the trap's alone
+    /// with its key out of <c>HeldSleep</c>.</summary>
     [Theory]
-    [MemberData(nameof(Dozes))]
+    [MemberData(nameof(Sleeps))]
     public void ItHoldsForTheTimeLeftAtTheLogout(string key) => Dozed(key, v =>
     {
         LogOut(v.S);
@@ -74,10 +80,12 @@ public sealed class DozeRelogTests
 
     /// <summary>The hold ends at its own time after the relog, and the slot and the bonus with it. One whose time was up at the
     /// logout, and one woken before it, are not in the row and hold nobody.</summary>
-    [Fact]
-    public void ItEndsAtItsTimeAndOneThatIsOverDoesNotComeBack()
+    [Theory]
+    [InlineData("doze_mage")]
+    [InlineData(World.SleepTrapKey)]
+    public void ItEndsAtItsTimeAndOneThatIsOverDoesNotComeBack(string key)
     {
-        Dozed("doze_mage", v =>
+        Dozed(key, v =>
         {
             LogOut(v.S);
             var back = LogIn(_fx, v.C.Name, Arena);
@@ -91,7 +99,7 @@ public sealed class DozeRelogTests
             finally { _fx.World.LeaveMap(back.S, Arena); }
         });
         foreach (bool woken in new[] { false, true })
-            Dozed("doze_mage", v =>
+            Dozed(key, v =>
             {
                 if (woken) v.S.WithState(() => v.S.WakeUp(byDamage: true));
                 else Pass(v.S, TenMinutes);
@@ -106,9 +114,11 @@ public sealed class DozeRelogTests
     /// wrote, and a second login while the first is on carries what is left then. Red with the capture counting from now for a session that
     /// has ended.</summary>
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void AKickCarriesWhatIsLeft(bool afterALogout) => Dozed("doze_mage", v =>
+    [InlineData("doze_mage", true)]
+    [InlineData("doze_mage", false)]
+    [InlineData(World.SleepTrapKey, true)]
+    [InlineData(World.SleepTrapKey, false)]
+    public void AKickCarriesWhatIsLeft(string key, bool afterALogout) => Dozed(key, v =>
     {
         long until = Read<long>(v.S, Until), before = Environment.TickCount64, first = 0;
         if (afterALogout)
@@ -145,24 +155,53 @@ public sealed class DozeRelogTests
         Assert.Empty(v.Out.Frames);
     });
 
-    /// <summary>Not a Sleep trap's sleep: its slot comes back by the clock, as it did, and it holds nobody after a relog. RTK's does
-    /// not either (its <c>recast</c> is looked up by the spell's name, <c>sleep_trap</c>, and its table has another). Red with
-    /// <c>DozeSlot</c> taking any sleep.</summary>
+    /// <summary>A Sleep trap's sleep as the trap lays it, 38 s: a relog never gives more than was left, and a sprung trap is still
+    /// one hold after it, which the next relog carries on from where the first left it.</summary>
     [Fact]
-    public void ASleepTrapsSleepIsNotHeldOver()
+    public void ASleepTrapHoldsForNoMoreThanItsOwnTime()
     {
         var v = Player("Trapped", 12);
         try
         {
             v.S.SpringSetTrap("sleep", 77);
-            Assert.True(v.S.Asleep);
+            Pass(v.S, 8_000);
             LogOut(v.S);
-            Assert.DoesNotContain(Row(_fx, v.C.Name).StatusFlags.Keys, k => k.StartsWith("held.", StringComparison.Ordinal));
-            var back = Load(_fx, v.C.Name);
-            Assert.Equal((false, World.SleepTrapKey), (back.S.Asleep, Slot(back.S, Mob.SleepSlot).Key));
+            long left = Row(_fx, v.C.Name).StatusFlags["held.doze.left"];
+            Assert.InRange(left, 1, World.SleepTrapMs - 8_000);
+            Away(_fx, v.C.Name, Day);
+            var back = LogIn(_fx, v.C.Name, Arena);
+            Pass(back.S, 100);
+            LogOut(back.S);
+            long then = Row(_fx, v.C.Name).StatusFlags["held.doze.left"];
+            Assert.InRange(then, 1, left - 100);
+            var again = Load(_fx, v.C.Name);
+            Assert.InRange(Read<long>(again.S, Until), again.From + then, again.To + then);
         }
         finally { _fx.World.LeaveMap(v.S, Arena); }
     }
+
+    /// <summary>A trapped player's row passes both ways between this server and the one before. This one's has the names a Doze's row
+    /// already had and no other, each a number long past as the expiry the other takes it for, beside the slot with the absolute
+    /// end it reads: there the slot runs by the clock and holds nobody. The other's has the slot alone, and does the same here.
+    /// Red with a name of the trap's own.</summary>
+    [Fact]
+    public void ATrappedRowPassesBothWays() => Dozed(World.SleepTrapKey, v =>
+    {
+        LogOut(v.S);
+        var row = Row(_fx, v.C.Name);
+        long clock = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var held = row.StatusFlags.Where(f => f.Key.StartsWith("held.", StringComparison.Ordinal)).ToList();
+        Assert.Equal("held.doze.amp held.doze.anim held.doze.every held.doze.left", string.Join(" ", held.Select(f => f.Key).Order(StringComparer.Ordinal)));
+        Assert.All(held, f => Assert.InRange(f.Value, 0, TenMinutes));
+        Assert.Equal(1_300, row.StatusFlags["held.doze.amp"]);
+        Assert.InRange(row.Buffs.Single(b => b.Key == World.SleepTrapKey).Until, clock + 1, clock + TenMinutes);
+
+        EditRow(_fx, v.C.Name, e => { foreach (var f in held) e.StatusFlags.Remove(f.Key); });
+        var old = Load(_fx, v.C.Name);
+        Assert.Equal((false, 0.0, World.SleepTrapKey), (old.S.Asleep, Read<double>(old.S, Amp), Slot(old.S, Mob.SleepSlot).Key));
+        Away(_fx, v.C.Name, Day);
+        Assert.Equal(("", 0L), Slot(Load(_fx, v.C.Name).S, Mob.SleepSlot));
+    });
 
     /// <summary>A Doze is written by the next autosave, and a woken player's row without it by the next one, so a crash does not put
     /// them back to sleep. A row with the slot alone, as the server before this one saved it, holds nobody. Red with
@@ -192,14 +231,16 @@ public sealed class DozeRelogTests
 
     private sealed record Who(Session S, RecordingOutbound Out, Character C);
 
-    /// <summary>A player on the Savage Arena put to sleep by another player's real cast, then given ten minutes of it, so that no
-    /// fact depends on the 10 s.</summary>
+    /// <summary>A player on the Savage Arena put to sleep by another player's real cast, or by a Sleep trap's step, then given ten
+    /// minutes of it, so that no fact depends on the 10 s or the 38 s.</summary>
     private void Dozed(string key, Action<Who> body)
     {
         var v = Player("Dozed", 12);
-        var by = Player("Caster", 14, key);
+        bool trap = key == World.SleepTrapKey;
+        var by = Player("Caster", 14, trap ? "doze_mage" : key);
         try
         {
+            if (trap) v.S.SpringSetTrap("sleep", 77);
             for (int i = 0; Read<long>(v.S, Until) == 0; i++)
             {
                 Assert.True(i < 60, $"{key} did not take hold in 60 casts");
@@ -207,7 +248,7 @@ public sealed class DozeRelogTests
                 SpellCastSupport.ClearAether(by.S, key);
                 by.S.Receive(SpellCastSupport.CastFrame(0, v.S.PlayerId));
             }
-            Pass(v.S, -(TenMinutes - 10_000));
+            Pass(v.S, -(TenMinutes - (trap ? World.SleepTrapMs : 10_000)));
             Assert.True(v.S.Asleep);
             body(v);
         }

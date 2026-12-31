@@ -62,7 +62,7 @@ public sealed class SecondSightSpellTests
 
             var lines = SpellCastSupport.MiniTexts(outbound);
             Assert.Equal(860u, c.Mp);
-            Assert.Contains("You already cast that spell.", lines);
+            Assert.Contains($"Not enough time has elapsed. Please try to cast {sp.Name} again.", lines);
             Assert.DoesNotContain($"You cast {sp.Name}.", lines);
         }
         finally

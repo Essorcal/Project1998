@@ -386,7 +386,7 @@ public sealed class SpellContext
     public bool buffHasStatus(string category) => _s.LuaBuffHasStatus(category);
     /// <summary>Is the occupied slot held by THIS very spell? Picks "You already cast that spell." over
     /// "Another spell of this type is in effect." for the buffs that tell the two apart (not the Valor family, the rogue's
-    /// Might or Tiger's might, which have one line).</summary>
+    /// Might, Tiger's might or Second Sight and its versions, which have one line).</summary>
     public bool buffAlreadyCast()       => _s.LuaBuffAlreadyCast(_sp);
     /// <summary>Apply the buff to the resolved target, then play the fx and its flavor line once.
     /// <paramref name="stats"/>/<paramref name="amounts"/> are the export row's raw <c>'|'</c>-separated fields
@@ -397,8 +397,8 @@ public sealed class SpellContext
         _s.LuaApplyBuff(stats, amounts, (int)durMs, _sp, category);
     /// <summary>Apply a damage-reduction multiplier (Sanctuary &amp;c) to the resolved target — its own slot, not
     /// a stat delta, and PLAYERS ONLY. <paramref name="mult"/> is the incoming-damage multiplier (0.5 = take
-    /// half). <c>"landed"</c>, or with nothing applied <c>"creature"</c> (the cast resolved to a mob) or <c>"held"</c>
-    /// (they are already in a sanctuary).</summary>
+    /// half). <c>"landed"</c>, or with nothing applied <c>"creature"</c> (the cast resolved to a mob), <c>"dead"</c> (a
+    /// dead player) or <c>"held"</c> (they are already in a sanctuary).</summary>
     public string applyDeduction(double mult, double durMs) => _s.LuaApplyDeduction(mult, (int)durMs, _sp);
 
     /// <summary>Play this spell's cast anim/sound on the caster.</summary>
@@ -446,10 +446,10 @@ public sealed class SpellContext
     /// checkIfCast guard — a same-category curse is then blocked, which is what makes self-pestilence a defense.)</summary>
     public bool hasStatus(string category) => _s.LuaCurseHasCategory(category, StatusTarget);
     /// <summary>Is the status occupying <paramref name="category"/> on the resolved target THIS spell's own? Pass
-    /// the category that blocked the cast — for a Blind, a Paralyze or a Static the answer picks the
+    /// the category that blocked the cast — for a hold with no line of its own (a slow) the answer picks the
     /// refusal wording: "You already cast that spell." when this spell is the one running, whoever cast it, "Another
-    /// spell of this type…" for any other. The curse verb does not ask, and a Sleep's or a Doze's line
-    /// does not turn on it: theirs are the same either way.</summary>
+    /// spell of this type…" for any other. The curse verb does not ask, and a Sleep's, a Doze's, a Blind's, a Paralyze's
+    /// or a Static's line does not turn on it: theirs are the same either way.</summary>
     public bool alreadyCast(string category) => _s.LuaAlreadyCastOnTarget(category, _sp, StatusTarget);
     /// <summary>Apply a categorized status to the resolved curse target: <paramref name="category"/> occupies the
     /// exclusivity slot; <paramref name="stat"/>/<paramref name="amount"/> is the effect (e.g. armor -5 → take more
@@ -467,10 +467,13 @@ public sealed class SpellContext
     public bool wardTarget(string mode)      => _s.LuaWardTarget(mode, _targetId);
     /// <summary>Does the resolved ward target already carry a status of <paramref name="category"/>? (PC only.)</summary>
     public bool wardHasStatus(string category) => _s.LuaWardHasStatus(category);
+    /// <summary>Is the resolved ward target a dead player? A creature is not. <see cref="applyWard"/> asks again when it writes.</summary>
+    public bool wardTargetIsDead()           => _s.LuaWardTargetIsDead;
     /// <summary>Apply the ward to the resolved target: a PC gets the categorized status (shares curse storage,
-    /// folds into AC); a mob gets just the stat buff. <paramref name="amount"/> may be 0 (a protection slot).</summary>
-    public void applyWard(string category, string stat, double amount, double durMs) =>
-        _s.LuaApplyWard(category, stat, (int)System.Math.Round(amount), (int)durMs, _sp);
+    /// folds into AC); a mob gets just the stat buff. <paramref name="amount"/> may be 0 (a protection slot). False, with
+    /// nothing done, only when <paramref name="livingOnly"/> is asked and the target is a dead player.</summary>
+    public bool applyWard(string category, string stat, double amount, double durMs, bool livingOnly = false) =>
+        _s.LuaApplyWard(category, stat, (int)System.Math.Round(amount), (int)durMs, _sp, livingOnly);
 
     // ---- Tier-3 utility/target primitives (mana_steal/mana_gift/cleanse/revive/leap/mana_battery) ----
     /// <summary>The caster's effective max mana.</summary>
@@ -592,9 +595,10 @@ public sealed class SpellContext
     /// <summary>Place a hidden trap on the caster's own tile — resolves kind/level/mana from the spell (or the
     /// typed answer for the set_trap dispatcher) and owns its own mana debit. False, with a line, on a bad answer, a level too
     /// low, that kind's wait still running (Flash, Poison, Death, Sleep) or too little mana; false in silence while the 10 s of
-    /// a Repeating dart run. A refusal costs nothing.</summary>
+    /// a Repeating dart run, or for a caster who is leaving or replaced. A refusal costs nothing.</summary>
     public bool placeTrap()     => _s.LuaPlaceTrap(_sp, answer);
-    /// <summary>Place a bladestorm trap on the caster's tile, auto-expiring in <paramref name="lifetimeMs"/> ms.</summary>
+    /// <summary>Place a bladestorm trap on the caster's tile, auto-expiring in <paramref name="lifetimeMs"/> ms;
+    /// none for a caster who is leaving or replaced.</summary>
     public void placeBladestorm(double lifetimeMs) => _s.LuaPlaceBladestorm((int)lifetimeMs);
     /// <summary>Spy kit's pick and Ranger's Pit trap: set a trap of <paramref name="kind"/> ("toxic_spray", "tripwire",
     /// "smoke_screen" or "pit_trap", RTK's trap NPCs) on the caster's own tile, owned by the caster, gone in
