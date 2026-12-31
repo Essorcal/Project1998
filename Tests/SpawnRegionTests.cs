@@ -475,6 +475,34 @@ public class SpawnRegionTests
         int Stage() => s.WithState(() => s.Quest("star_armor").Stage);
     }
 
+    /// <summary>A Fox blade sells for 2,500 and is listed at 5,000: RTK's later weapon prices
+    /// (<c>2020-09-27-20-03_RebalanceWeapons.sql</c>), taken for this one item on the project owner's word
+    /// (2026-12-31), since the caves put the foxes that drop it out every ten minutes. Asked of the two shopkeepers
+    /// who take one today, Rotah and Laptev, by the words a player says to them; and of Gan's own list, which has it.
+    /// Gan himself has no shop here yet (<c>NPCs.csv</c>'s flag is off and he has no <c>NpcAbilities.csv</c> row), so
+    /// the sale itself is asked for in his name.</summary>
+    [Theory]
+    [InlineData("RotahNpc")]
+    [InlineData("LaptevNpc")]
+    [InlineData("GanNpc")]
+    public async Task AFoxBladeSellsForTwoThousandFiveHundred(string keeper)
+    {
+        var blade = Content.ItemByKey("fox_blade")!;
+        Assert.Equal((5_000, 2_500), (blade.BuyPrice, blade.SellPrice));
+
+        var world = new World();
+        var (s, c) = SeatWith(world, Elsewhere, (5, 5), ch =>
+            ch.Inventory.Add(new InvItem { Slot = 0, ItemId = blade.Id, Amount = 1, Dura = blade.Durability }));
+        var def = Content.Npcs.First(n => n.Key == keeper);
+        var ctx = new NpcContext(s, new Mob(world.AllocateMobId(), 1, 5, 4, def.Name, 100), def);
+        uint before = c.Coins;
+        Assert.True(await s.WithState(() => keeper == "GanNpc"
+            ? ctx.SellByName("fox blade", 1)
+            : NpcScripts.For(def).OfType<ShopAbility>().Single().OnSay(ctx, "buy my fox blade")));
+        Assert.Equal(2_500u, c.Coins - before);
+        Assert.Empty(c.Inventory);
+    }
+
     /// <summary>The minor quest for one Nine-tailed fox is turned in on a kill. The quest is put on the character
     /// directly: its row is an Epic one, and <c>ServerTuning.csv</c>'s <c>MinorQuestTiers</c> of 1 means no
     /// guildmaster hands it out today.</summary>
