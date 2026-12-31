@@ -2346,7 +2346,7 @@ public sealed partial class Session
         if (_leaving || IsReplaced) return;   // one who has gone keeps what they left with
         ReceiveCurse("", 0, durMs, key, name, category);   // no stat effect — the slot IS the effect
         _sleepUntil = Environment.TickCount64 + durMs;
-        MarkDirty();   // a Doze holds after a relog (CaptureHeld)
+        MarkDirty();   // it holds after a relog (CaptureHeld)
         // The drowse keeps redrawing over your head for as long as it holds (RTK doze's `while_cast`), which
         // is also what tells everyone watching that you're out of the fight.
         if (anim > 0 && repeatFxMs > 0)
@@ -4094,7 +4094,8 @@ public sealed partial class Session
     /// blinds slot for 10 s with the script's line. The view is not darkened, as for a Smoke screen
     /// (<see cref="SpringSpyTrap"/>). RTK's line opens with the caster's name, which for its trap is the engine's "nothing", so it is the trap's name here.</item>
     /// <item>sleep (<c>sleep_trap.lua</c>): the sleep and the 1.3 next hit a Doze gives a player, for 38 s, graphic 2 each
-    /// second. No protection stops it, and it takes the place of any sleep that is running.</item>
+    /// second. No protection stops it, and it takes the place of any sleep that is running. What is left of it at a logout
+    /// holds at the next login, by the project owner's rule, not RTK's (<see cref="CaptureHeld"/>).</item>
     /// <item>poison (<c>poison_dart_trap.lua</c>): refused while a protection or a venom holds; else graphic 11 and 224 s of
     /// poison (<see cref="ReceivePoison"/>), graphic 1 and 1% of base vita every 1.5 s, with no line: the script has none.</item>
     /// </list>

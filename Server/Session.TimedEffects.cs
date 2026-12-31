@@ -23,9 +23,10 @@ namespace Server;
 /// owner chose "as RTK"; see Character.SpellWaits). So a wait and a buff cast together come back differently after
 /// a long absence: the buff is gone, the wait is where it stood.
 ///
-/// A poison and a Doze are the other exception, and the only effects whose clock stops: see "HELD OVER A LOGOUT" below.
+/// A poison, a Doze and a Sleep trap's sleep are the other exception, and the only effects whose clock stops: see "HELD OVER A
+/// LOGOUT" below.
 ///
-/// Because a wait, a poison and a Doze are saved as time left, the row is right only at the moment it is written, and every
+/// Because a wait, a poison and a sleep are saved as time left, the row is right only at the moment it is written, and every
 /// second online after that is a second a crash would give back. So a character with one running is written at least about once
 /// a minute even when nothing else has changed (WaitSaveMs below), as RTK writes everyone. A logout, a kick and a
 /// clean shutdown write each as it stands and give nothing back.
@@ -39,11 +40,17 @@ public sealed partial class Session
     private static long TickToUnix(long tick) => NowUnixMs + (tick - Environment.TickCount64);
     private static long UnixToTick(long unix) => Environment.TickCount64 + (unix - NowUnixMs);
 
-    // ---- HELD OVER A LOGOUT: a poison and a Doze ----------------------------------------------------------------
+    // ---- HELD OVER A LOGOUT: a poison, a Doze and a Sleep trap's sleep ----------------------------------------------
     // The project owner, 2026-12-29 (Doze) and 2026-12-30 (poison), "as RTK". RTK stops a player's timers at the disconnect
     // and saves each duration as the time it has left (rtk/src/map/clif.c:10946, rtk/src/char/char_db.c:640, :1380), so what
     // was left at the logout is what runs at the next login, however long the player was away. Here that is so for every
-    // poison a player can carry and for the four Doze spells, and for nothing else: any other effect's clock runs on.
+    // poison a player can carry, for the four Doze spells and for a Sleep trap's sleep, and for nothing else: any other
+    // effect's clock runs on.
+    //
+    // THE SLEEP TRAP IS THE PROJECT OWNER'S RULE, NOT RTK'S (2026-12-31, "Hold them anyway"). RTK wakes a trapped player at the
+    // login: the duration is named sleep_trap and no Lua table has that name (the script's is SleepTrapNpc,
+    // rtklua/Accepted/NPCs/trap/rogue_traps/sleep_trap.lua), so no recast runs, and the login's pc_calcstat has set
+    // sleep = 1.0 (rtk/src/map/pc.c:823).
     //
     // The slot (the "venoms" or "sleeps" entry in Effects.Buffs) is saved as every buff is, with its absolute end. Beside it
     // the capture writes what the slot does not hold, as small numbers under the names below in Effects.StatusFlags. There,
@@ -67,12 +74,16 @@ public sealed partial class Session
     /// and the beats are not (<c>@dispel</c> takes the slot alone): that poison is not held over, as it never was.</summary>
     private ActiveBuff? PoisonSlot(long nowMs) => _poisonUntil > nowMs ? _buffs.Find(static b => b.Category == "venoms") : null;
 
-    /// <summary>The slot of the Doze holding this player at <paramref name="nowMs"/>, or null: a Sleep trap's sleep is under a key
-    /// of its own and is not held over.</summary>
-    private ActiveBuff? DozeSlot(long nowMs) =>
-        _sleepUntil > nowMs ? _buffs.Find(static b => b.Category == Mob.SleepSlot && Content.HoldHitsPlayers(b.Key)) : null;
+    /// <summary>Is this the entry of a sleep that is held over a logout: a Doze's or a Sleep trap's? They are all a player can be
+    /// put under.</summary>
+    private static bool HeldSleep(string category, string key) =>
+        category == Mob.SleepSlot && (Content.HoldHitsPlayers(key) || key == World.SleepTrapKey);
 
-    /// <summary>Write what is left of a poison and a Doze at <paramref name="nowMs"/> beside their slots. The poisoner is not
+    /// <summary>The slot of the Doze or the Sleep trap holding this player at <paramref name="nowMs"/>, or null.</summary>
+    private ActiveBuff? DozeSlot(long nowMs) =>
+        _sleepUntil > nowMs ? _buffs.Find(static b => HeldSleep(b.Category, b.Key)) : null;
+
+    /// <summary>Write what is left of a poison and a sleep at <paramref name="nowMs"/> beside their slots. The poisoner is not
     /// written, as RTK's row has no caster: after the relog nobody is marked by its beats.</summary>
     private void CaptureHeld(TimedEffects e, bool poison, bool doze, long nowMs)
     {
@@ -99,10 +110,10 @@ public sealed partial class Session
     }
 
     /// <summary>When the slot <paramref name="b"/> of a saved row ends, counted from <paramref name="nowTick"/>, if it is a poison's
-    /// or a Doze's that was running at the save; 0 for every other entry, which runs by the clock. Its timer is armed to that
+    /// or a held sleep's that was running at the save; 0 for every other entry, which runs by the clock. Its timer is armed to that
     /// same moment here, so the slot, the profile's line, the beats, the hold and the harder next hit end together. Nothing is
     /// said and nothing is drawn: RTK's login runs the spell's <c>recast</c>, which only sets the state again
-    /// (<c>mage/doze.lua</c>). The Doze's graphic is back one interval later.</summary>
+    /// (<c>mage/doze.lua</c>). The sleep's graphic is back one interval later.</summary>
     private long RestoreHeld(TimedEffects e, SavedBuff b, long nowTick)
     {
         int Held(string key) => (int)Math.Clamp(e.StatusFlags.GetValueOrDefault(key), 0, int.MaxValue);
@@ -121,7 +132,7 @@ public sealed partial class Session
             _poisonNextTick = nowTick + Math.Max(1, Held(HeldPoisonNext));
             return _poisonUntil = nowTick + poisonLeft;
         }
-        if (b.Category == Mob.SleepSlot && Content.HoldHitsPlayers(b.Key) && Held(HeldDoze) is > 0 and var dozeLeft)
+        if (HeldSleep(b.Category, b.Key) && Held(HeldDoze) is > 0 and var dozeLeft)
         {
             _sleepFxAnim = Held(HeldDozeAnim);
             _sleepFxEvery = Held(HeldDozeEvery);
@@ -135,7 +146,7 @@ public sealed partial class Session
 
     /// <summary>The moment this session ended (<c>Environment.TickCount64</c>), or 0 while it has not. Set once, under
     /// the state monitor, by <see cref="FreezeWaits"/> from the logout teardown just before its final write. From then
-    /// on every capture of this session writes each spell wait, a poison and a Doze as it stood at that moment rather
+    /// on every capture of this session writes each spell wait, a poison and a sleep as it stood at that moment rather
     /// than at the moment of the capture, so a wait does not run down while the character is logged off even when a later
     /// write lands: the next login's kick of this session parked in the departed table (<c>KickForReplacement</c>), which writes the
     /// row again, and which is also the one retry a failed final write gets (a departed session is off its map, so no
@@ -144,7 +155,7 @@ public sealed partial class Session
     /// save and is not frozen: it was online until the kick.</summary>
     private long _waitsFrozenAt;
 
-    /// <summary>Stop this session's spell waits, its poison and its Doze where they stand: see <see cref="_waitsFrozenAt"/>. Called by
+    /// <summary>Stop this session's spell waits, its poison and its sleep where they stand: see <see cref="_waitsFrozenAt"/>. Called by
     /// <c>TearDownWorldState</c> under the state monitor; a second call keeps the first moment.</summary>
     private void FreezeWaits()
     {
@@ -197,7 +208,7 @@ public sealed partial class Session
         long now = Environment.TickCount64;
         var e = new TimedEffects();
 
-        // A spell wait, a poison and a Doze run down only while the character is logged in: a session that has ended counts
+        // A spell wait, a poison and a sleep run down only while the character is logged in: a session that has ended counts
         // them from the moment it ended (_waitsFrozenAt), not from now.
         long waitNow = _waitsFrozenAt != 0 ? _waitsFrozenAt : now;
         var poison = PoisonSlot(waitNow);
@@ -276,7 +287,7 @@ public sealed partial class Session
         BuffClear();
         foreach (var b in e.Buffs)
         {
-            long held = RestoreHeld(e, b, nowTick);             // a poison's or a Doze's: the time left at the save, from now
+            long held = RestoreHeld(e, b, nowTick);             // a poison's or a sleep's: the time left at the save, from now
             if (held == 0 && b.Until <= nowUnix) continue;      // lapsed while logged off
             BuffAdd(new ActiveBuff
             {
@@ -326,7 +337,7 @@ public sealed partial class Session
                      $"{(_rageUntil > 0 || _crRageTier > 0 ? ", fury" : "")}{(_sancDeductUntil > 0 || _cunningDeductUntil > 0 ? ", deduction" : "")}" +
                      $"{(_backstabUntil > 0 || _flankUntil > 0 ? ", stance" : "")}" +
                      $"{(_poisonUntil > 0 ? $", poison {_poisonUntil - nowTick} ms" : "")}" +
-                     $"{(_sleepUntil > 0 ? $", doze {_sleepUntil - nowTick} ms" : "")}" +
+                     $"{(_sleepUntil > 0 ? $", sleep {_sleepUntil - nowTick} ms" : "")}" +
                      $"{(_stealthUntil > 0 ? ", stealth" : "")}{(_morphLook != 0 ? $", morph({_morphLook})" : "")}");
     }
 
@@ -336,7 +347,7 @@ public sealed partial class Session
     /// current: another thread's flush clears the flag at its capture, before its write lands, and puts it back
     /// only after a failed write has left the gate (#439). This write takes a newer number than that one, so it
     /// waits behind it at the write gate and goes out whether that one landed or failed. It also carries what a
-    /// clean session's last write could not: the time left on a running spell wait, poison or Doze, as of now.</summary>
+    /// clean session's last write could not: the time left on a running spell wait, poison or sleep, as of now.</summary>
     /// <returns>True when the row holds this character as of this call, or later. Also true with nothing written for
     /// a session a newer login replaced (its kick wrote the row, or the login logged that save as lost; either way
     /// the row is the newer session's now) and for one that never entered the world. False when the database write

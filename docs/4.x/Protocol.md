@@ -3399,7 +3399,8 @@ have a row (100 % of the four caster classes' teachable sets); the rest fall bac
   `ActiveBuff`, folded live into the HUD/profile/melee through `Session.Totals()` (gear + buffs) and persisted
   across a relog (§ timed-effect persistence): its clock runs on while the player is away. Three things' clocks stop at the
   logout instead, as RTK's do, and go on at the next login with the time they had left: a spell's own wait, any poison
-  (its beats, slot and line) and the four Dozes (the hold, slot, line and harder next hit) (`Session.CaptureHeld`).
+  (its beats, slot and line) and the four Dozes (the hold, slot, line and harder next hit) (`Session.CaptureHeld`). A
+  Sleep trap's sleep does as a Doze's, by the project owner's rule: RTK's login wakes a trapped player.
   A buff belongs to an **exclusivity slot** (RTK `checkIfCast` /
   `spellTables.lua`: `mights`, `blessings`, `potency`, `shadowFigures`), and while that slot is running the
   cast is **refused** — *"You already cast that spell."* when the slot holds that same spell, *"Another spell of

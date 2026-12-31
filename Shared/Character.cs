@@ -294,7 +294,8 @@ public sealed class Character
 /// back free duration after every crash restart.
 ///
 /// Spell waits are the exception and are not kept here: Character.SpellWaits stores each as time left. So is what was left of a
-/// poison and of a Doze, whose clock stops at the logout as well (the project owner, "as RTK"): their slots are in Buffs like
+/// poison and of a Doze (the project owner, "as RTK") and of a Sleep trap's sleep (the owner's own rule), whose clocks stop at the logout
+/// as well: their slots are in Buffs like
 /// any other, and StatusFlags holds the rest under names that start with "held." (Server/Session.TimedEffects.cs).
 ///
 /// Mirrors the session's live fields (Server/Session.Spells.cs, Session.Items.cs), which stay on
