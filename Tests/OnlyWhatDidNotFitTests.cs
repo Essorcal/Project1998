@@ -184,6 +184,25 @@ public sealed class OnlyWhatDidNotFitTests
         p.AssertRest(CX, CY);
     }
 
+    /// <summary>The player is told once why something did not fit: the item's limit when that is the reason, the full
+    /// bag when that is. RTK's <c>pc_additem</c> says its line after a part went in, too.</summary>
+    [Theory]
+    [InlineData(Fit.UpToTheLimit, "Ginseng, You can't have more than 20.")]
+    [InlineData(Fit.IntoOneStack, "You can't have more.")]
+    [InlineData(Fit.None, "You can't have more.")]
+    [InlineData(Fit.All, null)]
+    public void ThePlayerIsToldWhyItDidNotFit(Fit fit, string? line)
+    {
+        using var p = new Scene(_fx, fit, name: "Kept");
+        p.Lay(CX, CY);
+        p.Session.Receive(SessionFixture.Frame(ClientOp.Pickup, new byte[] { 0 }));
+        Assert.Equal(line is null ? Array.Empty<string>() : new[] { line }, p.MiniTexts());
+
+        if (fit != Fit.UpToTheLimit) return;
+        p.Session.Receive(SessionFixture.Frame(ClientOp.Pickup, new byte[] { 0 }));   // the limit is reached: none fits
+        Assert.Equal(new[] { line!, line! }, p.MiniTexts());
+    }
+
     // ---- harness ----------------------------------------------------------------------------------------------------
 
     /// <summary>One player with a stored row on a content-free map of their own, facing north, with the bag
@@ -260,6 +279,8 @@ public sealed class OnlyWhatDidNotFitTests
             Assert.True(said.Count(t => t.TrimEnd('\0').EndsWith(text, StringComparison.Ordinal)) == 1,
                         $"not said once: {text} | said: {string.Join(" | ", said)}");
         }
+
+        public string[] MiniTexts() => SpellCastSupport.MiniTexts(_out).ToArray();
 
         private int Held(Character c) => c.Inventory.Where(i => i.ItemId == Item.Id).Sum(i => i.Amount);
 

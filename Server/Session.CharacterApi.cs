@@ -84,6 +84,7 @@ public sealed partial class Session : QuestState.ISessionStore
             SendAddItem(it);
             left -= put;
         }
+        if (left == 0 && allowed < want) CarryCapNotice(def);   // a part fitted and the limit kept the rest out
         MarkDirty();
         // What actually landed. Short of `want` when the carry cap trimmed it (allowed < want) or the pack
         // ran out of slots partway (left > 0). Whatever did fit is kept rather than rolled back.
