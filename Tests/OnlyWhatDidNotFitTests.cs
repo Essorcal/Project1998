@@ -79,6 +79,20 @@ public sealed class OnlyWhatDidNotFitTests
             Assert.Equal((pile.Id, p.Session.PileKey, until), (rest.Id, rest.Looter, rest.LockedUntil));
     }
 
+    /// <summary>Filch, from the tile ahead. What is left stays on that tile.</summary>
+    [Theory]
+    [InlineData(Fit.UpToTheLimit)]
+    [InlineData(Fit.IntoOneStack)]
+    [InlineData(Fit.None)]
+    [InlineData(Fit.All)]
+    public void FilchLeavesOnlyWhatDidNotFit(Fit fit)
+    {
+        using var p = new Scene(_fx, fit, name: "Kept");
+        p.Lay(CX, CY - 1);
+        p.Session.WithState(() => p.Session.LuaFilch());
+        p.AssertRest(CX, CY - 1);
+    }
+
     // ---- harness ----------------------------------------------------------------------------------------------------
 
     /// <summary>One player with a stored row on a content-free map of their own, facing north, with the bag
