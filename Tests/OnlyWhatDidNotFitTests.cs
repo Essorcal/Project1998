@@ -119,6 +119,31 @@ public sealed class OnlyWhatDidNotFitTests
         });
     }
 
+    /// <summary>A letter's attachment, taken by reading the letter. What does not fit lies at the player's feet, and the
+    /// line under the letter says how much that is when it is only a part.</summary>
+    [Theory]
+    [InlineData(Fit.UpToTheLimit)]
+    [InlineData(Fit.IntoOneStack)]
+    [InlineData(Fit.None)]
+    [InlineData(Fit.All)]
+    public void AnAttachmentDropsOnlyWhatDidNotFit(Fit fit)
+    {
+        using var p = new Scene(_fx, fit);
+        int post = Mail.Send(p.Name, Sender, "Goods", "For you", 1, 1, p.Item.Id, Coming, 0).Position;
+        p.Session.Receive(SessionFixture.Frame(0x3B, new byte[] { 3, 0, 0, (byte)(post >> 8), (byte)post }));
+
+        Assert.True(Mail.Get(p.Name, post)!.Claimed);
+        p.AssertRest(CX, CY);
+        p.AssertSaved();
+        string what = $"[Parcel: {p.Item.Name} x{Coming}";
+        p.AssertTold(ServerOp.Speech, fit switch
+        {
+            Fit.All  => $"{what} added to your bag]",
+            Fit.None => $"{what} - your bag was full, dropped at your feet]",
+            _        => $"{what} - your bag was full, x5 dropped at your feet]",
+        });
+    }
+
     // ---- harness ----------------------------------------------------------------------------------------------------
 
     /// <summary>One player with a stored row on a content-free map of their own, facing north, with the bag
