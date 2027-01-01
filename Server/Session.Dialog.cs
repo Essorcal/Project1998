@@ -886,6 +886,18 @@ public sealed partial class Session
         }
     }
 
+    /// <summary>RTK's line for a sale whose goods are not there when it is settled (<c>Player.sellExtend</c>,
+    /// rtklua/Accepted/player.lua).</summary>
+    private const string GoodsGoneRefusal = "You cannot do that.";
+
+    /// <summary>Is this same stack still in the bag, still of <paramref name="itemId"/>, and at least
+    /// <paramref name="amount"/> strong? A conversation holds a stack across its waits, and the bag belongs to the
+    /// player in the meantime, so a flow that pays for, stores or hands over the stack asks this after EVERY wait,
+    /// right before it acts. RTK's shop asks <c>player:hasItem(id, amount)</c> at the same points. A stack only moved
+    /// to another slot is still carried.</summary>
+    private bool StillCarries(InvItem inv, int itemId, int amount) =>
+        _char.Inventory.Contains(inv) && inv.ItemId == itemId && inv.Amount >= amount;
+
     /// <summary><paramref name="buysFrom"/> is this NPC's accept list (item keys) — null for "buys anything
     /// sellable", which is what every shop did before <see cref="Shops.BuysFrom"/> existed. The grid is built
     /// from it, so an item the shop won't take simply isn't offered rather than being refused after the
@@ -910,6 +922,7 @@ public sealed partial class Session
             var hit = sellable.FirstOrDefault(t => WireSlot(t.inv) == pick.Slot);
             if (hit.def is null) return;               // closed the window, or a slot we didn't offer
             var (inv, def) = hit;
+            if (!StillCarries(inv, def!.Id, 1)) { SendMiniText(GoodsGoneRefusal); return; }
 
             // A stack asks how many, in the client's own amount box, rather than silently selling one.
             int qty = 1;
@@ -917,6 +930,7 @@ public sealed partial class Session
             {
                 var n = await AskAmount(npc, $"How many {def!.Name} would you like to sell?", def.Name, inv.Amount);
                 if (n is null) return;
+                if (!StillCarries(inv, def.Id, 1)) { SendMiniText(GoodsGoneRefusal); return; }
                 qty = Math.Clamp(n.Value, 0, inv.Amount);
                 if (qty <= 0) continue;                // typed 0 / cancelled -> back to the list
             }
@@ -927,6 +941,7 @@ public sealed partial class Session
             int total = def!.SellPrice * qty;
             if (await DlgMenu(npc, $"I'll pay you {total} gold for that, is it a deal?",
                               new[] { "Yes", "No" }) != 1) continue;
+            if (!StillCarries(inv, def.Id, qty)) { SendMiniText(GoodsGoneRefusal); return; }
             _char.Coins += (uint)total;
             // Sold is literally "You sold <item>." (Gave is a bank deposit's line — an earlier comment
             // here had those two the wrong way round). Sent only when the whole entry goes; selling
