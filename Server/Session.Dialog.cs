@@ -1446,6 +1446,10 @@ public sealed partial class Session
         _char.BankItems.Add(it);
     }
 
+    /// <summary>RTK's line for a deposit whose goods are not there when it is settled (<c>Player.showBankDeposit</c>,
+    /// rtklua/Accepted/player.lua).</summary>
+    private const string NothingToHold = "You do not have what you asked me to hold for you.";
+
     internal async Task BankDepositItem(Mob npc)
     {
       while (true)
@@ -1461,6 +1465,7 @@ public sealed partial class Session
         var hit = items.FirstOrDefault(t => WireSlot(t.inv) == pick.Slot);
         if (hit.def is null) return;            // closed the window
         var (inv, def) = hit;
+        if (!StillCarries(inv, def!.Id, 1)) { await DlgSay(npc, NothingToHold); return; }
 
         // RTK refuses used/damaged goods for storage (rtklua depositNoConfirm): gear below full durability, or
         // a charged consumable with spent charges. Dura holds current durability for gear and remaining charges
@@ -1479,6 +1484,7 @@ public sealed partial class Session
         {
             var n = await AskAmount(npc, "How many do you want me to hold for you?", def.Name, inv.Amount);
             if (n is null) return;                                     // cancelled
+            if (!StillCarries(inv, def.Id, 1)) { await DlgSay(npc, NothingToHold); return; }
             if (n.Value <= 0) { NpcBubble(npc, "You store nothing."); continue; }
             // Refused, not clamped. There is no UI element that can report a correction, so quietly storing
             // a different number than the one typed would be indistinguishable from it having worked.

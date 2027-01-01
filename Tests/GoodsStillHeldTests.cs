@@ -138,6 +138,71 @@ public sealed class GoodsStillHeldTests
         finally { _fx.World.LeaveMap(s, s.CharMap); }
     }
 
+    // ---- the bank ---------------------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// <b>The bank stores only goods that are still in the bag.</b> The ten acorns leave the bag while the banker waits
+    /// at her list or at her amount. She says RTK's "You do not have what you asked me to hold for you." (<c>player.lua</c>,
+    /// <c>showBankDeposit</c>), stores nothing and takes no fee.
+    /// </summary>
+    [Theory]
+    [InlineData(Waiting.List)]
+    [InlineData(Waiting.Amount)]
+    public void TheBankStoresNothingThatIsNoLongerInTheBag(Waiting at)
+    {
+        var (s, o, c) = Seller();
+        c.Coins = 100;
+        var goods = c.Inventory.Single();
+        try
+        {
+            Task? deposit = null;
+            OnOwnThread(() =>
+            {
+                s.WithState(() => deposit = s.BankDepositItem(NpcMob(WalsukNpcId)));
+                if (at == Waiting.List) Leave(s, c, goods, Held);
+                s.Receive(SellPick(Slot));
+                if (at == Waiting.Amount) Leave(s, c, goods, Held);
+                s.Receive(Amount(Held));                             // answers nothing if she has refused by now
+                s.Receive(Next());                                   // her refusal
+            });
+            Assert.True(c.BankItems.Count == 0, $"the bank stored {c.BankItems.Sum(b => b.Amount)} that were not there");
+            Assert.Empty(c.Inventory);
+            Assert.Equal(100u, c.Coins);
+            Assert.Equal("You do not have what you asked me to hold for you.", Dialogs(o)[^1]);
+            Assert.True(deposit!.IsCompletedSuccessfully, "the deposit is not over");
+        }
+        finally { _fx.World.LeaveMap(s, s.CharMap); }
+    }
+
+    /// <summary>
+    /// <b>A deposit is otherwise what it was.</b> Three of ten, then all seven that are left: ten in the vault, a tenth
+    /// of their price in fees for each lot, rounded up, and the list back after each.
+    /// </summary>
+    [Fact]
+    public void GoodsStillInTheBagAreStoredAsBefore()
+    {
+        var (s, o, c) = Seller();
+        c.Coins = 100;
+        try
+        {
+            OnOwnThread(() =>
+            {
+                s.WithState(() => _ = s.BankDepositItem(NpcMob(WalsukNpcId)));
+                s.Receive(SellPick(Slot));
+                s.Receive(Amount(3));
+                Assert.Equal((7, 3), (Count(c, "acorn"), c.BankItems.Sum(b => b.Amount)));
+                s.Receive(SellPick(Slot));
+                s.Receive(Amount(7));
+            });
+            Assert.Empty(c.Inventory);
+            Assert.Equal(Held, c.BankItems.Sum(b => b.Amount));
+            Assert.Equal(100 - Fee(3) - Fee(7), (int)c.Coins);
+            Assert.Equal(5, o.BodiesOf(ServerOp.Shop).Count);        // list, amount, list, amount, list
+            Assert.Empty(Dialogs(o));
+        }
+        finally { _fx.World.LeaveMap(s, s.CharMap); }
+    }
+
     // ---- harness ----------------------------------------------------------------------------------------------------
 
     private static int Price => Item("acorn").SellPrice;
@@ -148,6 +213,9 @@ public sealed class GoodsStillHeldTests
         Assert.True(Price > 0, "an acorn has no price, so these facts would prove nothing");
         return Player("Seller", 2, 18, 6, ch => ch.Inventory.Add(new InvItem(Slot, Item("acorn").Id, Held)));
     }
+
+    /// <summary>The bank's fee for <paramref name="n"/> acorns: a tenth of their price, rounded up.</summary>
+    private static int Fee(int n) => (int)Math.Ceiling(Price * 0.10 * n);
 
     /// <summary><paramref name="n"/> of a stack are no longer the player's.</summary>
     private static void Leave(Session s, Character c, InvItem goods, int n) => s.WithState(() =>
@@ -196,6 +264,15 @@ public sealed class GoodsStillHeldTests
         o.BodiesOf(ServerOp.NpcDialog)
          .Select(b => Encoding.ASCII.GetString(b, 23, Math.Min((b[21] << 8) | b[22], b.Length - 23)))
          .ToList();
+
+    /// <summary>The text box's next arrow (<c>0x3A</c>): kind 1, step 2 at [8].</summary>
+    private static byte[] Next()
+    {
+        var body = new byte[10];
+        body[0] = 0x01;
+        body[8] = 0x02;
+        return SessionFixture.Frame(ClientOp.NpcDialog, body);
+    }
 
     /// <summary>A menu pick (<c>0x3A</c>): kind 2, step 2, then 01 and the 1-based row at [10].</summary>
     private static byte[] MenuPick(byte row)
