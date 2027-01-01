@@ -118,7 +118,8 @@ public sealed class NpcContext
     public int  CountItem(string itemKey) => _s.CountItem(itemKey);
     /// <summary>Consume <paramref name="amount"/> of an item by key; false if the player hasn't that many.</summary>
     public bool TakeItem(string itemKey, int amount) => _s.TakeItem(itemKey, amount);
-    /// <summary>Give a reward item by key; false if the item is unknown or the pack is full.</summary>
+    /// <summary>Give a reward item by key; false if the item is unknown, or if it is one and does not fit. Of several, what
+    /// does not fit lies at the player's feet (see <see cref="Session.GiveRewardItem"/>).</summary>
     public bool GiveItem(string itemKey, int amount = 1) => _s.GiveRewardItem(itemKey, amount);
     /// <summary>Give one item bonded to this player even though its row is not (see
     /// <see cref="Session.GiveBoundItem"/>).</summary>
