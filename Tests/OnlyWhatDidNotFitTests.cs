@@ -144,6 +144,31 @@ public sealed class OnlyWhatDidNotFitTests
         });
     }
 
+    /// <summary>An NPC that gives several of an item. What does not fit lies at the player's feet, as in RTK, whose
+    /// scripts give with <c>pc_additem</c> too.</summary>
+    [Theory]
+    [InlineData(Fit.UpToTheLimit)]
+    [InlineData(Fit.IntoOneStack)]
+    [InlineData(Fit.None)]
+    [InlineData(Fit.All)]
+    public void AnNpcsGiftOfSeveralDropsWhatDidNotFit(Fit fit)
+    {
+        using var p = new Scene(_fx, fit);
+        p.Session.WithState(() => Assert.True(p.Session.GiveRewardItem(p.Item.Key, Coming)));
+        p.AssertRest(CX, CY);
+        p.AssertSaved();
+    }
+
+    /// <summary>An NPC's gift of one that does not fit is still refused and nothing lies on the ground: the NPC that
+    /// reads the answer keeps the item and offers it again (the Mage Stone, Maro's acorn).</summary>
+    [Fact]
+    public void AnNpcsGiftOfOneIsStillRefused()
+    {
+        using var p = new Scene(_fx, Fit.None);
+        p.Session.WithState(() => Assert.False(p.Session.GiveRewardItem(p.Item.Key, 1)));
+        p.AssertNothingCame();
+    }
+
     // ---- harness ----------------------------------------------------------------------------------------------------
 
     /// <summary>One player with a stored row on a content-free map of their own, facing north, with the bag
@@ -207,7 +232,10 @@ public sealed class OnlyWhatDidNotFitTests
             return rest;
         }
 
-        /// <summary>The row that went with the claim holds the same bag.</summary>
+        /// <summary>The bag is as it was and nothing lies on the ground.</summary>
+        public void AssertNothingCame() => Assert.Equal((_held, 0), (Held(_c), _fx.World.ItemsOn(_map).Length));
+
+        /// <summary>The stored row holds the same bag.</summary>
         public void AssertSaved() => Assert.Equal(Held(_c), Held(_fx.Store.Load(Name).Character!));
 
         /// <summary>One frame of <paramref name="op"/> ends with <paramref name="text"/>.</summary>
