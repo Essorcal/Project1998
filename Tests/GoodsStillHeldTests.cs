@@ -37,7 +37,7 @@ public sealed class GoodsStillHeldTests
     /// <summary>
     /// <b>A shop pays only for goods that are still in the bag.</b> Ten acorns are on offer and leave the bag while the
     /// shop waits at each of its three questions. Once the question is answered the shop says "You cannot do that.",
-    /// pays nothing, takes nothing, and the sale is over.
+    /// pays nothing, takes nothing, asks nothing more, and the sale is over.
     /// </summary>
     [Theory]
     [InlineData(Waiting.List)]
@@ -69,6 +69,8 @@ public sealed class GoodsStillHeldTests
             Assert.True(sale!.IsCompletedSuccessfully, "the sale is not over");
             Assert.Equal(Refusal, MiniTexts(o)[^1]);
             Assert.DoesNotContain(o.BodiesOf(ServerOp.DeleteItem), b => b[1] == (byte)DelReason.Sold);
+            Assert.Equal(at == Waiting.List ? 1 : 2, o.BodiesOf(ServerOp.Shop).Count);   // the list, then the amount
+            Assert.Equal(at == Waiting.Deal ? 1 : 0, Dialogs(o).Count);                  // the deal
         }
         finally { _fx.World.LeaveMap(s, s.CharMap); }
     }
@@ -166,6 +168,34 @@ public sealed class GoodsStillHeldTests
                 s.Receive(Next());                                   // her refusal
             });
             Assert.True(c.BankItems.Count == 0, $"the bank stored {c.BankItems.Sum(b => b.Amount)} that were not there");
+            Assert.Empty(c.Inventory);
+            Assert.Equal(100u, c.Coins);
+            Assert.Equal("You do not have what you asked me to hold for you.", Dialogs(o)[^1]);
+            Assert.True(deposit!.IsCompletedSuccessfully, "the deposit is not over");
+            Assert.Equal(at == Waiting.List ? 1 : 2, o.BodiesOf(ServerOp.Shop).Count);   // the list, then the amount
+        }
+        finally { _fx.World.LeaveMap(s, s.CharMap); }
+    }
+
+    /// <summary>
+    /// <b>The same for a single item,</b> which the bank stores straight from the list, with no amount to ask.
+    /// </summary>
+    [Fact]
+    public void TheBankStoresNoSingleItemThatIsNoLongerInTheBag()
+    {
+        var (s, o, c) = Seller(1);
+        c.Coins = 100;
+        try
+        {
+            Task? deposit = null;
+            OnOwnThread(() =>
+            {
+                s.WithState(() => deposit = s.BankDepositItem(NpcMob(WalsukNpcId)));
+                Leave(s, c, c.Inventory.Single(), 1);
+                s.Receive(SellPick(Slot));
+                s.Receive(Next());                                   // her refusal
+            });
+            Assert.True(c.BankItems.Count == 0, "the bank stored an acorn that was not there");
             Assert.Empty(c.Inventory);
             Assert.Equal(100u, c.Coins);
             Assert.Equal("You do not have what you asked me to hold for you.", Dialogs(o)[^1]);
@@ -297,11 +327,11 @@ public sealed class GoodsStillHeldTests
 
     private static int Price => Item("acorn").SellPrice;
 
-    /// <summary>A player at Walsuk's with ten acorns in one slot and no coins.</summary>
-    private (Session S, RecordingOutbound O, Character C) Seller()
+    /// <summary>A player at Walsuk's with <paramref name="held"/> acorns in one slot and no coins.</summary>
+    private (Session S, RecordingOutbound O, Character C) Seller(int held = Held)
     {
         Assert.True(Price > 0, "an acorn has no price, so these facts would prove nothing");
-        return Player("Seller", 2, 18, 6, ch => ch.Inventory.Add(new InvItem(Slot, Item("acorn").Id, Held)));
+        return Player("Seller", 2, 18, 6, ch => ch.Inventory.Add(new InvItem(Slot, Item("acorn").Id, held)));
     }
 
     /// <summary>The bank's fee for <paramref name="n"/> acorns: a tenth of their price, rounded up.</summary>

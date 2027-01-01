@@ -893,8 +893,8 @@ public sealed partial class Session
     /// <summary>Is this same stack still in the bag, still of <paramref name="itemId"/>, and at least
     /// <paramref name="amount"/> strong? A conversation holds a stack across its waits, and the bag belongs to the
     /// player in the meantime, so a flow that pays for, stores or hands over the stack asks this after EVERY wait,
-    /// right before it acts. RTK's shop asks <c>player:hasItem(id, amount)</c> at the same points. A stack only moved
-    /// to another slot is still carried.</summary>
+    /// right before it acts. RTK's shop asks <c>player:hasItem(id, amount)</c> after the amount and after the "Yes". A
+    /// stack only moved to another slot is still carried.</summary>
     private bool StillCarries(InvItem inv, int itemId, int amount) =>
         _char.Inventory.Contains(inv) && inv.ItemId == itemId && inv.Amount >= amount;
 
