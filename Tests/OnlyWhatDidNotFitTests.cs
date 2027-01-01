@@ -93,6 +93,32 @@ public sealed class OnlyWhatDidNotFitTests
         p.AssertRest(CX, CY - 1);
     }
 
+    /// <summary>A parcel from the messenger. What does not fit lies at the player's feet, and the messenger says how much
+    /// that is when it is only a part.</summary>
+    [Theory]
+    [InlineData(Fit.UpToTheLimit)]
+    [InlineData(Fit.IntoOneStack)]
+    [InlineData(Fit.None)]
+    [InlineData(Fit.All)]
+    public void AParcelDropsOnlyWhatDidNotFit(Fit fit)
+    {
+        using var p = new Scene(_fx, fit);
+        Parcel.Send(p.Name, Sender, p.Item.Id, Coming, 0, "", 1, 1);
+        var npc = new Mob(_fx.World.AllocateMobId(), 1, 5, 5, "RestMessenger", 1);
+        p.Session.WithState(() => _ = p.Session.ParcelReceiveFlow(npc));
+
+        Assert.Empty(Parcel.ListFor(p.Name));
+        p.AssertRest(CX, CY);
+        p.AssertSaved();
+        string what = $"{p.Item.Name} x{Coming}";
+        p.AssertTold(ServerOp.NpcDialog, fit switch
+        {
+            Fit.All  => $"You receive a parcel from {Sender}: {what}.",
+            Fit.None => $"A parcel from {Sender} held {what}, but your pack was full ? it's at your feet.",   // the dash, in ASCII
+            _        => $"A parcel from {Sender} held {what}, but your pack was full ? x5 is at your feet.",
+        });
+    }
+
     // ---- harness ----------------------------------------------------------------------------------------------------
 
     /// <summary>One player with a stored row on a content-free map of their own, facing north, with the bag

@@ -1085,14 +1085,16 @@ public sealed partial class Session
                     return true;   // still consume the row — an item id we can't resolve isn't deliverable
                 }
 
-                bool gotIt = GiveItem(def, got.Amount, (ushort)Math.Max(0, got.Dura), got.Engrave, owner: got.Owner);
-                if (!gotIt)   // its Id is allocated after the commit: World._lock may not be taken under the write gate
+                int want = Math.Max(1, got.Amount);
+                int left = want - GivePlaced(def, got.Amount, (ushort)Math.Max(0, got.Dura), got.Engrave, owner: got.Owner);
+                if (left > 0)   // its Id is allocated after the commit: World._lock may not be taken under the write gate
                     pendingDrop = new GroundItem { ItemId = def.Id,
-                        X = _char.X, Y = _char.Y, Amount = got.Amount, Dura = (ushort)Math.Max(0, got.Dura), Graphic = def.Icon,
+                        X = _char.X, Y = _char.Y, Amount = left, Dura = (ushort)Math.Max(0, got.Dura), Graphic = def.Icon,
                         Owner = got.Owner };
-                say = gotIt
+                say = left <= 0
                     ? $"You receive a parcel from {got.Sender}: {def.Name} x{got.Amount}."
-                    : $"A parcel from {got.Sender} held {def.Name} x{got.Amount}, but your pack was full — it's at your feet.";
+                    : $"A parcel from {got.Sender} held {def.Name} x{got.Amount}, but your pack was full — "
+                      + (left < want ? $"x{left} is at your feet." : "it's at your feet.");
                 return true;
             });
 
