@@ -1133,6 +1133,22 @@ public sealed partial class Session : QuestState.ISessionStore
         return true;
     }
 
+    /// <summary>Whether <see cref="GiveRewardItem"/> would place ONE <paramref name="itemKey"/>, by
+    /// <see cref="GivePlaced"/>'s own rule: the item's limit first, then a part-full stack, then a free slot. With
+    /// <paramref name="handedIn"/>, the answer once one of that item has been taken, whose slot is free if it was the
+    /// last there. An unknown item is true: it has nothing to make room for.</summary>
+    internal bool HasRoomFor(string itemKey, string? handedIn = null)
+    {
+        var def = Content.ItemByKey(itemKey);
+        if (def is null) return true;
+        if (CarryRoom(def) <= 0) return false;
+        if (def.Stackable && _char.Inventory.Any(i => i.ItemId == def.Id && i.CustomName == "" && i.Amount < def.StackCap)) return true;
+        if (FreeSlot() >= 0) return true;
+        // TakeItem takes from the lowest slot first.
+        var taken = handedIn is null ? null : Content.ItemByKey(handedIn);
+        return taken is not null && _char.Inventory.Where(i => i.ItemId == taken.Id).MinBy(i => i.Slot) is { Amount: <= 1 };
+    }
+
     /// <summary>Give one item stamped with THIS character as its owner, whatever its row says — for an NPC that
     /// bonds one particular hand-over of an item that is otherwise loose (Rogue Moon rebonding the White Moon
     /// Axe). A row in <c>BondedItemIds</c> would instead bond it to whoever picks it up or trades for it.</summary>

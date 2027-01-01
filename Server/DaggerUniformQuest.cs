@@ -349,6 +349,12 @@ public sealed class DaggerUniformAbility : INpcAbility, INpcHandItemHandler
             return;
         }
 
+        if (!ctx.HasRoomFor(DaggerUniformQuest.ReturnedAcorn, handedIn: DaggerUniformQuest.Stardrop))
+        {
+            await ctx.Say("\"I would return the acorn to you, but you have no room to carry it. Come back with an emptier pack.\"");
+            return;
+        }
+
         ctx.TakeItem(DaggerUniformQuest.Stardrop, 1);
         ctx.GiveItem(DaggerUniformQuest.ReturnedAcorn, 1);
         await ctx.Say("The crow's eyes widen. \"GIMME THAT!\" he squawks and plucks a Stardrop from you.");
