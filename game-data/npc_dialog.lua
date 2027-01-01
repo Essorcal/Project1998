@@ -95,6 +95,11 @@ end
 
 npcs = {}
 
+-- Every say/menu/input waits on the player, whose bag is their own in the meantime. So a hand-in TAKES the item after
+-- its last wait and gives only if the take succeeded; a hasItem from before the wait proves nothing. This is the line
+-- when it did not: RTK's for a sale whose goods are gone (player.lua, Player.sellExtend).
+local GOODS_GONE = "You cannot do that."
+
 -- RTK: Koguryo (country 1) home = map 36 (7,6); otherwise Buya = map 351 (8,8).
 local function warp_home(ctx)
   if ctx:nation() == 1 then ctx:warp(36, 7, 6) else ctx:warp(351, 8, 8) end
@@ -277,9 +282,10 @@ function npcs.ChuRuaNpc(ctx)
     ctx:say("Returned safe, I hope.")
     ctx:sayItem("young_ginseng", "Ginseng. What an odd looking root.")
     ctx:say("The Dragon king shall live. Bless you, kind one.")
+    -- Taken before anything is given: the bag was last looked at three pages ago.
+    if not ctx:takeItem("young_ginseng", 1) then ctx:notify(GOODS_GONE); return end
     ctx:awardExp(ctx:stage("tutorial_quest") == 7 and 600 or 400)   -- RTK: 400, +200 on the tutorial
     ctx:addKarma(1)                                                 -- RTK chu_rua.lua:50; both walkthroughs list it
-    ctx:takeItem("young_ginseng", 1)
     ctx:giveItem("sea_ring", 1)
     ctx:addLegend("Aided Chu Rua (" .. ctx:gameDate() .. ")", "aided_chu_rua", 5, 128)
     ctx:sayItem("sea_ring", "Humbly, I offer one of the finest jewels from the sea.")
@@ -1036,7 +1042,7 @@ function npcs.NamelessHermitNpc(ctx)
   if ctx:hasItem("aged_wine", 1) then
     if ctx:menu("Are you willing to part with that Aged wine?",
         {"Of course!", "I kind of need it."}) == 1 then
-      ctx:takeItem("aged_wine", 1)
+      if not ctx:takeItem("aged_wine", 1) then ctx:notify(GOODS_GONE); return end
       ctx:giveItem("traveling_shoes", 1)
       ctx:say("\"Why thank you! Here.\" The hermit rummaged through a dusty chest. \"Take these shoes if you'd like.\"")
       return                              -- the hand-in IS the conversation; don't fall through to the greeting/menu
@@ -1118,13 +1124,14 @@ function npcs_say.BloodNpc(ctx, speech)
     if ctx:hasItem("ice_heart", 1) then
       ctx:say("The Sonhi looks surprised. \"I do not know how one as wimpy as you could defeat an Ice beast, but somehow you have triumphed.\"",
               "\"As promised, I will forge you a Frost sabre.\"")
-      ctx:takeItem("ice_heart", 1)
-      ctx:giveItem("frost_sabre", 1)
-      ctx:awardExp(2300)
-      ctx:addLegend("Defeated the Ice beast (" .. ctx:gameDate() .. ")", "defeated_ice_beast", 5, 128)
-      ctx:setReg("paid_gold_for_frost_sabre", 0)
-      ctx:sayItem("frost_sabre", "\"Wield it well.\"")
-      return true
+      if ctx:takeItem("ice_heart", 1) then      -- gone since the pages opened: he asks for one again, below
+        ctx:giveItem("frost_sabre", 1)
+        ctx:awardExp(2300)
+        ctx:addLegend("Defeated the Ice beast (" .. ctx:gameDate() .. ")", "defeated_ice_beast", 5, 128)
+        ctx:setReg("paid_gold_for_frost_sabre", 0)
+        ctx:sayItem("frost_sabre", "\"Wield it well.\"")
+        return true
+      end
     end
 
     ctx:say("The Sonhi seems to be suppressing laughter. \"Bring me an Ice heart and I will make you a Frost sabre.\"")
