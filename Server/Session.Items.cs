@@ -1750,9 +1750,11 @@ public sealed partial class Session
                 if (gi.ItemId < 0) { _char.Coins += (uint)gi.Amount; SendStats(); taken++; continue; }
                 var def = Content.ItemById(gi.ItemId);
                 if (def is null) continue;
-                if (!GiveItem(def, gi.Amount, gi.Dura, gi.CustomName, owner: gi.Owner))
+                int left = Math.Max(1, gi.Amount) - GivePlaced(def, gi.Amount, gi.Dura, gi.CustomName, owner: gi.Owner);
+                if (left > 0)
                 {
-                    // Pack full (GiveItem already said so). Put it back exactly as it was, lock intact.
+                    // Pack full. Put back what did not fit, as it was, lock intact.
+                    gi.Amount = left;
                     _world.DropItem(_char.Map, gi);
                     MarkDirty();
                     return taken;

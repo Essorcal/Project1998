@@ -61,6 +61,24 @@ public sealed class OnlyWhatDidNotFitTests
         p.AssertRest(CX, CY);
     }
 
+    /// <summary>F1's recovery of a death pile. What is left is the same pile on the same tile, still its owner's for the
+    /// rest of its time.</summary>
+    [Theory]
+    [InlineData(Fit.UpToTheLimit)]
+    [InlineData(Fit.IntoOneStack)]
+    [InlineData(Fit.None)]
+    [InlineData(Fit.All)]
+    public void ARecoveredPileLeavesOnlyWhatDidNotFit(Fit fit)
+    {
+        using var p = new Scene(_fx, fit, name: "Kept");
+        long until = Environment.TickCount64 + 300_000;
+        var pile = p.Lay(CX, CY - 1, g => { g.Looter = p.Session.PileKey; g.LockedUntil = until; });
+        p.Session.WithState(() => Assert.Equal(fit == Fit.All ? 1 : 0, p.Session.RecoverDeathPile()));
+        var rest = p.AssertRest(CX, CY - 1);
+        if (rest is not null)
+            Assert.Equal((pile.Id, p.Session.PileKey, until), (rest.Id, rest.Looter, rest.LockedUntil));
+    }
+
     // ---- harness ----------------------------------------------------------------------------------------------------
 
     /// <summary>One player with a stored row on a content-free map of their own, facing north, with the bag
