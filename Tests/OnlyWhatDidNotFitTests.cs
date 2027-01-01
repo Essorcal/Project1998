@@ -169,6 +169,21 @@ public sealed class OnlyWhatDidNotFitTests
         p.AssertNothingCame();
     }
 
+    /// <summary>An engraved parcel that does not fit keeps its engraved name, its durability and its owner on the
+    /// ground.</summary>
+    [Theory]
+    [InlineData(Fit.UpToTheLimit)]
+    [InlineData(Fit.IntoOneStack)]
+    [InlineData(Fit.None)]
+    public void AnEngravedParcelKeepsItsNameOnTheGround(Fit fit)
+    {
+        using var p = new Scene(_fx, fit, name: "Kept");
+        Parcel.Send(p.Name, Sender, p.Item.Id, Coming, 7, "Kept", 1, 1, "Somebody");
+        var npc = new Mob(_fx.World.AllocateMobId(), 1, 5, 5, "RestMessenger", 1);
+        p.Session.WithState(() => _ = p.Session.ParcelReceiveFlow(npc));
+        p.AssertRest(CX, CY);
+    }
+
     // ---- harness ----------------------------------------------------------------------------------------------------
 
     /// <summary>One player with a stored row on a content-free map of their own, facing north, with the bag

@@ -1090,7 +1090,7 @@ public sealed partial class Session
                 if (left > 0)   // its Id is allocated after the commit: World._lock may not be taken under the write gate
                     pendingDrop = new GroundItem { ItemId = def.Id,
                         X = _char.X, Y = _char.Y, Amount = left, Dura = (ushort)Math.Max(0, got.Dura), Graphic = def.Icon,
-                        Owner = got.Owner };
+                        CustomName = got.Engrave, Owner = got.Owner };
                 say = left <= 0
                     ? $"You receive a parcel from {got.Sender}: {def.Name} x{got.Amount}."
                     : $"A parcel from {got.Sender} held {def.Name} x{got.Amount}, but your pack was full — "
