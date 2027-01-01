@@ -191,11 +191,12 @@ public sealed partial class Session
             if (gi.ItemId < 0) { _char.Coins += (uint)gi.Amount; SendStats(); MarkDirty(); continue; }   // coins -> purse
             var def = Content.ItemById(gi.ItemId);
             if (def is null) continue;
-            if (!GiveItem(def, gi.Amount, gi.Dura, gi.CustomName, owner: gi.Owner))   // preserve any bond off the ground
+            int left = Math.Max(1, gi.Amount) - GivePlaced(def, gi.Amount, gi.Dura, gi.CustomName, owner: gi.Owner);   // preserve any bond off the ground
+            if (left > 0)
             {
-                // pack full — put it straight back on the floor so it isn't lost, and stop grabbing.
+                // pack full — put what did not fit straight back on the floor so it isn't lost, and stop grabbing.
                 _world.DropItem(_char.Map, new GroundItem { Id = _world.AllocateItemId(), ItemId = gi.ItemId,
-                    X = _char.X, Y = _char.Y, Amount = gi.Amount, Dura = gi.Dura, Graphic = gi.Graphic, CustomName = gi.CustomName,
+                    X = _char.X, Y = _char.Y, Amount = left, Dura = gi.Dura, Graphic = gi.Graphic, CustomName = gi.CustomName,
                     Owner = gi.Owner });
                 return;
             }
