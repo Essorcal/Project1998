@@ -1042,7 +1042,7 @@ function npcs.NamelessHermitNpc(ctx)
   if ctx:hasItem("aged_wine", 1) then
     if ctx:menu("Are you willing to part with that Aged wine?",
         {"Of course!", "I kind of need it."}) == 1 then
-      ctx:takeItem("aged_wine", 1)
+      if not ctx:takeItem("aged_wine", 1) then ctx:notify(GOODS_GONE); return end
       ctx:giveItem("traveling_shoes", 1)
       ctx:say("\"Why thank you! Here.\" The hermit rummaged through a dusty chest. \"Take these shoes if you'd like.\"")
       return                              -- the hand-in IS the conversation; don't fall through to the greeting/menu

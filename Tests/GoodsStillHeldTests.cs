@@ -234,6 +234,33 @@ public sealed class GoodsStillHeldTests
         finally { _fx.World.LeaveMap(s, s.CharMap); }
     }
 
+    /// <summary>
+    /// <b>The Nameless Hermit gives his shoes for a wine that is still there.</b> With it, the wine goes and the
+    /// Traveling shoes come, as before. With the wine gone when the player says "Of course!": "You cannot do that.", and
+    /// no shoes.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TheHermitTradesOnlyAWineThatIsStillThere(bool held)
+    {
+        var (s, o, c) = Carrier("aged_wine");
+        try
+        {
+            OnOwnThread(() =>
+            {
+                s.WithState(() => _ = NpcScript.RunAsync(Talk(s, 44), "NamelessHermitNpc"));
+                Assert.Equal("Are you willing to part with that Aged wine?", Dialogs(o)[^1]);
+                if (!held) Leave(s, c, c.Inventory.Single(), 1);
+                s.Receive(MenuPick(1));                              // Of course!
+            });
+            Assert.Equal((0, held ? 1 : 0), (Count(c, "aged_wine"), Count(c, "traveling_shoes")));
+            Assert.Equal(!held, MiniTexts(o).Contains(Refusal));
+            Assert.Equal(held, Dialogs(o)[^1].StartsWith("\"Why thank you!", StringComparison.Ordinal));
+        }
+        finally { _fx.World.LeaveMap(s, s.CharMap); }
+    }
+
     // ---- harness ----------------------------------------------------------------------------------------------------
 
     private static int Price => Item("acorn").SellPrice;
