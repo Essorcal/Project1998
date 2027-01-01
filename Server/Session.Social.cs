@@ -1150,7 +1150,7 @@ public sealed partial class Session
 
     // The one read path: RTK case 3 aimed at board 0 (SendBoardReadPost) funnels through here — it marks the
     // letter read, and if it's carrying an
-    // unclaimed parcel, gives the item now (pack-full falls back to dropping it at your feet, same recovery
+    // unclaimed parcel, gives the item now (what does not fit is dropped at your feet, same recovery
     // as LuaFilch). Always sends the native sub-3 wire reply AND a SendLog summary: the wire reply's
     // shape is unverified (see SendBoardReadPost's doc), so the chat log stays the one channel guaranteed
     // to actually show the player what they got.
@@ -1184,12 +1184,13 @@ public sealed partial class Session
                 var def = Content.ItemById(itemId);
                 if (def is null) return true;   // consume it; an unresolvable item id isn't deliverable
 
-                bool gotIt = GiveItem(def, amount, (ushort)Math.Max(0, dura), "");
-                if (!gotIt)   // its Id is allocated after the commit: World._lock may not be taken under the write gate
+                int want = Math.Max(1, amount);
+                int left = want - GivePlaced(def, amount, (ushort)Math.Max(0, dura), "");
+                if (left > 0)   // its Id is allocated after the commit: World._lock may not be taken under the write gate
                     pendingDrop = new GroundItem { ItemId = itemId,
-                        X = _char.X, Y = _char.Y, Amount = amount, Dura = (ushort)Math.Max(0, dura), Graphic = def.Icon };
-                note = gotIt ? $" [Parcel: {def.Name} x{amount} added to your bag]"
-                             : $" [Parcel: {def.Name} x{amount} — your bag was full, dropped at your feet]";
+                        X = _char.X, Y = _char.Y, Amount = left, Dura = (ushort)Math.Max(0, dura), Graphic = def.Icon };
+                note = left <= 0 ? $" [Parcel: {def.Name} x{amount} added to your bag]"
+                                 : $" [Parcel: {def.Name} x{amount} — your bag was full, {(left < want ? $"x{left} " : "")}dropped at your feet]";
                 return true;
             });
 

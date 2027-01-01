@@ -3914,7 +3914,7 @@ public sealed partial class Session
         SyncGroundItems(_world.ItemsOn(_char.Map));   // draws every marker now in view (and any we've walked away from, hidden)
     }
 
-    // Filch core: grab the item on the faced tile — coins to purse, else to pack (put back if full).
+    // Filch core: grab the item on the faced tile — coins to purse, else to pack (what does not fit is put back).
     internal void LuaFilch()
     {
         int dx = _facing switch { 1 => 1, 3 => -1, _ => 0 };
@@ -3930,9 +3930,10 @@ public sealed partial class Session
         if (gi.ItemId < 0) { _char.Coins += (uint)gi.Amount; SendStats(); MarkDirty(); return; }
         var def = Content.ItemById(gi.ItemId);
         if (def is null) return;
-        if (!GiveItem(def, gi.Amount, gi.Dura, gi.CustomName, owner: gi.Owner))
+        int left = Math.Max(1, gi.Amount) - GivePlaced(def, gi.Amount, gi.Dura, gi.CustomName, owner: gi.Owner);
+        if (left > 0)
             _world.DropItem(_char.Map, new GroundItem { Id = _world.AllocateItemId(), ItemId = gi.ItemId,
-                X = (ushort)tx, Y = (ushort)ty, Amount = gi.Amount, Dura = gi.Dura, Graphic = gi.Graphic, CustomName = gi.CustomName,
+                X = (ushort)tx, Y = (ushort)ty, Amount = left, Dura = gi.Dura, Graphic = gi.Graphic, CustomName = gi.CustomName,
                 Owner = gi.Owner });
         Log.Info($"      Filch(lua) -> grabbed item {gi.ItemId} from ({tx},{ty})");
     }
