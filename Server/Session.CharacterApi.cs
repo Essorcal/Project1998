@@ -84,6 +84,7 @@ public sealed partial class Session : QuestState.ISessionStore
             SendAddItem(it);
             left -= put;
         }
+        if (left == 0 && allowed < want) CarryCapNotice(def);   // a part fitted and the limit kept the rest out
         MarkDirty();
         // What actually landed. Short of `want` when the carry cap trimmed it (allowed < want) or the pack
         // ran out of slots partway (left > 0). Whatever did fit is kept rather than rolled back.
@@ -1112,14 +1113,22 @@ public sealed partial class Session : QuestState.ISessionStore
         return true;
     }
 
-    /// <summary>Give a reward item by key (stacking; one call per unit for non-stackables). False if the item is
-    /// unknown or the pack filled mid-give (GiveItem already told the player).</summary>
+    /// <summary>Give a reward item by key. ONE that does not fit is refused: false, nothing given, and the player has been
+    /// told, so an NPC that reads the answer can keep it and offer it again. Of SEVERAL, what does not fit lies at the
+    /// player's feet, as RTK's <c>pc_additem</c> drops it, and the gift is made: true. An unknown item is false.</summary>
     internal bool GiveRewardItem(string itemKey, int amount)
     {
         var def = Content.ItemByKey(itemKey);
         if (def is null || amount <= 0) return false;
-        if (def.Stackable) { if (!GiveItem(def, amount)) return false; }
-        else for (int i = 0; i < amount; i++) if (!GiveItem(def)) return false;
+        int left = amount - GivePlaced(def, amount);
+        if (left > 0)
+        {
+            if (amount == 1) return false;
+            if (!LeavingOrReplaced)   // as LuaGiveItem: nothing for the floor from a session that is going away
+                _world.DropItem(_char.Map, new GroundItem { Id = _world.AllocateItemId(), ItemId = def.Id, X = _char.X, Y = _char.Y,
+                                                            Amount = left, Dura = def.Durability, Graphic = def.Icon,
+                                                            Owner = def.Bonded ? _char.Name : "" });
+        }
         SaveChar();
         return true;
     }

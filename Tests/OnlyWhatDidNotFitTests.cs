@@ -144,6 +144,65 @@ public sealed class OnlyWhatDidNotFitTests
         });
     }
 
+    /// <summary>An NPC that gives several of an item. What does not fit lies at the player's feet, as in RTK, whose
+    /// scripts give with <c>pc_additem</c> too.</summary>
+    [Theory]
+    [InlineData(Fit.UpToTheLimit)]
+    [InlineData(Fit.IntoOneStack)]
+    [InlineData(Fit.None)]
+    [InlineData(Fit.All)]
+    public void AnNpcsGiftOfSeveralDropsWhatDidNotFit(Fit fit)
+    {
+        using var p = new Scene(_fx, fit);
+        p.Session.WithState(() => Assert.True(p.Session.GiveRewardItem(p.Item.Key, Coming)));
+        p.AssertRest(CX, CY);
+        p.AssertSaved();
+    }
+
+    /// <summary>An NPC's gift of one that does not fit is still refused and nothing lies on the ground: the NPC that
+    /// reads the answer keeps the item and offers it again (the Mage Stone, Maro's acorn).</summary>
+    [Fact]
+    public void AnNpcsGiftOfOneIsStillRefused()
+    {
+        using var p = new Scene(_fx, Fit.None);
+        p.Session.WithState(() => Assert.False(p.Session.GiveRewardItem(p.Item.Key, 1)));
+        p.AssertNothingCame();
+    }
+
+    /// <summary>An engraved parcel that does not fit keeps its engraved name, its durability and its owner on the
+    /// ground.</summary>
+    [Theory]
+    [InlineData(Fit.UpToTheLimit)]
+    [InlineData(Fit.IntoOneStack)]
+    [InlineData(Fit.None)]
+    public void AnEngravedParcelKeepsItsNameOnTheGround(Fit fit)
+    {
+        using var p = new Scene(_fx, fit, name: "Kept");
+        Parcel.Send(p.Name, Sender, p.Item.Id, Coming, 7, "Kept", 1, 1, "Somebody");
+        var npc = new Mob(_fx.World.AllocateMobId(), 1, 5, 5, "RestMessenger", 1);
+        p.Session.WithState(() => _ = p.Session.ParcelReceiveFlow(npc));
+        p.AssertRest(CX, CY);
+    }
+
+    /// <summary>The player is told once why something did not fit: the item's limit when that is the reason, the full
+    /// bag when that is. RTK's <c>pc_additem</c> says its line after a part went in, too.</summary>
+    [Theory]
+    [InlineData(Fit.UpToTheLimit, "Ginseng, You can't have more than 20.")]
+    [InlineData(Fit.IntoOneStack, "You can't have more.")]
+    [InlineData(Fit.None, "You can't have more.")]
+    [InlineData(Fit.All, null)]
+    public void ThePlayerIsToldWhyItDidNotFit(Fit fit, string? line)
+    {
+        using var p = new Scene(_fx, fit, name: "Kept");
+        p.Lay(CX, CY);
+        p.Session.Receive(SessionFixture.Frame(ClientOp.Pickup, new byte[] { 0 }));
+        Assert.Equal(line is null ? Array.Empty<string>() : new[] { line }, p.MiniTexts());
+
+        if (fit != Fit.UpToTheLimit) return;
+        p.Session.Receive(SessionFixture.Frame(ClientOp.Pickup, new byte[] { 0 }));   // the limit is reached: none fits
+        Assert.Equal(new[] { line!, line! }, p.MiniTexts());
+    }
+
     // ---- harness ----------------------------------------------------------------------------------------------------
 
     /// <summary>One player with a stored row on a content-free map of their own, facing north, with the bag
@@ -207,7 +266,10 @@ public sealed class OnlyWhatDidNotFitTests
             return rest;
         }
 
-        /// <summary>The row that went with the claim holds the same bag.</summary>
+        /// <summary>The bag is as it was and nothing lies on the ground.</summary>
+        public void AssertNothingCame() => Assert.Equal((_held, 0), (Held(_c), _fx.World.ItemsOn(_map).Length));
+
+        /// <summary>The stored row holds the same bag.</summary>
         public void AssertSaved() => Assert.Equal(Held(_c), Held(_fx.Store.Load(Name).Character!));
 
         /// <summary>One frame of <paramref name="op"/> ends with <paramref name="text"/>.</summary>
@@ -217,6 +279,8 @@ public sealed class OnlyWhatDidNotFitTests
             Assert.True(said.Count(t => t.TrimEnd('\0').EndsWith(text, StringComparison.Ordinal)) == 1,
                         $"not said once: {text} | said: {string.Join(" | ", said)}");
         }
+
+        public string[] MiniTexts() => SpellCastSupport.MiniTexts(_out).ToArray();
 
         private int Held(Character c) => c.Inventory.Where(i => i.ItemId == Item.Id).Sum(i => i.Amount);
 
