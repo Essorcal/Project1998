@@ -279,6 +279,95 @@ public sealed class GiftWaitsForRoomTests
         finally { _fx.World.LeaveMap(s, s.CharMap); }
     }
 
+    /// <summary><b>A fox with no room to fill asks no riddle.</b> With a full bag he says so: no riddle, so no wrong answer
+    /// either, and no charm. If the bag fills while the riddle is up, a right answer brings the same line and not
+    /// "Craftily done!". With a free slot the right answer brings the charm.</summary>
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(1, true)]
+    [InlineData(1, false)]
+    public void AFoxPlaysOnlyForACharmThatFits(int free, bool fills)
+    {
+        var (s, o, c) = _fx.PlayerWith($"Fox{Interlocked.Increment(ref _serial)}", ch => ch.MapXs = ch.MapYs = 30, SessionFixture.FreshMap());
+        try
+        {
+            FillBag(c, free);
+            bool riddle = free > 0, charm = free > 0 && !fills;
+            OnOwnThread(() =>
+            {
+                s.WithState(s.MeetFoxSpirit);
+                if (riddle)
+                {
+                    string answer = FoxSpirit.Riddles.Single(r => r.Question == LastText(o)).Answer;
+                    if (fills) FillBag(c);
+                    s.Receive(Typed(answer));
+                }
+                if (!charm) Assert.Equal(FoxSpirit.NoRoom, LastText(o));
+                AnswerToTheEnd(s, o);
+            });
+            Assert.Equal(charm ? 1 : 0, Count(c, FoxSpirit.Charm));
+            Assert.Equal(charm, o.BodiesOf(ServerOp.MiniText).Any(b => Encoding.ASCII.GetString(b).Contains(FoxSpirit.Success)));
+        }
+        finally { _fx.World.LeaveMap(s, s.CharMap); }
+    }
+
+    /// <summary><b>A wedding waits for no bag.</b> Both are married, and the keepsake of the one whose bag is full lies at
+    /// that player's feet.</summary>
+    [Fact]
+    public void AKeepsakeThatDoesNotFitLiesAtTheirFeet()
+    {
+        ushort map = SessionFixture.FreshMap();
+        int n = Interlocked.Increment(ref _serial);
+        var (fiance, _, f) = _fx.PlayerWith($"Groom{n}", ch => ch.MapXs = ch.MapYs = 30, map, 10, 10);
+        var (bride, _, b) = _fx.PlayerWith($"Bride{n}", ch => ch.MapXs = ch.MapYs = 30, map, 14, 12);
+        try
+        {
+            foreach (var (self, other, proposee) in new[] { (bride, fiance, true), (fiance, bride, false) })
+                self.WithState(() =>
+                {
+                    self.AddLegend($"Engaged to {other.CharName}", "engaged", 6, 1);
+                    self.SetEngaged(other.CharName, proposee, 0);
+                });
+            FillBag(b);
+            OnOwnThread(() =>
+            {
+                bride.WithState(() => _ = bride.RunMarriageCeremony());
+                fiance.Receive(MenuPick(1));
+            });
+            Assert.Equal((f.Name, b.Name), (b.Spouse, f.Spouse));
+            Assert.Equal((0, 1), (Count(b, "love"), Count(f, "love")));
+            var keepsake = Assert.Single(_fx.World.ItemsOn(map));
+            Assert.Equal((Item("love").Id, 1, b.X, b.Y), (keepsake.ItemId, keepsake.Amount, keepsake.X, keepsake.Y));
+        }
+        finally
+        {
+            _fx.World.LeaveMap(bride, bride.CharMap);
+            _fx.World.LeaveMap(fiance, fiance.CharMap);
+        }
+    }
+
+    /// <summary><b>The Woodland area's first gear comes once.</b> The player takes it, closes the next box and clicks
+    /// again: the quest has moved on, and there is no second one.</summary>
+    [Theory]
+    [InlineData(Gift.AreaSaber, "wooden_saber", 1)]
+    [InlineData(Gift.AreaGarb, "spring_garb", 3)]
+    public void TheFirstGearComesOnce(Gift gift, string key, int stage)
+    {
+        var (s, o, c) = Player(gift);
+        try
+        {
+            OnOwnThread(() =>
+            {
+                Start(gift, s);
+                for (int i = 0; i < 20 && Count(c, key) == 0; i++) s.Receive(Next());
+                Assert.True(s.DialogBusy);          // the gift's own page is up, and the player closes it
+                Hold(gift, s, o);
+            });
+            Assert.Equal((1, stage), (Count(c, key), QuestState.Over(c, QuestState.Registry).Get("newbie_area_quest")));
+        }
+        finally { _fx.World.LeaveMap(s, s.CharMap); }
+    }
+
     // ---- harness ----------------------------------------------------------------------------------------------------
 
     /// <summary>A player for whom <paramref name="gift"/> is due, with what is handed in for it and nothing else.</summary>
@@ -431,6 +520,17 @@ public sealed class GiftWaitsForRoomTests
         var body = new byte[10];
         body[0] = 0x01;
         body[8] = 0x02;
+        return SessionFixture.Frame(ClientOp.NpcDialog, body);
+    }
+
+    /// <summary>A submitted input box (<c>0x3A</c>): kind 4, step 2 at [8], the length at [10], the text from [11].</summary>
+    private static byte[] Typed(string text)
+    {
+        var body = new byte[11 + text.Length];
+        body[0] = 0x04;
+        body[8] = 0x02;
+        body[10] = (byte)text.Length;
+        Encoding.ASCII.GetBytes(text, 0, text.Length, body, 11);
         return SessionFixture.Frame(ClientOp.NpcDialog, body);
     }
 

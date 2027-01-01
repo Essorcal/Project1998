@@ -1122,15 +1122,16 @@ public sealed partial class Session : QuestState.ISessionStore
 
     /// <summary>Give a reward item by key. ONE that does not fit is refused: false, nothing given, and the player has been
     /// told, so an NPC that reads the answer can keep it and offer it again. Of SEVERAL, what does not fit lies at the
-    /// player's feet, as RTK's <c>pc_additem</c> drops it, and the gift is made: true. An unknown item is false.</summary>
-    internal bool GiveRewardItem(string itemKey, int amount)
+    /// player's feet, as RTK's <c>pc_additem</c> drops it, and the gift is made: true. An unknown item is false.
+    /// <paramref name="neverRefused"/> lays ONE there too, for a gift that nothing can wait for.</summary>
+    internal bool GiveRewardItem(string itemKey, int amount, bool neverRefused = false)
     {
         var def = Content.ItemByKey(itemKey);
         if (def is null || amount <= 0) return false;
         int left = amount - GivePlaced(def, amount);
         if (left > 0)
         {
-            if (amount == 1) return false;
+            if (amount == 1 && !neverRefused) return false;
             if (!LeavingOrReplaced)   // as LuaGiveItem: nothing for the floor from a session that is going away
                 _world.DropItem(_char.Map, new GroundItem { Id = _world.AllocateItemId(), ItemId = def.Id, X = _char.X, Y = _char.Y,
                                                             Amount = left, Dura = def.Durability, Graphic = def.Icon,

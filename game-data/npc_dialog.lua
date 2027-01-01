@@ -470,14 +470,15 @@ function npcs.WoodlandSmithNpc(ctx)
       "Welcome young one. What are you doing so far from town? 'Tis a good thing that this area is relatively safe to travel.",
       "Within this kingdom lay many a beast that would kill you with nothing but a glance. In these fields you will find little that would kill you fast, but that is not to say they can't kill you.")
     if not ctx:hasRoomFor("wooden_saber") then ctx:say(no_room_for("a Wooden saber")); return end
+    -- The quest moves on with the gift, before the pages that follow: closing one of them must not bring a second.
     ctx:giveItem("wooden_saber", 1)
+    ctx:setReg("newbie_rabbit_snapshot", ctx:killCount("rabbit"))
+    ctx:setStage(NEWB, 1)
     ctx:sayItem("wooden_saber",
       "I am a traveling weapon smith. I can teach you the basics of combat, and weapons. Here is a Wooden saber, I carve them from the branches I find in the woods nearby.")
     ctx:say(
       "To see what you're carrying press 'i'. To use a weapon or item in your inventory press 'u', then the letter of the weapon.",
       "To attack using your saber press the <space> bar. Wield your new Wooden saber now, then look for rabbits around here. Slay ten of them and return to me.")
-    ctx:setReg("newbie_rabbit_snapshot", ctx:killCount("rabbit"))
-    ctx:setStage(NEWB, 1)
     return
   end
 
@@ -509,7 +510,9 @@ function npcs.WoodlandArmorerNpc(ctx)
   if stage == 2 then
     ctx:say("Whoa there mighty fighter. Where are you off to in such a hurry? I see you have already armed yourself well for a hunt, but your still in your rags.")
     if not ctx:hasRoomFor("spring_garb") then ctx:say(no_room_for("armor")); return end
-    ctx:giveItem("spring_garb", 1)
+    ctx:giveItem("spring_garb", 1)   -- and the quest moves on with it, as the smith's does
+    ctx:setReg("newbie_squirrel_snapshot", ctx:killCount("squirrel"))
+    ctx:setStage(NEWB, 3)
     ctx:sayItem("spring_garb",
       "Take this, like all armor in this kingdom it is tailored to fit your gender. It is Spring in quality, and represents the spring of your adventure.")
     ctx:say(
@@ -518,8 +521,6 @@ function npcs.WoodlandArmorerNpc(ctx)
       "Watch it carefully as you hunt, for should it fall to low your body will become but a spirit, and some mana can drop to the floor or even break from the extra damage of death!",
       "This part of the woods is filled with Squirrels. Unlike the rabbits from before these have far sharper teeth. Your new armor will help protect you from their bite.",
       "Go now, kill ten Squirrels. As you kill them you will see that they drop Acorns. Stand above the acorns and press ',' to pick them up.")
-    ctx:setReg("newbie_squirrel_snapshot", ctx:killCount("squirrel"))
-    ctx:setStage(NEWB, 3)
     return
   end
 

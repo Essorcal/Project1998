@@ -7637,7 +7637,7 @@ public sealed partial class Session
             bride.RemoveLegend("engaged"); fiance.RemoveLegend("engaged");
             bride.ClearEngagement(); fiance.ClearEngagement();
             bride.SetSpouse(them); fiance.SetSpouse(me);
-            bride.GiveRewardItem("love", 1); fiance.GiveRewardItem("love", 1);
+            bride.GiveRewardItem("love", 1, neverRefused: true); fiance.GiveRewardItem("love", 1, neverRefused: true);
             bride.SendMiniText("I now pronounce you (married)");
             fiance.SendMiniText("I now pronounce you (married)");
             wed = true;

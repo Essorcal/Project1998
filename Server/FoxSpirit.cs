@@ -37,6 +37,10 @@ public static class FoxSpirit
     public const string Finds   = "A fox spirit finds you!";
     public const string Success = "Craftily done!";
 
+    /// <summary>Instead of the riddle, to someone with no room for the charm. The words are ours: RTK drops the charm at the
+    /// player's feet (<c>pc_additem</c>).</summary>
+    public const string NoRoom = "I would play my little game with you, but you have no room to carry the prize. Come back with an emptier pack.";
+
     /// <summary>What a fox says to someone who already bested one. ("that talisman" is the charm — the fox's
     /// word for it, not the leviathan talisman.)</summary>
     public const string AlreadyCharmed =

@@ -511,6 +511,12 @@ public sealed partial class Session
         if (!FoxSpirit.IsFoxCountry(_char.Map)) return;
         if (IsDead) return;
         if (QuestRandom(FoxSpirit.OddsOneIn) != 1) return;
+        MeetFoxSpirit();
+    }
+
+    /// <summary>The fox that a step has conjured (<see cref="TryFoxSpirit"/>).</summary>
+    internal void MeetFoxSpirit()
+    {
         DropWaitingDialog("fox spirit");
         _ = RunFoxSpiritAsync();
     }
@@ -529,14 +535,21 @@ public sealed partial class Session
                 return;
             }
 
+            if (!HasRoomFor(FoxSpirit.Charm))
+            {
+                await DlgPush(FoxSpirit.Look, FoxSpirit.Color, new[] { FoxSpirit.NoRoom });
+                return;
+            }
+
             var (question, answer) = FoxSpirit.Riddles[QuestRandom(FoxSpirit.Riddles.Length) - 1];
             var given = await DlgInputPush(FoxSpirit.Look, FoxSpirit.Color, question);
             if (given is null) return;   // closed the box — the fox neither rewards nor punishes a non-answer
 
             if (given.Trim().ToLowerInvariant() == answer)
             {
-                GiveRewardItem(FoxSpirit.Charm, 1);
-                Notify(FoxSpirit.Success);
+                // The bag is the player's own while the riddle is up, and may have filled.
+                if (GiveRewardItem(FoxSpirit.Charm, 1)) Notify(FoxSpirit.Success);
+                else await DlgPush(FoxSpirit.Look, FoxSpirit.Color, new[] { FoxSpirit.NoRoom });
                 return;
             }
             Warp(FoxSpirit.FailMap, FoxSpirit.FailX, FoxSpirit.FailY);
