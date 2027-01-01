@@ -1124,13 +1124,14 @@ function npcs_say.BloodNpc(ctx, speech)
     if ctx:hasItem("ice_heart", 1) then
       ctx:say("The Sonhi looks surprised. \"I do not know how one as wimpy as you could defeat an Ice beast, but somehow you have triumphed.\"",
               "\"As promised, I will forge you a Frost sabre.\"")
-      ctx:takeItem("ice_heart", 1)
-      ctx:giveItem("frost_sabre", 1)
-      ctx:awardExp(2300)
-      ctx:addLegend("Defeated the Ice beast (" .. ctx:gameDate() .. ")", "defeated_ice_beast", 5, 128)
-      ctx:setReg("paid_gold_for_frost_sabre", 0)
-      ctx:sayItem("frost_sabre", "\"Wield it well.\"")
-      return true
+      if ctx:takeItem("ice_heart", 1) then      -- gone since the pages opened: he asks for one again, below
+        ctx:giveItem("frost_sabre", 1)
+        ctx:awardExp(2300)
+        ctx:addLegend("Defeated the Ice beast (" .. ctx:gameDate() .. ")", "defeated_ice_beast", 5, 128)
+        ctx:setReg("paid_gold_for_frost_sabre", 0)
+        ctx:sayItem("frost_sabre", "\"Wield it well.\"")
+        return true
+      end
     end
 
     ctx:say("The Sonhi seems to be suppressing laughter. \"Bring me an Ice heart and I will make you a Frost sabre.\"")

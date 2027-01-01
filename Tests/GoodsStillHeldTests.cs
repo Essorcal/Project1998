@@ -261,6 +261,38 @@ public sealed class GoodsStillHeldTests
         finally { _fx.World.LeaveMap(s, s.CharMap); }
     }
 
+    /// <summary>
+    /// <b>Blood forges the Frost sabre from an Ice heart that is still there.</b> With it, the heart goes and the sabre,
+    /// the experience and the legend come, as before. With the heart gone when his pages are answered he asks for one
+    /// again, as he does of anyone who has paid and has none, and the 100 gold already paid still counts.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void BloodForgesOnlyFromAnIceHeartThatIsStillThere(bool held)
+    {
+        const string paid = "paid_gold_for_frost_sabre";
+        var (s, o, c) = Carrier("ice_heart");
+        try
+        {
+            QuestState.Over(c, QuestState.Registry).Set(paid, 1);
+            uint exp = c.Exp;
+            OnOwnThread(() =>
+            {
+                s.WithState(() => _ = NpcScript.RunSayAsync(Talk(s, 43), "BloodNpc", "ice beast"));
+                Assert.StartsWith("The Sonhi looks surprised.", Dialogs(o)[^1]);
+                if (!held) Leave(s, c, c.Inventory.Single(), 1);
+                for (int i = 0; i < 2; i++) s.Receive(Next());
+            });
+            Assert.Equal((0, held ? 1 : 0), (Count(c, "ice_heart"), Count(c, "frost_sabre")));
+            Assert.Equal(held, c.Exp > exp);
+            Assert.Equal(held, c.Legends.Any(l => l.Name == "defeated_ice_beast"));
+            Assert.Equal(held ? 0 : 1, QuestState.Over(c, QuestState.Registry).Get(paid));
+            Assert.Equal(!held, Dialogs(o)[^1].StartsWith("The Sonhi seems to be suppressing laughter.", StringComparison.Ordinal));
+        }
+        finally { _fx.World.LeaveMap(s, s.CharMap); }
+    }
+
     // ---- harness ----------------------------------------------------------------------------------------------------
 
     private static int Price => Item("acorn").SellPrice;
