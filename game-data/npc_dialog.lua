@@ -6,7 +6,7 @@
 --   local name = ctx:input("Your name?");        if name then ... end
 -- Suspending ops (wait for the player): say / sayItem / sayLook / menu (returns 1-based pick, 0 = cancel) /
 --   input (returns the typed string, or nil if cancelled).
--- Immediate ops (no wait): giveItem/takeItem/hasItem/countItem/itemName, learnSpell/hasSpell/forgetSpell,
+-- Immediate ops (no wait): giveItem/hasRoomFor/takeItem/hasItem/countItem/itemName, learnSpell/hasSpell/forgetSpell,
 --   awardExp/awardGold, stage/setStage, reg/setReg, hasLegend/addLegend/removeLegend, warp,
 --   level/maxHp/maxMp/sex/nation/setNation/map/coins/spendGold, classId/basePathId/canLearnDogSpells/leaveNpcSubpath,
 --   npcName, killCount/totalKills/mounted, eraHas, bubble/notify, gameDate, now,
@@ -29,6 +29,7 @@ function __make_ctx()
   function ctx:bubble(text)             return coroutine.yield({op="bubble", text=text}) end
   function ctx:notify(text)             return coroutine.yield({op="notify", text=text}) end
   function ctx:giveItem(key, n)         return coroutine.yield({op="giveItem", key=key, n=n}) end
+  function ctx:hasRoomFor(key)          return coroutine.yield({op="hasRoomFor", key=key}) end
   function ctx:takeItem(key, n)         return coroutine.yield({op="takeItem", key=key, n=n}) end
   function ctx:hasItem(key, n)          return coroutine.yield({op="hasItem", key=key, n=n}) end
   function ctx:countItem(key)           return coroutine.yield({op="countItem", key=key}) end
@@ -99,6 +100,13 @@ npcs = {}
 -- its last wait and gives only if the take succeeded; a hasItem from before the wait proves nothing. This is the line
 -- when it did not: RTK's for a sale whose goods are gone (player.lua, Player.sellExtend).
 local GOODS_GONE = "You cannot do that."
+
+-- One of an item that does not fit is NOT given (giveItem is false). So a gift asks hasRoomFor right before it, with no
+-- wait between, and says this and stops before the quest moves on. The words are ours (NpcContext.NoRoomFor in C#).
+-- A hand-in whose item never stacks needs no question: what was taken has just freed a slot.
+local function no_room_for(gift)
+  return "I would give you " .. gift .. ", but you have no room to carry it. Come back with an emptier pack."
+end
 
 -- RTK: Koguryo (country 1) home = map 36 (7,6); otherwise Buya = map 351 (8,8).
 local function warp_home(ctx)
@@ -461,6 +469,7 @@ function npcs.WoodlandSmithNpc(ctx)
     ctx:say(
       "Welcome young one. What are you doing so far from town? 'Tis a good thing that this area is relatively safe to travel.",
       "Within this kingdom lay many a beast that would kill you with nothing but a glance. In these fields you will find little that would kill you fast, but that is not to say they can't kill you.")
+    if not ctx:hasRoomFor("wooden_saber") then ctx:say(no_room_for("a Wooden saber")); return end
     ctx:giveItem("wooden_saber", 1)
     ctx:sayItem("wooden_saber",
       "I am a traveling weapon smith. I can teach you the basics of combat, and weapons. Here is a Wooden saber, I carve them from the branches I find in the woods nearby.")
@@ -499,6 +508,7 @@ function npcs.WoodlandArmorerNpc(ctx)
 
   if stage == 2 then
     ctx:say("Whoa there mighty fighter. Where are you off to in such a hurry? I see you have already armed yourself well for a hunt, but your still in your rags.")
+    if not ctx:hasRoomFor("spring_garb") then ctx:say(no_room_for("armor")); return end
     ctx:giveItem("spring_garb", 1)
     ctx:sayItem("spring_garb",
       "Take this, like all armor in this kingdom it is tailored to fit your gender. It is Spring in quality, and represents the spring of your adventure.")
@@ -728,6 +738,7 @@ function npcs.WoodlandGuardNpc(ctx)
     if item.reply then ctx:say(item.reply) end
   end
 
+  if not ctx:hasRoomFor("novice_sword") then ctx:say(no_room_for("a sword")); return end
   ctx:giveItem("novice_sword", 1)
   ctx:awardExp(NEWB_STAGE_EXP)
   ctx:setStage(NEWB, 9)

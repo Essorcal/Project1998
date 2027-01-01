@@ -464,6 +464,7 @@ public static class TutorialQuest
         // makes "the area exists" the accurate reading of "they already have one" in that case too.
         if (!Era.Has(Era.NewbieArea) && ctx.Quest(Key).Get(GaveSword) == 0)
         {
+            if (!ctx.HasRoomFor("novice_sword")) { await ctx.Say(NpcContext.NoRoomFor("a novice sword")); return; }
             ctx.GiveItem("novice_sword", 1);
             ctx.Quest(Key).Set(GaveSword, 1);
             await ctx.SayItem("novice_sword", "Before you go — that saber has served you, but it was cut for rabbits. Take this novice sword.");
@@ -486,6 +487,12 @@ public static class TutorialQuest
     {
         if (ctx.HasItem("mica", 1))
         {
+            if (!ctx.HasRoomFor("blue_potion", handedIn: "mica"))
+            {
+                await ctx.Say(ctx.AtLimitOf("blue_potion") ? "I would give you a potion, but you can carry no more of them. Come back when you have fewer."
+                                                           : NpcContext.NoRoomFor("a potion"));
+                return;
+            }
             ctx.TakeItem("mica", 1);
             ctx.Quest(Key).SetStage(10);
             ctx.GiveItem("blue_potion", 1);

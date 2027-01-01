@@ -121,6 +121,16 @@ public sealed class NpcContext
     /// <summary>Give a reward item by key; false if the item is unknown, or if it is one and does not fit. Of several, what
     /// does not fit lies at the player's feet (see <see cref="Session.GiveRewardItem"/>).</summary>
     public bool GiveItem(string itemKey, int amount = 1) => _s.GiveRewardItem(itemKey, amount);
+    /// <summary>Whether one of this item fits, once one <paramref name="handedIn"/> is taken if that is named. Ask it
+    /// with no wait between it and the gift, and before anything is taken, charged or moved on; if it is false, say
+    /// <see cref="NoRoomFor"/> and stop.</summary>
+    public bool HasRoomFor(string itemKey, string? handedIn = null) => _s.HasRoomFor(itemKey, handedIn);
+    /// <summary>Whether it is the item's limit that leaves no room, which an emptier pack would not change.</summary>
+    public bool AtLimitOf(string itemKey) => _s.AtLimitOf(itemKey);
+    /// <summary>The line of an NPC whose gift does not fit. The words are ours; RTK has none for these gifts, it drops them at the
+    /// player's feet (<c>pc_additem</c>).</summary>
+    public static string NoRoomFor(string gift) =>
+        $"I would give you {gift}, but you have no room to carry it. Come back with an emptier pack.";
     /// <summary>Give one item bonded to this player even though its row is not (see
     /// <see cref="Session.GiveBoundItem"/>).</summary>
     public bool GiveBound(string itemKey) => _s.GiveBoundItem(itemKey);
@@ -131,6 +141,8 @@ public sealed class NpcContext
     /// <summary>Take <paramref name="amount"/> under that same rule (bag first, then off the body). False and
     /// nothing taken if the player is short. See <see cref="Session.TakeReady"/>.</summary>
     public bool TakeReady(string itemKey, int amount) => _s.TakeReady(itemKey, amount);
+    /// <summary>Whether the first of them would come out of the bag. See <see cref="Session.CarriesReady"/>.</summary>
+    public bool CarriesReady(string itemKey) => _s.CarriesReady(itemKey);
 
     /// <summary>Lifetime kills for a mob key (RTK <c>player:killCount</c>). Quests compare a snapshot delta.</summary>
     public int  KillCount(string mobKey) => _s.KillCount(mobKey);
@@ -660,6 +672,14 @@ public sealed class FishAbility : INpcAbility, INpcSayHandler
         await ctx.Say("You're still a youngin'! If you take up fishing now, you'll never amount to anything. " +
                       "Oh, why not? Here's some string and worms for you to try with, good luck!");
 
+        // Before the roll, so that no catch is lost to a full pack.
+        if (!ctx.HasRoomFor("minnow"))
+        {
+            await ctx.Say(ctx.AtLimitOf("minnow") ? "You can carry no more minnows. Come back when you have fewer."
+                                                  : "You have no room to carry a fish. Come back with an emptier pack.");
+            return;
+        }
+
         // 25% catch rate, ALWAYS — including on the tutorial's fishing stage. That stage used to guarantee
         // the catch on the theory that a quest shouldn't hinge on a roll, but the quest is the only time
         // most players ever fish, so the guarantee meant the 25% was effectively never the rate anyone saw:
@@ -890,6 +910,13 @@ public sealed class ClassTrainerAbility : INpcAbility
     private async Task GrantKit(NpcContext ctx)
     {
         await ctx.Say("Great! You have made a great decision. I see you becoming a great hero in these lands. Now let me set you up with some supplies.");
+
+        // The weapon, the armor and the helm take a slot each. Of the food, what does not fit lies at their feet.
+        if (ctx.FreeSlotCount < 3)
+        {
+            await ctx.Say("I would give you armor and a weapon, but you have no room to carry them. Come back with room for three things in your pack.");
+            return;
+        }
 
         bool female = ctx.Sex == 1;   // 0 = male, 1 = female (confirmed for the tutorial sex-item)
         ctx.GiveItem(_weapon, 1);
@@ -1499,6 +1526,8 @@ public sealed class ChapelAbility : INpcAbility
 
         if (ctx.Coins < (uint)price)
         { await ctx.Say("Come back when you can afford to make the commitment."); return; }
+        if (!ctx.HasRoomFor("engagement_ring"))
+        { await ctx.Say("You have no room to carry the ring. Come back with an emptier pack."); return; }
 
         ctx.SpendGold((uint)price);
         ctx.GiveItem("engagement_ring", 1);

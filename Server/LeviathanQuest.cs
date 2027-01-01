@@ -204,6 +204,7 @@ public sealed class AncientLeviathanAbility : INpcAbility
         }
         if (choice != 1) return;   // closed the box — no talisman, no legend, ask again later
 
+        if (!ctx.HasRoomFor(LeviathanQuest.Talisman)) { await ctx.Say(NpcContext.NoRoomFor("a talisman")); return; }
         ctx.Quest(LeviathanQuest.Key).SetStage(LeviathanQuest.StageAsked);
         ctx.GiveItem(LeviathanQuest.Talisman);
         // RTK's line here is "You must step next to my captured kind. The talisman will then break the

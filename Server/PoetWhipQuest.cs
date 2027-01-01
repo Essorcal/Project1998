@@ -268,10 +268,11 @@ public sealed class PoetWhipQuestAbility : INpcAbility
         if (ctx.NowUnix <= ctx.Quest(PoetWhipQuest.Key).Get(PoetWhipQuest.WaterTimer))
         { await ctx.Say("You must wait 24 hours before I give you another sacred water."); return; }
 
-        ctx.Quest(PoetWhipQuest.Key).Set(PoetWhipQuest.WaterTimer, (int)(ctx.NowUnix + PoetWhipQuest.WaterCooldown));
-
         await ctx.SayItem(PoetWhipQuest.Water,
             "You need to take this sacred water into the realm and drop it next to the ugly green infected creature. The water will destroy it and balance will be restored once again.");
+        // The wait for another starts as this one is handed over, not while he still speaks of it.
+        if (!ctx.HasRoomFor(PoetWhipQuest.Water)) { await ctx.Say(NpcContext.NoRoomFor("the sacred water")); return; }
+        ctx.Quest(PoetWhipQuest.Key).Set(PoetWhipQuest.WaterTimer, (int)(ctx.NowUnix + PoetWhipQuest.WaterCooldown));
         ctx.GiveItem(PoetWhipQuest.Water, 1);
 
         // RTK's flushKills("magic_rabbit"): from here on, only rabbits killed with the water in hand count.
@@ -292,6 +293,7 @@ public sealed class PoetWhipQuestAbility : INpcAbility
             "Please take this whip. It has been imbued with the essence of the sacred water that you used to destroy the evil presence.",
             "May it shield you from evil in your upcoming battles. This is the only one I shall ever give you. Thank you again.");
 
+        if (!ctx.HasRoomFor(PoetWhipQuest.Whip)) { await ctx.Say(NpcContext.NoRoomFor("this whip")); return; }
         ctx.AddLegend($"Destroyed Nagnang Evil ({Character.GameDate})", PoetWhipQuest.LegendDestroyed,
                       PoetWhipQuest.DestroyedIcon, PoetWhipQuest.LegendColor);
         ctx.GiveItem(PoetWhipQuest.Whip, 1);

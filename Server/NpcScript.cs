@@ -184,6 +184,7 @@ public static class NpcScript
             case "bubble":     ctx.Bubble(Str(t, "text"));                       return DynValue.Nil;
             case "notify":     ctx.Notify(Str(t, "text"));                       return DynValue.Nil;
             case "giveItem":   return DynValue.NewBoolean(ctx.GiveItem(Str(t, "key"), Int(t, "n", 1)));
+            case "hasRoomFor": return DynValue.NewBoolean(ctx.HasRoomFor(Str(t, "key")));
             case "takeItem":   return DynValue.NewBoolean(ctx.TakeItem(Str(t, "key"), Int(t, "n", 1)));
             case "hasItem":    return DynValue.NewBoolean(ctx.HasItem(Str(t, "key"), Int(t, "n", 1)));
             case "countItem":  return DynValue.NewNumber(ctx.CountItem(Str(t, "key")));

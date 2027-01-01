@@ -1046,6 +1046,13 @@ public sealed partial class Session : QuestState.ISessionStore
              + _char.Equipment.Where(e => e.ItemId == def.Id && AtFullDura(def, e)).Sum(e => e.Amount);
     }
 
+    /// <summary>Whether <see cref="TakeReady"/> would take its first from the bag, not from what is worn.</summary>
+    internal bool CarriesReady(string itemKey)
+    {
+        var def = Content.ItemByKey(itemKey);
+        return def is not null && _char.Inventory.Any(i => i.ItemId == def.Id && AtFullDura(def, i));
+    }
+
     /// <summary>Consume <paramref name="amount"/> under the armor-quest rule. Bag stacks go first (low slots
     /// first, as <see cref="TakeItem"/> does) and only then worn copies, so the player keeps what they are
     /// wearing whenever the bag alone can pay. Takes nothing and returns false if <see cref="CountReady"/>
@@ -1132,6 +1139,26 @@ public sealed partial class Session : QuestState.ISessionStore
         SaveChar();
         return true;
     }
+
+    /// <summary>Whether <see cref="GiveRewardItem"/> would place ONE <paramref name="itemKey"/>, by
+    /// <see cref="GivePlaced"/>'s own rule: the item's limit first, then a part-full stack, then a free slot. With
+    /// <paramref name="handedIn"/>, the answer once one of that item has been taken, whose slot is free if it was the
+    /// last there. An unknown item is true: it has nothing to make room for.</summary>
+    internal bool HasRoomFor(string itemKey, string? handedIn = null)
+    {
+        var def = Content.ItemByKey(itemKey);
+        if (def is null) return true;
+        if (CarryRoom(def) <= 0) return false;
+        if (def.Stackable && _char.Inventory.Any(i => i.ItemId == def.Id && i.CustomName == "" && i.Amount < def.StackCap)) return true;
+        if (FreeSlot() >= 0) return true;
+        // TakeItem takes from the lowest slot first.
+        var taken = handedIn is null ? null : Content.ItemByKey(handedIn);
+        return taken is not null && _char.Inventory.Where(i => i.ItemId == taken.Id).MinBy(i => i.Slot) is { Amount: <= 1 };
+    }
+
+    /// <summary>Whether the bag holds as many of an item as its limit allows (<see cref="ItemDef.CarryCap"/>), so that no
+    /// free slot would make room for another.</summary>
+    internal bool AtLimitOf(string itemKey) => Content.ItemByKey(itemKey) is { } def && CarryRoom(def) <= 0;
 
     /// <summary>Give one item stamped with THIS character as its owner, whatever its row says — for an NPC that
     /// bonds one particular hand-over of an item that is otherwise loose (Rogue Moon rebonding the White Moon

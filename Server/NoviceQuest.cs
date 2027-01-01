@@ -91,6 +91,7 @@ public static class NoviceQuest
     // stage 0 -> 1: hand over the wooden saber (a gift, not a task) and send them at the rabbits outside.
     private static async Task Intro(NpcContext ctx)
     {
+        if (!ctx.HasRoomFor("wooden_saber")) { await ctx.Say(NpcContext.NoRoomFor("a saber")); return; }
         ctx.GiveItem("wooden_saber", 1);
         ctx.Quest(Key).Set(RabbitSnap, ctx.KillCount("rabbit"));
         ctx.Quest(Key).SetStage(1);
@@ -148,6 +149,7 @@ public static class NoviceQuest
 
         // RTK's own armor stage picks the sex-appropriate item; the garb does the same ("tailored to fit your gender").
         string garb = ctx.Sex == 1 ? "spring_dress" : "spring_garb";
+        if (!ctx.HasRoomFor(garb)) { await ctx.Say(NpcContext.NoRoomFor("armor")); return; }
         ctx.GiveItem(garb, 1);
         ctx.Quest(Key).Set(GaveGarb, 1);
 
