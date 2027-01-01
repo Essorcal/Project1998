@@ -283,7 +283,7 @@ public sealed partial class Session
     /// <para><b>A paired body must not enter the Lua gate.</b> Under contention the gate drops the monitors
     /// this thread holds while it waits — which for a pair is precisely the gap this method exists to close,
     /// and it would reopen it silently. Nothing paired reaches Lua today (the trade finalizer and the
-    /// wedding are both Content lookups, sends and saves); this is the note that keeps it that way.</para>
+    /// wedding are both Content lookups, sends, saves and items laid on the floor); this is the note that keeps it that way.</para>
     /// </summary>
     internal static void WithStatePair(Session a, Session b, Action body)
     {
