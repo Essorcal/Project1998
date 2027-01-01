@@ -280,7 +280,7 @@ public sealed class GiftWaitsForRoomTests
     }
 
     /// <summary><b>A fox with no room to fill asks no riddle.</b> With a full bag he says so: no riddle, so no wrong answer
-    /// either, and no charm. If the bag fills while the riddle is up, a right answer brings the same line and not
+    /// either, and no charm. If the bag fills while the riddle is up, a right answer brings a line of its own and not
     /// "Craftily done!". With a free slot the right answer brings the charm.</summary>
     [Theory]
     [InlineData(0, false)]
@@ -302,11 +302,32 @@ public sealed class GiftWaitsForRoomTests
                     if (fills) FillBag(c);
                     s.Receive(Typed(answer));
                 }
-                if (!charm) Assert.Equal(FoxSpirit.NoRoom, LastText(o));
+                if (!charm) Assert.Equal(riddle ? FoxSpirit.NoRoomAfterAll : FoxSpirit.NoRoom, LastText(o));
                 AnswerToTheEnd(s, o);
             });
             Assert.Equal(charm ? 1 : 0, Count(c, FoxSpirit.Charm));
             Assert.Equal(charm, o.BodiesOf(ServerOp.MiniText).Any(b => Encoding.ASCII.GetString(b).Contains(FoxSpirit.Success)));
+        }
+        finally { _fx.World.LeaveMap(s, s.CharMap); }
+    }
+
+    /// <summary><b>One charm a player.</b> One that comes into the bag while the riddle is up is the only one, as in
+    /// RTK.</summary>
+    [Fact]
+    public void ACharmThatCameDuringTheRiddleIsTheOnlyOne()
+    {
+        var (s, o, c) = _fx.PlayerWith($"Fox{Interlocked.Increment(ref _serial)}", ch => ch.MapXs = ch.MapYs = 30, SessionFixture.FreshMap());
+        try
+        {
+            OnOwnThread(() =>
+            {
+                s.WithState(s.MeetFoxSpirit);
+                string answer = FoxSpirit.Riddles.Single(r => r.Question == LastText(o)).Answer;
+                c.Inventory.Add(new InvItem(0, Item(FoxSpirit.Charm).Id, 1));
+                s.Receive(Typed(answer));
+                AnswerToTheEnd(s, o);
+            });
+            Assert.Equal(1, Count(c, FoxSpirit.Charm));
         }
         finally { _fx.World.LeaveMap(s, s.CharMap); }
     }

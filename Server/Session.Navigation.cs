@@ -547,9 +547,11 @@ public sealed partial class Session
 
             if (given.Trim().ToLowerInvariant() == answer)
             {
-                // The bag is the player's own while the riddle is up, and may have filled.
+                // The bag is the player's own while the riddle is up: a charm may have come into it (RTK looks again here
+                // too, and says nothing), or it may have filled.
+                if (CountItem(FoxSpirit.Charm) > 0) return;
                 if (GiveRewardItem(FoxSpirit.Charm, 1)) Notify(FoxSpirit.Success);
-                else await DlgPush(FoxSpirit.Look, FoxSpirit.Color, new[] { FoxSpirit.NoRoom });
+                else await DlgPush(FoxSpirit.Look, FoxSpirit.Color, new[] { FoxSpirit.NoRoomAfterAll });
                 return;
             }
             Warp(FoxSpirit.FailMap, FoxSpirit.FailX, FoxSpirit.FailY);
