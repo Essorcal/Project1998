@@ -1046,6 +1046,13 @@ public sealed partial class Session : QuestState.ISessionStore
              + _char.Equipment.Where(e => e.ItemId == def.Id && AtFullDura(def, e)).Sum(e => e.Amount);
     }
 
+    /// <summary>Whether <see cref="TakeReady"/> would take its first from the bag, not from what is worn.</summary>
+    internal bool CarriesReady(string itemKey)
+    {
+        var def = Content.ItemByKey(itemKey);
+        return def is not null && _char.Inventory.Any(i => i.ItemId == def.Id && AtFullDura(def, i));
+    }
+
     /// <summary>Consume <paramref name="amount"/> under the armor-quest rule. Bag stacks go first (low slots
     /// first, as <see cref="TakeItem"/> does) and only then worn copies, so the player keeps what they are
     /// wearing whenever the bag alone can pay. Takes nothing and returns false if <see cref="CountReady"/>
@@ -1148,6 +1155,10 @@ public sealed partial class Session : QuestState.ISessionStore
         var taken = handedIn is null ? null : Content.ItemByKey(handedIn);
         return taken is not null && _char.Inventory.Where(i => i.ItemId == taken.Id).MinBy(i => i.Slot) is { Amount: <= 1 };
     }
+
+    /// <summary>Whether the bag holds as many of an item as its limit allows (<see cref="ItemDef.CarryCap"/>), so that no
+    /// free slot would make room for another.</summary>
+    internal bool AtLimitOf(string itemKey) => Content.ItemByKey(itemKey) is { } def && CarryRoom(def) <= 0;
 
     /// <summary>Give one item stamped with THIS character as its owner, whatever its row says — for an NPC that
     /// bonds one particular hand-over of an item that is otherwise loose (Rogue Moon rebonding the White Moon

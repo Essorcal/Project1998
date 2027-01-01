@@ -487,7 +487,12 @@ public static class TutorialQuest
     {
         if (ctx.HasItem("mica", 1))
         {
-            if (!ctx.HasRoomFor("blue_potion", handedIn: "mica")) { await ctx.Say(NpcContext.NoRoomFor("a potion")); return; }
+            if (!ctx.HasRoomFor("blue_potion", handedIn: "mica"))
+            {
+                await ctx.Say(ctx.AtLimitOf("blue_potion") ? "I would give you a potion, but you can carry no more of them. Come back when you have fewer."
+                                                           : NpcContext.NoRoomFor("a potion"));
+                return;
+            }
             ctx.TakeItem("mica", 1);
             ctx.Quest(Key).SetStage(10);
             ctx.GiveItem("blue_potion", 1);

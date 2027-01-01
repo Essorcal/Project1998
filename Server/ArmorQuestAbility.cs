@@ -159,15 +159,7 @@ public sealed class ArmorQuestAbility : INpcAbility, INpcSayHandler
         { await ctx.Say($"Please return when you have your {ctx.ItemName(prevArmor)}."); return; }
 
         // A give that can't fit must not follow a take, or the tribute is gone and the reward never lands.
-        // The old garment (or the axe) frees its own slot only if it was in the bag rather than worn.
-        if (step.IsFinal || step.Rebond is not null)
-        {
-            string incoming = step.Rebond ?? chain.ArmorFor(ctx.Sex);
-            int freed = step.Rebond is not null ? ctx.CountItem(step.Rebond) > 0 ? 1 : 0
-                      : prevArmor is not null && ctx.CountItem(prevArmor) > 0 ? 1 : 0;
-            if (ctx.FreeSlotCount + freed < 1)
-            { await ctx.Say($"Make room in your pack first. I cannot hand you {ctx.ItemName(incoming)} with your hands so full."); return; }
-        }
+        if (!HasRoom(ctx, step, prevArmor)) { await SayNoRoom(ctx, chain, step); return; }
 
         // ---- last chance to back out, then the price is taken ----------------------------------
         if (step.TakesSomething && !await Confirm(ctx, chain, step)) return;
@@ -177,6 +169,7 @@ public sealed class ArmorQuestAbility : INpcAbility, INpcSayHandler
         // anything moved: the alternative is a guildmaster who hands out bonded armor for goods that are no
         // longer there. Cheap, and the only window in the whole flow where the two can disagree.
         if (!StillHolds(ctx, step, offered, prevArmor)) { await ctx.Say(step.Unmet); return; }
+        if (!HasRoom(ctx, step, prevArmor)) { await SayNoRoom(ctx, chain, step); return; }
 
         foreach (var (key, count) in step.Items)
         {
@@ -227,6 +220,18 @@ public sealed class ArmorQuestAbility : INpcAbility, INpcSayHandler
         if (prevArmor is not null && ctx.CountReady(prevArmor) < 1) return false;
         return true;
     }
+
+    /// <summary>Is there a slot for what the step hands over, if it hands over anything? The old garment (or the axe) frees
+    /// its own slot only if the one <see cref="NpcContext.TakeReady"/> takes is in the bag: not if it is worn, and a
+    /// worn-down one in the bag is not taken. Asked again after the confirm dialog, as <see cref="StillHolds"/> is.</summary>
+    private static bool HasRoom(NpcContext ctx, ArmorStep step, string? prevArmor)
+    {
+        if (!step.IsFinal && step.Rebond is null) return true;
+        return ctx.FreeSlotCount > 0 || ((step.Rebond ?? prevArmor) is { } old && ctx.CarriesReady(old));
+    }
+
+    private static Task SayNoRoom(NpcContext ctx, ArmorChain chain, ArmorStep step) =>
+        ctx.Say($"Make room in your pack first. I cannot hand you {ctx.ItemName(step.Rebond ?? chain.ArmorFor(ctx.Sex))} with your hands so full.");
 
     /// <summary>Speak the step's ask. A closing step generates most of its own: the previous tier's garment
     /// (whose name depends on the speaker's sex, so it cannot be a literal) and an itemised price, because

@@ -76,6 +76,92 @@ public sealed class GiftWaitsForRoomTests
         finally { _fx.World.LeaveMap(s, s.CharMap); }
     }
 
+    /// <summary><b>At an item's limit the NPC names that, not the bag.</b> There are free slots, but no more of the item may
+    /// be carried. Nothing changes, and with one fewer the gift comes.</summary>
+    [Theory]
+    [InlineData(Gift.Potion, "blue_potion", 50)]
+    [InlineData(Gift.Minnow, "minnow", 10)]
+    public void AtTheItemsLimitTheNpcSaysSo(Gift gift, string key, int limit)
+    {
+        var (s, o, c) = Player(gift);
+        try
+        {
+            var held = new InvItem(5, Item(key).Id, limit);
+            c.Inventory.Add(held);
+            OnOwnThread(() =>
+            {
+                string before = JsonSerializer.Serialize(c, WithFields);
+                Hold(gift, s, o);
+                Assert.EndsWith("Come back when you have fewer.", LastText(o));
+                Assert.Equal(before, JsonSerializer.Serialize(c, WithFields));
+
+                held.Amount--;
+                for (int i = 0; i < (gift == Gift.Minnow ? 300 : 1) && Count(c, key) < limit; i++) Hold(gift, s, o);
+                Assert.Equal(limit, Count(c, key));
+            });
+        }
+        finally { _fx.World.LeaveMap(s, s.CharMap); }
+    }
+
+    public enum OldArmor { WornAndAScuffedOneCarried, Worn, Carried }
+
+    /// <summary><b>An armor chain's last step asks for a slot unless the old armor it takes leaves one.</b> The bag is full.
+    /// The whole armor that is worn is the one taken, and a scuffed one in the bag stays where it is, so neither makes
+    /// room: nothing is taken and the chain stays open. A whole one in the bag does make room.</summary>
+    [Theory]
+    [InlineData(OldArmor.WornAndAScuffedOneCarried, false)]
+    [InlineData(OldArmor.Worn, false)]
+    [InlineData(OldArmor.Carried, true)]
+    public void TheNewArmorNeedsTheSlotOfTheOldOne(OldArmor old, bool fits)
+    {
+        var (s, o, c) = LastMoonStep(old);
+        try
+        {
+            FillBag(c);
+            OnOwnThread(() =>
+            {
+                string before = Progress(c);
+                TalkOfTheMoon(s);
+                AnswerToTheEnd(s, o);
+                if (fits) return;
+                Assert.StartsWith("Make room in your pack first.", LastText(o));
+                Assert.Equal(before, Progress(c));
+
+                c.Inventory.Remove(c.Inventory.Last(i => i.ItemId == Item(Filler).Id));
+                TalkOfTheMoon(s);
+                AnswerToTheEnd(s, o);
+            });
+            Assert.Equal("It is yours.", LastText(o));
+            Assert.Equal(1, Count(c, "moon_waistcoat"));
+            Assert.Contains(c.Legends, l => l.Name == ArmorQuest.MoonLegend);
+        }
+        finally { _fx.World.LeaveMap(s, s.CharMap); }
+    }
+
+    /// <summary><b>Room is looked for again after the last question.</b> The one free slot is filled while it is open:
+    /// nothing is taken, and the chain stays open.</summary>
+    [Fact]
+    public void ABagFilledDuringTheLastQuestionKeepsTheChainOpen()
+    {
+        var (s, o, c) = LastMoonStep(OldArmor.Worn);
+        try
+        {
+            FillBag(c, free: 1);
+            OnOwnThread(() =>
+            {
+                TalkOfTheMoon(s);
+                while (!LastText(o).StartsWith("You want to wear this armor?", StringComparison.Ordinal)) s.Receive(Next());
+                FillBag(c);
+                string before = Progress(c);
+                s.Receive(MenuPick(1));
+                Assert.StartsWith("Make room in your pack first.", LastText(o));
+                Assert.Equal(before, Progress(c));
+                AnswerToTheEnd(s, o);
+            });
+        }
+        finally { _fx.World.LeaveMap(s, s.CharMap); }
+    }
+
     /// <summary><b>A hand-in whose last one leaves its slot makes the room itself.</b> The bag is full, and the one mica
     /// or Stardrop that is handed in frees the slot the gift takes.</summary>
     [Theory]
@@ -227,6 +313,33 @@ public sealed class GiftWaitsForRoomTests
                 case Gift.GuardSword: Of(QuestState.Registry).Set("newbie_area_quest", 8); break;
             }
         }, SessionFixture.FreshMap());
+
+    /// <summary>A Rogue for whom only the last step of the Moon armor is left.</summary>
+    private (Session S, RecordingOutbound O, Character C) LastMoonStep(OldArmor old) =>
+        _fx.PlayerWith($"Moon{Interlocked.Increment(ref _serial)}", c =>
+        {
+            c.MapXs = c.MapYs = 30;
+            c.Sex = 0;
+            c.ClassName = "Rogue";
+            c.Level = 99;
+            c.Karma = 90;
+            c.Grace = 90;
+            c.Legends.Add(new Legend(0, 0, "Mastered the stars", ArmorQuest.StarLegend));
+            var chain = Moon;
+            QuestState.Over(c, chain.StageKey).SetStage(chain.Steps.Length - 1);
+            var def = Item("star_waistcoat");
+            if (old == OldArmor.Carried) c.Inventory.Add(new InvItem(0, def.Id, 1, def.Durability));
+            else c.Equipment.Add(new InvItem((byte)def.EquipSlot, def.Id, 1, def.Durability));
+            if (old == OldArmor.WornAndAScuffedOneCarried) c.Inventory.Add(new InvItem(0, def.Id, 1, (ushort)(def.Durability - 1)));
+        }, SessionFixture.FreshMap());
+
+    private static ArmorChain Moon => ArmorQuest.Chains[(2, "moon")];
+
+    /// <summary>What the last step takes, gives and closes.</summary>
+    private static string Progress(Character c) => JsonSerializer.Serialize(
+        new { c.Inventory, c.Equipment, c.Coins, c.Might, c.Grace, c.Will, c.Karma, c.Legends, Stage = QuestState.Over(c, Moon.StageKey).Stage }, WithFields);
+
+    private void TalkOfTheMoon(Session s) => s.WithState(() => _ = ArmorQuestAbility.Instance.OnSay(Talk(s, 37), "moon"));
 
     /// <summary>The whole conversation, from the click to its last box.</summary>
     private void Hold(Gift gift, Session s, RecordingOutbound o)
