@@ -203,6 +203,37 @@ public sealed class GoodsStillHeldTests
         finally { _fx.World.LeaveMap(s, s.CharMap); }
     }
 
+    // ---- hand-ins ---------------------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// <b>Chu Rua gives the Sea ring for a ginseng that is still there.</b> With it, the ginseng goes and the ring, the
+    /// experience and the legend come, as before. With the ginseng gone when her last page is answered: "You cannot do
+    /// that.", and none of them.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ChuRuaTradesOnlyAGinsengThatIsStillThere(bool held)
+    {
+        var (s, o, c) = Carrier("young_ginseng");
+        try
+        {
+            uint exp = c.Exp;
+            OnOwnThread(() =>
+            {
+                s.WithState(() => _ = NpcScript.RunAsync(Talk(s, 27), "ChuRuaNpc"));
+                Assert.Equal("Returned safe, I hope.", Dialogs(o)[^1]);
+                if (!held) Leave(s, c, c.Inventory.Single(), 1);
+                for (int i = 0; i < 3; i++) s.Receive(Next());
+            });
+            Assert.Equal((0, held ? 1 : 0), (Count(c, "young_ginseng"), Count(c, "sea_ring")));
+            Assert.Equal(held, c.Exp > exp);
+            Assert.Equal(held, c.Legends.Any(l => l.Name == "aided_chu_rua"));
+            Assert.Equal(!held, MiniTexts(o).Contains(Refusal));
+        }
+        finally { _fx.World.LeaveMap(s, s.CharMap); }
+    }
+
     // ---- harness ----------------------------------------------------------------------------------------------------
 
     private static int Price => Item("acorn").SellPrice;
@@ -216,6 +247,17 @@ public sealed class GoodsStillHeldTests
 
     /// <summary>The bank's fee for <paramref name="n"/> acorns: a tenth of their price, rounded up.</summary>
     private static int Fee(int n) => (int)Math.Ceiling(Price * 0.10 * n);
+
+    /// <summary>A level-99 Poet carrying one <paramref name="item"/> and nothing else. Where they stand does not
+    /// matter to a scripted conversation.</summary>
+    private (Session S, RecordingOutbound O, Character C) Carrier(string item) => Player("Carrier", 2, 18, 6, ch =>
+    {
+        ch.ClassName = "Poet";
+        ch.Level = 99;
+        ch.Inventory.Add(new InvItem(Slot, Item(item).Id, 1));
+    });
+
+    private NpcContext Talk(Session s, int npcId) => new(s, NpcMob(npcId), Content.NpcById(npcId)!);
 
     /// <summary><paramref name="n"/> of a stack are no longer the player's.</summary>
     private static void Leave(Session s, Character c, InvItem goods, int n) => s.WithState(() =>
