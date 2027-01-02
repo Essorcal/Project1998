@@ -61,11 +61,11 @@ local OF_THAT_TYPE = "Another spell of that type is already in effect."
 -- What a hold (arch_debuff) says when its slot is taken. The mage's four Blinds, the four Paralyzes and Static have RTK's
 -- one line each, whatever holds the slot and whoever cast it (the project owner, 2026-12-31, as RTK; under
 -- rtklua/Accepted/Spells/mage/: blind.lua:25-26, :82-83, :139-140, :196-197; paralyze.lua:22-23, :78-79, :134-135,
--- :190-191; static.lua:20-21). Session.BlockedStatusMsg is the engine's copy, for a slot that fills after this look, and
--- holds the NPC Blind's line, which only the engine says.
+-- :190-191; static.lua:20-21). Here is Static's; a Blind's and a Paralyze's are the engine's (Session.BlockedStatusMsg), since
+-- those ask canHold first, which says it. The engine holds the NPC Blind's line too, and a copy of Static's for a slot that
+-- fills after this look.
 local function heldMsg(ctx, cat)
-  if cat == "paras" and ctx.spellKey == "static_mage" then return "A more powerful spell is in effect." end
-  if cat == "paras" or cat == "blinds" then return "You already cast that spell." end
+  if cat == "paras" then return "A more powerful spell is in effect." end
   return blockMsg(cat, ctx:alreadyCast(cat))
 end
 
@@ -256,9 +256,18 @@ local AMP_BY_SPELL = { sleep_mage = 1.5, sweet_musings_mage = 1.5, essence_of_po
 -- @reload, no rebuild. A per-spell `chance` formula in spell_effects.csv always wins over the table.
 local HOLD_CHANCE = { blind = 75, sleep = 80, paralyze = 100, slow = 90 }
 
+-- A Blind and a Paralyze ask what they are aimed at before its slot, as their scripts do (the project owner, 2027-01-01, as
+-- RTK; rtklua/Accepted/Spells/mage/blind.lua and paralyze.lua), so a player always hears "It doesn't work.", whatever
+-- holds their slot. Every other hold asks the slot first: Static's script does (static.lua:20-23), and so do Sleep's and
+-- Doze's.
+local function asksTheTargetFirst(ctx, cat)
+  return cat == "blinds" or (cat == "paras" and ctx.spellKey ~= "static_mage")
+end
+
 function verbs.arch_debuff(ctx, row)
   local kind = ctx.debuffKind
   local d = DEBUFF[kind] or DEBUFF.slow
+  if ctx:dozeAtTheDead() then return false end   -- before the mana, as RTK (Session.LuaDozeAtTheDead)
   if not ctx:enoughMana(ctx.mana) then return false end
 
   -- targetKind (not hasTarget) because Doze can land on a PLAYER: hasTarget resolves MOBS only, so a doze
@@ -268,6 +277,7 @@ function verbs.arch_debuff(ctx, row)
   -- Refuse an occupied slot BEFORE anything is charged, so a re-cast at something already held is a plain
   -- "no" rather than a roll you can lose and pay for. (holdTarget re-checks and is the real authority; this
   -- is the cheap early out.)
+  if asksTheTargetFirst(ctx, d.cat) and not ctx:canHold(d.cat) then return false end
   if ctx:hasStatus(d.cat) then ctx:say(heldMsg(ctx, d.cat)); return false end
 
   -- Then the target itself, before the deflect and the roll below can charge, as curse asks canCurse before its
@@ -500,10 +510,11 @@ end
 -- ANY fury while one is already active — you wait it out, no overwrite to a stronger tier. amount = the tier's xN.
 -- The line is RTK's, for all 24 (the project owner, 2026-12-31, as RTK; rtklua/Accepted/Spells/: warrior/ and rogue/
 -- wolfs_fury.lua and tigers_fury.lua, warrior/dragons_fury.lua, dog/serpents_fury.lua:11-12, dog/spirit_fury.lua:15-16,
--- rogue/baekhos_rage.lua:14-15, Subpaths/Barbarian/barbarian_rage.lua:13-14).
+-- rogue/baekhos_rage.lua:14-15, Subpaths/Barbarian/barbarian_rage.lua:13-14). Each of those scripts asks the mana first, so
+-- a caster short of it reads that line while a fury runs too (the project owner, 2027-01-01, as RTK).
 function verbs.stance_rage(ctx, row)
-  if ctx.rageActive then ctx:say("This spell is already active."); return false end
   if not ctx:enoughMana(ctx.mana) then return false end
+  if ctx.rageActive then ctx:say("This spell is already active."); return false end
   ctx:debitMana(ctx.mana)
   ctx:rage(math.floor(ctx.amount), ctx.durationMs > 0 and ctx.durationMs or 60000)
   ctx:fxSelf()
@@ -998,17 +1009,29 @@ local function curseBlockMsg(category, by)
   return blockMsg(by)
 end
 
+-- What a curse and a Dishearten say at a dead player, after the mana is asked and before anything else is, for free (the
+-- project owner, 2027-01-01, as RTK: mage/vex.lua, pestilence.lua, hindrance.lua and ju_jak_curse.lua, poet/scourge.lua,
+-- NPCs/curse.lua, chill.lua, corrupt.lua, taint.lua and forsake.lua; poet/dishearten.lua). suppress_mage and deteriorate_poet
+-- have no script and take their slot's line. They used to land on a ghost for their whole price. applyCurse asks again
+-- inside the target's own monitor, in the step that writes, so one who dies after the look here is refused too: hence it
+-- takes the mana itself, once the curse is on.
+local function curseDeadMsg(category)
+  return category == "disheartens" and "It doesn't work." or "That is no longer useful."
+end
+
 function verbs.curse(ctx, row)
   local mana = row.mana or 0
   if not ctx:enoughMana(mana) then return false end
+  if ctx:curseTargetIsDead() then ctx:say(curseDeadMsg(row.category)); return false end
   if not ctx:canCurse() then return false end                  -- PvP-legal PC (incl self) or a creature; not an NPC
   local by = blockedBy(function(c) return ctx:hasStatus(c) end, row.category)
   if by then ctx:say(curseBlockMsg(row.category, by)); return false end
   local ch = row.chance or CURSE_CHANCE[row.category] or 100
   if ch < 100 and not ctx:roll(ch) then ctx:debitMana(mana); ctx:say("Something went wrong."); return true end
-  ctx:debitMana(mana)
-  ctx:applyCurse(row.category, row.stat or "", math.floor(tonumber(row.amount) or 0), row.duration or 200000,
-                 CURSE_BEAT_ANIM[ctx.spellKey] or 0, CURSE_BEAT_MS)
+  if not ctx:applyCurse(row.category, row.stat or "", math.floor(tonumber(row.amount) or 0), row.duration or 200000,
+                        CURSE_BEAT_ANIM[ctx.spellKey] or 0, CURSE_BEAT_MS, mana) then
+    ctx:say(curseDeadMsg(row.category)); return false
+  end
   return true
 end
 

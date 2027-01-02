@@ -554,7 +554,7 @@ public sealed class RefusalLineTests
     /// <summary>Each of the ten on a creature, over every spell of its slot, itself included, and over a holder that is no
     /// spell of theirs: its one line, for free, and the creature as it was. By the real cast, and by the engine's own refusals,
     /// <c>ctx.canHold</c> and <c>ctx.holdTarget</c>, which a slot that fills after the verb's look meets. Red with the two lines
-    /// of before in the verb (<c>heldMsg</c>); red with them in the engine (<c>Session.BlockedStatusMsg</c>).</summary>
+    /// of before in the engine (<c>Session.BlockedStatusMsg</c>), and for Static's cast in the verb (<c>heldMsg</c>).</summary>
     [Theory]
     [MemberData(nameof(TheHolds))]
     public void EveryBlindParalyzeAndStaticIsRefusedInOneLineByBothRoutes(string key)
@@ -582,9 +582,11 @@ public sealed class RefusalLineTests
             });
     }
 
-    /// <summary>On a player whose slot is taken (a Flash trap's blind, a Human Barrier's hold) the mage's nine say their line, as they
-    /// said one of the two before; the NPC Blind asks what it may hold first, and says "It doesn't work.", as on any player.
-    /// Red with the two lines of before in the verb.</summary>
+    /// <summary>On a player whose slot is taken (a Flash trap's blind, a Human Barrier's hold) a Blind and a Paralyze say "It
+    /// doesn't work.", as on any player, the slot unasked (the project owner, 2027-01-01, as RTK: <c>mage/blind.lua:20-27</c>,
+    /// <c>mage/paralyze.lua:17-25</c> and their kin), and so does the NPC Blind. Static's script asks the slot first
+    /// (<c>mage/static.lua:20-23</c>), so it says its slot's line. Red for the eight with the slot
+    /// asked first, as it was; red for Static with the target asked first of every hold.</summary>
     [Theory]
     [MemberData(nameof(TheHolds))]
     public void OnAPlayerWhoseSlotIsTakenTheSame(string key) => Scene(key, true, (caster, target) =>
@@ -592,8 +594,20 @@ public sealed class RefusalLineTests
         target.Pc!.ReceiveCurse("", 0, TenMinutes, "something_else", "Something else", Holds[key].Slot);
         string held = target.State();
         var cast = Cast(caster, target.Id);
-        Assert.Equal((key == "blind" ? "It doesn't work." : Holds[key].Line, 0, held),
+        Assert.Equal((key == "static_mage" ? StaticLine : "It doesn't work.", 0, held),
                      (string.Join(" | ", cast.Lines), cast.Spent, target.State()));
+    });
+
+    /// <summary>A caster who can pay for none of it hears about the mana before the slot and the target, as they did: every one
+    /// of the ten at a player with the slot taken. (A guard on the order the two above do not reach.)</summary>
+    [Theory]
+    [MemberData(nameof(TheHolds))]
+    public void AHoldsManaStillComesFirst(string key) => Scene(key, true, (caster, target) =>
+    {
+        target.Pc!.ReceiveCurse("", 0, TenMinutes, "something_else", "Something else", Holds[key].Slot);
+        caster.C.Mp = 4;
+        var cast = Cast(caster, target.Id);
+        Assert.Equal(("You do not have enough mana.", 0), (string.Join(" | ", cast.Lines), cast.Spent));
     });
 
     /// <summary>The 24 single-tier furies, each while a fury runs: itself, one of another tier, one that is not in the 24 (Golden
@@ -623,6 +637,32 @@ public sealed class RefusalLineTests
                 var cast = Cast(caster, 0, holder == key ? 0 : 1);
                 Assert.True(string.Join(" | ", cast.Lines) == FuryLine && cast.Spent == 0 && SpellCastSupport.Rage(caster.Item1).Amount == rage,
                             $"{key} under {holder}: [{string.Join(" | ", cast.Lines)}], spent {cast.Spent}");
+            }
+            finally { _fx.World.LeaveMap(caster.Item1, Arena); }
+        }
+    }
+
+    /// <summary>Each of the 24, short of its own mana while a fury runs: the mana is what the caster hears of, as with none running
+    /// (the project owner, 2027-01-01, as RTK: every script above asks <c>player.magic</c> before <c>lesserFuries</c>), for free, and
+    /// the running fury stays. With the mana it is the line above, so the two refusals are told apart. Red with the running
+    /// fury asked first, as it was.</summary>
+    [Fact]
+    public void AFuryShortOfManaSaysSoWhileOneRuns()
+    {
+        foreach (string key in Content.Spells.Where(s => Content.RageAmountFor(s) is not null).Select(s => s.Key))
+        {
+            var caster = Player("PoorFury", X, Y, key);
+            try
+            {
+                Cast(caster, 0);
+                int rage = SpellCastSupport.Rage(caster.Item1).Amount;
+                Assert.True(rage > 1, $"{key} armed nothing");
+                SpellCastSupport.ClearAether(caster.Item1, key);
+                caster.Item3.Mp = 4;
+                var cast = Cast(caster, 0);
+                Assert.True(string.Join(" | ", cast.Lines) == "You do not have enough mana." && cast.Spent == 0
+                            && SpellCastSupport.Rage(caster.Item1).Amount == rage,
+                            $"{key}: [{string.Join(" | ", cast.Lines)}], spent {cast.Spent}");
             }
             finally { _fx.World.LeaveMap(caster.Item1, Arena); }
         }

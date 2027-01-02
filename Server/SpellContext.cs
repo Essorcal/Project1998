@@ -303,11 +303,17 @@ public sealed class SpellContext
 
     /// <summary>May <see cref="holdTarget"/> land on what this cast resolves to? Its own refusals, asked without
     /// holding anything: a player for anything but the Doze family ("It doesn't work."), a player off a PvP map
-    /// ("You can't attack that target."), an NPC ("It doesn't work."), nothing at all (silent), and an occupied
+    /// ("You can't attack that target."), a dead one (<see cref="dozeAtTheDead"/>), an NPC ("It doesn't work."), nothing at
+    /// all (silent), and an occupied
     /// <paramref name="category"/> slot. Each says its line and spends nothing. Ask it before anything that can
     /// charge — the deflect, the take-hold roll — as <c>curse</c> asks <see cref="canCurse"/> before its roll.
     /// Reads this cast's one target (<see cref="StatusTarget"/>).</summary>
     public bool canHold(string category) => _s.LuaCanHoldTarget(category, _sp, StatusTarget);
+
+    /// <summary>Is this a Doze (or one of its three versions) at a dead player? If so its line has been said and nothing spent:
+    /// stop. Ask it before the mana, as RTK does. <see cref="canHold"/> and <see cref="holdTarget"/> ask it again. Reads this
+    /// cast's one target (<see cref="StatusTarget"/>).</summary>
+    public bool dozeAtTheDead() => _s.LuaDozeAtTheDead(_sp, StatusTarget);
 
     /// <summary>Arm the sleep-family damage amplifier on whatever this cast just held: the NEXT attack on
     /// them is multiplied by <paramref name="mult"/> (Doze 1.3x, Sleep 1.5x per NexusAtlas), then it's
@@ -451,13 +457,20 @@ public sealed class SpellContext
     /// spell of this type…" for any other. The curse verb does not ask, and a Sleep's, a Doze's, a Blind's, a Paralyze's
     /// or a Static's line does not turn on it: theirs are the same either way.</summary>
     public bool alreadyCast(string category) => _s.LuaAlreadyCastOnTarget(category, _sp, StatusTarget);
+    /// <summary>Is the resolved curse target a dead player? A creature is not. <see cref="applyCurse"/> asks again when it
+    /// writes.</summary>
+    public bool curseTargetIsDead()     => StatusTarget.Pc is { IsDead: true };
     /// <summary>Apply a categorized status to the resolved curse target: <paramref name="category"/> occupies the
     /// exclusivity slot; <paramref name="stat"/>/<paramref name="amount"/> is the effect (e.g. armor -5 → take more
     /// damage). Plays fx + the target's flavor line. On a creature, <paramref name="beatAnim"/> is redrawn over it every
     /// <paramref name="beatMs"/> while the curse holds (the script's while_cast; 0 draws none). A player's
-    /// repeat is not asked for here: it follows the curse's key (<see cref="Session.TickCurseGraphic"/>).</summary>
-    public void applyCurse(string category, string stat, double amount, double durMs, double beatAnim = 0, double beatMs = 0) =>
-        _s.LuaApplyCurse(category, stat, (int)System.Math.Round(amount), (int)durMs, _sp, StatusTarget, (int)beatAnim, (int)beatMs);
+    /// repeat is not asked for here: it follows the curse's key (<see cref="Session.TickCurseGraphic"/>). It takes
+    /// <paramref name="mana"/> from the caster itself, once the curse is written. False, with nothing done, taken or said, only
+    /// for a player who has died since <see cref="curseTargetIsDead"/> was asked.</summary>
+    public bool applyCurse(string category, string stat, double amount, double durMs, double beatAnim = 0, double beatMs = 0,
+                           double mana = 0) =>
+        _s.LuaApplyCurse(category, stat, (int)System.Math.Round(amount), (int)durMs, _sp, StatusTarget, (int)beatAnim, (int)beatMs,
+                         (int)mana);
     /// <summary>Remove every active status of <paramref name="category"/> from the caster (RTK cure-by-category).</summary>
     public void cureCategory(string category) => _s.LuaCureCategory(category);
 
