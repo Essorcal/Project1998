@@ -170,6 +170,7 @@ public sealed class Mob
     // standing there — leaves this false, and that distinction is what World.Tick keys the expiry on:
     // RTK's cotw pet vanishes when its spawnTime passes, but endear's `uncast` only does
     // `mob.owner = 0; mob.target = 0` — the creature stays in the world and turns on you again.
+    // It also decides what a kill is worth: a conjured creature is worth nothing however it dies (Session.AwardKill).
     public bool Summoned { get; internal set; }
 
     // True for a creature the WORLD placed — a static spawn point, a trap-ambush point, or a batch spawn

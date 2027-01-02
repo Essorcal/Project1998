@@ -228,23 +228,9 @@ public sealed partial class Session
                 Log.Info($"   -> hit world mob {wmob.Id} '{wmob.Name}' for {raw:0.###} before its floor{(rear ? " (from behind x2)" : "")}{(crit ? " (CRIT)" : "")} -> {wmob.Hp}/{wmob.MaxHp}");
                 if (died)
                 {
-                    // A CONJURED creature (Mob.Summoned — a CotW pet, a Giasomo bird) pays NOTHING when it
-                    // dies: no exp, no quest tally. It was made out of mana seconds ago, and now that its
-                    // owner can hit it, paying out would be a summon-and-kill exp loop. An ENDEARED creature
-                    // is a real world mob that was always standing there, so it pays normally — charming it
-                    // first can't be worth more than walking up and killing it.
-                    if (wmob.Summoned)
-                    {
-                        SendMessage($"You defeated {wmob.Name}.");
-                        Log.Info($"   -> summoned mob {wmob.Id} '{wmob.Name}' destroyed (conjured — no exp)");
-                    }
-                    else
-                    {
-                        uint reward = (uint)(wmob.Exp > 0 ? wmob.Exp : wmob.MaxHp);   // real mob Exp; fallback to HP
-                        AwardKillExp(reward, _char.Map, wmob.X, wmob.Y, wmob.Key);                   // exp AND quest credit: killer + any group member in range
-                        SendMessage($"You defeated {wmob.Name}. (+{reward} exp)");
-                        Log.Info($"   -> world mob {wmob.Id} '{wmob.Name}' defeated (+{reward} exp)");
-                    }
+                    uint reward = AwardKill(_char.Map, wmob);   // exp AND quest credit: killer + any group member in range
+                    SendMessage(KillLine(wmob, reward));
+                    if (reward > 0) Log.Info($"   -> world mob {wmob.Id} '{wmob.Name}' defeated (+{reward} exp)");
                 }
             }
             return;
@@ -464,9 +450,8 @@ public sealed partial class Session
                     Log.Info($"   -> weapon proc: shot gun hits mob {mob.Id} '{mob.Name}' at range {i} for {dam} raw (ac {mob.Ac})");
                     if (died)
                     {
-                        uint reward = (uint)(mob.Exp > 0 ? mob.Exp : mob.MaxHp);
-                        AwardKillExp(reward, _char.Map, mob.X, mob.Y, mob.Key);
-                        SendMessage($"You defeated {mob.Name}. (+{reward} exp)");
+                        uint reward = AwardKill(_char.Map, mob);
+                        SendMessage(KillLine(mob, reward));
                     }
                 }
                 return;

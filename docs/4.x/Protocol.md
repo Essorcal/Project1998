@@ -4283,9 +4283,9 @@ lives in `Server/Combat.cs` so both attack directions use one verified implement
     is the whole gate, so pets still ignore each other, and other poets' pets, until someone starts
     something. The creature being beaten on does NOT retaliate, which is the pre-existing "a pet does not
     fight back when something hits IT and only it" rule, unchanged. And a **conjured** victim (`Mob.Summoned`
-    — a CotW pet, a Giasomo bird) pays **no exp and no quest tally** on death, in both `ResolveSwing` and
-    `World.ApplyMobOnMobHit`, or summon-and-kill would be an exp loop. An *endeared* creature is a real world
-    mob that was always standing there, so it still pays normally. The 29th
+    — a CotW pet, a Giasomo bird) pays **no exp and no quest tally** however it dies: every kill is paid by
+    one rule, `Session.AwardKill`. An *endeared* creature is a real world
+    mob that was always standing there, so it pays normally. The 29th
     id, `cotw_giasomo_bird_poet`, asks for mob **807**, which exists nowhere — RTK's own SQL and our
     `mobs.csv` both put `giasomo_bird` at **600** and every other cotw id matches the SQL exactly, so it is an
     isolated typo (RTK's Lua flags itself: "I know this doesn't belong here, but the COTW structure is so

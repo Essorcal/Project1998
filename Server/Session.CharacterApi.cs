@@ -537,6 +537,40 @@ public sealed partial class Session : QuestState.ISessionStore
     private static double ShareFor(int members) =>
         GroupExpShare[Math.Clamp(members, 1, GroupExpShare.Length - 1)];
 
+    /// <summary>THE ONE RULE for what a creature's death is worth, and whether it counts as a kill: every path that
+    /// kills a world creature (a swing, a weapon's proc, each spell, a trap, a pet) ends here, on the session of the
+    /// player the kill belongs to.
+    /// <list type="bullet">
+    /// <item>A CONJURED creature (<see cref="Mob.Summoned"/>: a poet's pet, a Giasomo bird, a troop, a scripted ambush)
+    /// is worth nothing however it dies: no experience and no quest credit, to the killer or to their group. It was
+    /// made out of nothing. RTK pays none for a pet (<c>rtklua/Accepted/Scripts/exp.lua</c>) and gives a lone killer no
+    /// kill credit for it (<c>rtk/src/map/clif.c:2470</c>).</item>
+    /// <item>Every other creature is worth its experience, or its vita when its row has none. An ENDEARED one (owned,
+    /// not <see cref="Mob.Summoned"/>) is a real creature that was always standing there, so it pays like any
+    /// other.</item>
+    /// </list>
+    /// <para>A new way to kill a creature calls this and nothing beneath it. <c>KillRewardTests</c> fails on a second copy
+    /// of the worth, and on a kill paid past this method.</para>
+    /// <para>Returns what the kill was worth before the group's split and any bonus, for the killer's line (<see cref="KillLine"/>);
+    /// 0 when it was worth nothing. Takes the locks <see cref="AwardKillExp"/> takes, so the same rule holds: any thread,
+    /// any or no session monitor, never <c>World._lock</c>.</para></summary>
+    internal uint AwardKill(ushort map, Mob mob)
+    {
+        if (mob.Summoned)
+        {
+            Log.Info($"   -> conjured mob {mob.Id} '{mob.Name}' destroyed (no exp)");
+            return 0;
+        }
+        uint worth = (uint)(mob.Exp > 0 ? mob.Exp : mob.MaxHp);
+        AwardKillExp(worth, map, mob.X, mob.Y, mob.Key);
+        return worth;
+    }
+
+    /// <summary>The line a weapon's kill shows its wielder: the creature, and what it was worth when it was worth
+    /// anything.</summary>
+    private static string KillLine(Mob mob, uint worth) =>
+        worth > 0 ? $"You defeated {mob.Name}. (+{worth} exp)" : $"You defeated {mob.Name}.";
+
     /// <summary>Award a kill's experience to the killer AND to every eligible group member, RTK-style
     /// (<c>Scripts/exp.lua onGetExp</c>). Eligible = in the same group, ALIVE, on the mob's map, and within
     /// 12 tiles of the CORPSE on both axes (RTK <c>distanceSquare(member, mob, 12)</c> — a square, not a
@@ -556,6 +590,9 @@ public sealed partial class Session : QuestState.ISessionStore
     /// <see cref="TallyKill"/> used to be called by hand at three of the twelve kill sites, so a mob killed by
     /// a SPELL or by a summoned pet counted toward no quest at all. Routing it through here means every path
     /// that pays for a kill also records it, once, for the same set of people.</para>
+    /// <para>The split and the payout only. What a creature is worth, and whether its death counts, is
+    /// <see cref="AwardKill"/>'s to say: a kill calls that. The one other caller is a GM's <c>@exp &lt;n&gt; kill</c>,
+    /// which has no creature.</para>
     /// <para><b>SAFE TO CALL FROM ANY THREAD, HOLDING ANY OR NO SESSION MONITOR</b> (but never
     /// <c>World._lock</c>): the whole body runs inside <see cref="WithState(Action)"/>, and each member's
     /// tally and payout inside that member's own. See the comment on the wrapper.</para>
@@ -565,15 +602,14 @@ public sealed partial class Session : QuestState.ISessionStore
     {
         static long Eff(Session s) => s.CharLevel + s.CharMark * 10L;
 
-        // THE KILLER'S OWN MONITOR IS TAKEN HERE, not left to the caller. Of the eleven callers, nine run on
-        // the killer's own handler thread and already hold it — ResolveSwing (Session.Combat.cs:234),
-        // ProcShotgun (:410) and the seven Lua verb callbacks in Session.Spells.cs (735, 780, 856, 937, 2568,
-        // 2633, 3062) — so this is the re-entrant short-circuit for them and costs nothing. The other two run
-        // on the WORLD tick thread holding no session monitor at all: ApplyTrapDamage (World.cs:1067, a
-        // player-set trap carrying its caster's OwnerId) and ApplyMobOnMobHit (:1104, a pet), both drained by
-        // FlushTick. For those the wrapper is the only thing that puts the killer's own writes — the solo
-        // early-out's AwardExp -> SaveChar below, and the tally — under a monitor. None of the eleven holds
-        // World._lock at the call, so taking a session monitor here cannot invert the world/session order.
+        // THE KILLER'S OWN MONITOR IS TAKEN HERE, not left to the caller. Most kills reach AwardKill on the killer's
+        // own handler thread, which already holds it (the swing, the shot gun's proc, the spell verbs), so this is the
+        // re-entrant short-circuit for them and costs nothing. The other two come from the WORLD tick thread holding no
+        // session monitor at all: World.ShowTrapHit (a player-set trap carrying its caster's OwnerId) and
+        // World.ApplyMobOnMobHit (a pet), both drained by FlushTick. For those the wrapper is the only thing that puts
+        // the killer's own writes — the solo early-out's AwardExp -> SaveChar below, and the tally — under a monitor.
+        // None of them holds World._lock at the call, so taking a session monitor here cannot invert the world/session
+        // order.
         WithState(() =>
         {
             // Who this kill counts for: the killer always, plus every group member alive, on the mob's map and
