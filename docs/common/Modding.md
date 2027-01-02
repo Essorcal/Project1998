@@ -21,9 +21,13 @@ no server restart**. This document is the map of what lives where and how to cha
 
 Everything below is Tier 1 unless noted.
 
+**This guide does not name every table.** The full list is the generated table in
+[`game-data/README.md`](../../game-data/README.md#files): each CSV the server loads, in load order, with its row
+count. A test keeps it in step with the loader. The few CSVs that are not loaded are named just above it.
+
 ## Hot reload
 
-`@reload` (GM command) re-reads **every** `game-data` file — all CSVs and the three Lua scripts — and
+`@reload` (GM command) re-reads **every** `game-data` file — all CSVs and Lua scripts — and
 rebuilds the world population (added/removed/repositioned spawns and NPCs take effect immediately). A load
 error keeps the previous content and reports the error, so a typo can't take the server down. There are no
 compile-time content tables left that would need a restart.
