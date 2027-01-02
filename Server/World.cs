@@ -1697,8 +1697,7 @@ public sealed partial class World
         {
             uint mobId = mob.Id;
             _ = Task.Run(async () => { try { await Task.Delay(600); Broadcast(mapId, p => p.DespawnEntity(mobId)); } catch (Exception e) { Log.Error($"delayed despawn of mob {mobId} threw", e); } });
-            uint reward = (uint)(mob.Exp > 0 ? mob.Exp : mob.MaxHp);
-            Online.ById(ownerId)?.AwardKillExp(reward, mapId, mob.X, mob.Y, mob.Key);
+            Online.ById(ownerId)?.AwardKill(mapId, mob);
         }
     }
 
@@ -1730,14 +1729,7 @@ public sealed partial class World
             _ = Task.Run(async () => { try { await Task.Delay(600); Broadcast(mapId, p => p.DespawnEntity(victimId)); } catch (Exception e) { Log.Error($"delayed despawn of mob {victimId} threw", e); } });
             // The owner gets the kill: RTK credits a mob's damage to map_id2sd(mob->owner) the same way
             // (clif.c's `tmob->owner < MOB_START_NUM` lookup), so a pet kill counts as yours.
-            // …but NOT for a conjured victim. Now that a poet's pets will turn on a sibling he has attacked,
-            // paying exp here would be the same summon-and-kill loop Session.ResolveSwing refuses, just
-            // routed through a second pet. Same rule, same reason.
-            if (!victim.Summoned)
-            {
-                uint reward = (uint)(victim.Exp > 0 ? victim.Exp : victim.MaxHp);
-                Online.ById(attacker.OwnerId)?.AwardKillExp(reward, mapId, victim.X, victim.Y, victim.Key);
-            }
+            Online.ById(attacker.OwnerId)?.AwardKill(mapId, victim);
             return;
         }
         lock (_lock) if (victim.Alive && victim.TargetId == 0) victim.TargetMobId = attacker.Id;

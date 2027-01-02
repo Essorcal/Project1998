@@ -1310,6 +1310,8 @@ public class ContentSmokeTests
             foreach (var (item, _) in node.Yield.Concat(node.Bonus))
                 Assert.True(Content.ItemByKey(item) is not null, $"{key} yields unknown item '{item}'");
             Assert.NotEmpty(node.Yield);
+            if (node.NeedsRoomFor.Length > 0)
+                Assert.True(Content.ItemByKey(node.NeedsRoomFor) is not null, $"{key} needs room for unknown item '{node.NeedsRoomFor}'");
         }
 
         // The wheat field is the one node type actually placed in our world; if these rows ever vanish from

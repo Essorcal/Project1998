@@ -11,8 +11,8 @@ community server's source, and twenty years of fan archives. The real 4.95 clien
 the world, and plays.
 
 ```
-        1,840 maps          716 creatures        2,545 items
-          927 spells        368 NPCs           4,621 warps
+        2,000+ maps         700+ creatures      2,500+ items
+          800+ spells       300+ NPCs           4,300+ warps
 ```
 
 ---
@@ -30,7 +30,7 @@ Currently running on a live host. `master` is the deployed branch.
 | **Primary target** | 4.95 client (2001) — full support |
 | **Secondary** | 5.33 client (2003) — logs in, enters the world, renders terrain. Parked; see [`docs/5.x/README.md`](docs/5.x/README.md) |
 | **Era** | The world is pretending it is **2001-07-09**. Content is date-gated — see [`docs/common/Era-Gating.md`](docs/common/Era-Gating.md) |
-| **Scale** | ~35,000 lines of C#, 66 content CSVs, 4 Lua scripts, 183 tests |
+| **Content** | CSV tables, Lua scripts and terrain files in `game-data/`. Every table the server loads is listed, with its row count, in [`game-data/README.md`](game-data/README.md#files) |
 | **Licence** | **None yet** — see [below](#licence) |
 
 ---
@@ -171,10 +171,10 @@ LoginServer/     the login process -- accounts, auth, handoff
 Shared/          what both must agree on -- db, opcodes, tokens, paths
 Protocol.Tk495/  the wire adapter -- cipher + framing for the 2001 clients
 Tools/           the client-redirect patcher
-Tests/           183 guards on the failures that are SILENT
-game-data/       all game content: 66 CSVs, 4 Lua scripts, 1,840 .map files
+Tests/           guards on the failures that are SILENT
+game-data/       all game content: CSVs, Lua scripts, .map terrain files
 docs/            everything we know -- see docs/README.md
-re/              the reverse-engineering workbench (~155 Python scripts)
+re/              the reverse-engineering workbench (Python scripts)
 ```
 
 **Two processes, not one.** Login is the internet-facing front door; the game process holds the world.
@@ -228,12 +228,12 @@ mining any of them. Two that catch everyone:
 
 ## Reverse engineering
 
-`re/` holds ~155 Python scripts: static disassembly, live Frida instrumentation, PAK extraction, sprite
+`re/` holds the Python scripts: static disassembly, live Frida instrumentation, PAK extraction, sprite
 matching, and client patchers. The 4.95 binary is PE32 x86, **ImageBase `0x400000`, no ASLR**, so every
 address in the docs is directly usable with no rebasing.
 
 [`docs/research/Toolkit.md`](docs/research/Toolkit.md) is the guide.
-[`docs/4.x/Protocol.md`](docs/4.x/Protocol.md) is the 5,400-line result — a self-contained reference
+[`docs/4.x/Protocol.md`](docs/4.x/Protocol.md) is the result — a self-contained reference
 complete enough to implement a 4.95 server from scratch.
 
 ---

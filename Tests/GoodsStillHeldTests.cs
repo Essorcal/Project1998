@@ -1,9 +1,9 @@
-using System.Runtime.ExceptionServices;
 using System.Text;
 using Server;
 using Shared;
 using Tests.Support;
 using Xunit;
+using static Tests.Support.DialogSupport;
 
 namespace Tests;
 
@@ -22,7 +22,6 @@ public sealed class GoodsStillHeldTests
     private const string Refusal = "You cannot do that.";
     private const int Held = 10;
     private const byte Slot = 3;            // zero-based; the wire's is one more
-    private static readonly TimeSpan Bound = TimeSpan.FromSeconds(30);
     private static int _serial;
 
     private readonly SessionFixture _fx;
@@ -378,43 +377,10 @@ public sealed class GoodsStillHeldTests
         return mob!;
     }
 
-    private static void OnOwnThread(Action body)
-    {
-        Exception? fault = null;
-        var t = new Thread(() => fault = Record.Exception(body)) { IsBackground = true };
-        t.Start();
-        Assert.True(t.Join(Bound), "the fact's thread never finished");
-        if (fault is not null) ExceptionDispatchInfo.Capture(fault).Throw();
-    }
-
     private static List<string> MiniTexts(RecordingOutbound o) => SpellCastSupport.MiniTexts(o);
 
-    /// <summary>The message or prompt of every NPC box the player was sent (<c>0x30</c>), in order: u16BE length at
-    /// [21], ASCII from [23], for a box with a sprite or item head (<c>Session.WriteHead</c>).</summary>
-    private static List<string> Dialogs(RecordingOutbound o) =>
-        o.BodiesOf(ServerOp.NpcDialog)
-         .Select(b => Encoding.ASCII.GetString(b, 23, Math.Min((b[21] << 8) | b[22], b.Length - 23)))
-         .ToList();
-
-    /// <summary>The text box's next arrow (<c>0x3A</c>): kind 1, step 2 at [8].</summary>
-    private static byte[] Next()
-    {
-        var body = new byte[10];
-        body[0] = 0x01;
-        body[8] = 0x02;
-        return SessionFixture.Frame(ClientOp.NpcDialog, body);
-    }
-
-    /// <summary>A menu pick (<c>0x3A</c>): kind 2, step 2, then 01 and the 1-based row at [10].</summary>
-    private static byte[] MenuPick(byte row)
-    {
-        var body = new byte[12];
-        body[0] = 0x02;
-        body[8] = 0x02;
-        body[9] = 0x01;
-        body[10] = row;
-        return SessionFixture.Frame(ClientOp.NpcDialog, body);
-    }
+    /// <summary>The message or prompt of every NPC box the player was sent, in order.</summary>
+    private static List<string> Dialogs(RecordingOutbound o) => Boxes(o).Select(b => b.Text).ToList();
 
     /// <summary>A pick in a list drawn from the player's own bag (<c>0x39</c>): the sell tag at [0], the 1-based slot at
     /// [7].</summary>

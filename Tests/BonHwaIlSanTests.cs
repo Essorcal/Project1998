@@ -4,6 +4,7 @@ using Server;
 using Shared;
 using Tests.Support;
 using Xunit;
+using static Tests.Support.DialogSupport;
 
 namespace Tests;
 
@@ -57,11 +58,11 @@ public sealed class BonHwaIlSanTests
         var (s, o, _) = Player($"IlSanMenu{vita}m{mark}", c => { c.MaxHp = vita; c.MaxMp = mana; c.Mark = (byte)mark; });
 
         List<string> labels = new();
-        Drive(() =>
+        OnOwnThread(() =>
         {
             Click(s);
             labels = LastMenu(o, Greeting);
-            s.Receive(MenuFrame(0));
+            s.Receive(MenuPick(0));
         });
 
         var expected = offered
@@ -78,12 +79,12 @@ public sealed class BonHwaIlSanTests
         var (s, o, _) = Player("IlSanTrialList", c => c.Legends.Add(new Legend(3, 15, "Passed First Trial of Knowledge (x)", Knowledge)));
 
         List<string> trials = new();
-        Drive(() =>
+        OnOwnThread(() =>
         {
             Click(s);
             PickIlSan(s, o);
             trials = LastMenu(o, TrialPrompt);
-            s.Receive(MenuFrame(0));
+            s.Receive(MenuPick(0));
         });
 
         Assert.Equal(new List<string> { "First Trial of Strength", "First Trial of Wealth" }, trials);
@@ -98,16 +99,16 @@ public sealed class BonHwaIlSanTests
     {
         var (s, o, c) = Player("IlSanKnowPass", c => c.Exp = 1_300_000_000);
 
-        Drive(() =>
+        OnOwnThread(() =>
         {
             Click(s);
             PickIlSan(s, o);
             PickTrial(s, o, "First Trial of Knowledge");
             Assert.Equal(new List<string> { "Yes", "No" },
                 LastMenu(o, "To complete this trial, you must sacrifice to me 1,200,000,000 (1.2 Billion) experience. Do you wish to do so?"));
-            s.Receive(MenuFrame(1));
+            s.Receive(MenuPick(1));
             Assert.Equal(1, Shown(o, "Congratulations! You have completed the First Trial of Knowledge."));
-            s.Receive(NextFrame());
+            s.Receive(Next());
         });
 
         Assert.Equal(100_000_000u, c.Exp);
@@ -124,14 +125,14 @@ public sealed class BonHwaIlSanTests
     {
         var (s, o, c) = Player($"IlSanKnowRefuse{answer}", c => c.Exp = 1_199_999_999);
 
-        Drive(() =>
+        OnOwnThread(() =>
         {
             Click(s);
             PickIlSan(s, o);
             PickTrial(s, o, "First Trial of Knowledge");
-            s.Receive(MenuFrame(answer));
+            s.Receive(MenuPick(answer));
             Assert.Equal(1, Shown(o, line));
-            s.Receive(NextFrame());
+            s.Receive(Next());
         });
 
         Assert.Equal(1_199_999_999u, c.Exp);
@@ -150,16 +151,16 @@ public sealed class BonHwaIlSanTests
     {
         var (s, o, c) = Player($"IlSanStrength{kills}", c => { if (kills > 0) c.Kills["spirit_rat"] = kills; });
 
-        Drive(() =>
+        OnOwnThread(() =>
         {
             Click(s);
             PickIlSan(s, o);
             PickTrial(s, o, "First Trial of Strength");
             Assert.Equal(1, Shown(o, "For this trial, I will need you to kill the pesky Spirit Rat who lurks in the Rat Cave. Return to me when you have done so."));
-            s.Receive(NextFrame());
+            s.Receive(Next());
             Assert.Equal(passes ? 1 : 0, Shown(o, "Congratulations! You have completed the First Trial of Strength."));
             Assert.Equal(passes ? 0 : 1, Shown(o, "You still need to slay the Spirit Rat."));
-            s.Receive(NextFrame());
+            s.Receive(Next());
         });
 
         if (passes) AssertLegend(c, Strength, 1, $"Passed First Trial of Strength ({Character.GameDate})");
@@ -177,14 +178,14 @@ public sealed class BonHwaIlSanTests
         var (s, o, c) = Player("IlSanWealthPass", c => c.Coins = 700_000);
         GiveAmbers(s, 6);
 
-        Drive(() =>
+        OnOwnThread(() =>
         {
             Click(s);
             PickIlSan(s, o);
             PickTrial(s, o, "First Trial of Wealth");
             Assert.Equal(new List<string> { "Yes", "No" },
                 LastMenu(o, "To complete this trial, you must sacrifice to me 600,000 coins and 5 Well Crafted White ambers. Do you wish to do so?"));
-            s.Receive(MenuFrame(1));
+            s.Receive(MenuPick(1));
         });
 
         Assert.Equal(100_000u, c.Coins);
@@ -205,14 +206,14 @@ public sealed class BonHwaIlSanTests
         var (s, o, c) = Player($"IlSanWealthRefuse{coins}a{ambers}", c => c.Coins = coins);
         if (ambers > 0) GiveAmbers(s, ambers);
 
-        Drive(() =>
+        OnOwnThread(() =>
         {
             Click(s);
             PickIlSan(s, o);
             PickTrial(s, o, "First Trial of Wealth");
-            s.Receive(MenuFrame(1));
+            s.Receive(MenuPick(1));
             Assert.Equal(1, Shown(o, line));
-            s.Receive(NextFrame());
+            s.Receive(Next());
         });
 
         Assert.Equal(coins, c.Coins);
@@ -245,13 +246,12 @@ public sealed class BonHwaIlSanTests
         var (_, observer) = _fx.Player($"IlSanWitness{cls}");
         var before = (c.Level, c.ClassName, c.MaxHp, c.MaxMp, c.Might, c.Grace, c.Will, c.Ac, c.Exp, c.Coins, c.Spells.Count);
 
-        Drive(() =>
+        OnOwnThread(() =>
         {
             Click(s);
-            int ilSan = LastMenu(o, Greeting).IndexOf("Il San") + 1;
-            Assert.True(ilSan > 0, "the greeting did not offer Il San");
+            byte[] ilSan = MenuPick(o, Greeting, "Il San");
             o.Clear();                    // from here on, only what the pick sends
-            s.Receive(MenuFrame((byte)ilSan));
+            s.Receive(ilSan);
         });
 
         Assert.Equal(1, c.Mark);
@@ -278,12 +278,12 @@ public sealed class BonHwaIlSanTests
         });
 
         List<string> trials = new();
-        Drive(() =>
+        OnOwnThread(() =>
         {
             Click(s);
             PickIlSan(s, o);
             trials = LastMenu(o, TrialPrompt);
-            s.Receive(MenuFrame(0));
+            s.Receive(MenuPick(0));
         });
 
         Assert.Equal(new List<string> { "First Trial of Wealth" }, trials);
@@ -305,13 +305,12 @@ public sealed class BonHwaIlSanTests
             c.Legends.Add(new Legend(1, 15, "Passed First Trial of Wealth (x)", Wealth));
         });
 
-        Drive(() =>
+        OnOwnThread(() =>
         {
             Click(s);
-            int ilSan = LastMenu(o, Greeting).IndexOf("Il San") + 1;
-            Assert.True(ilSan > 0, "the greeting did not offer Il San");
+            byte[] ilSan = MenuPick(o, Greeting, "Il San");
             s.WithState(() => c.Mark = 2);
-            s.Receive(MenuFrame((byte)ilSan));
+            s.Receive(ilSan);
         });
 
         Assert.Equal(2, c.Mark);
@@ -329,7 +328,7 @@ public sealed class BonHwaIlSanTests
     {
         var (s, o, c) = Player("IlSanOrphan", c => c.Exp = 1_300_000_000);
 
-        Drive(() =>
+        OnOwnThread(() =>
         {
             Click(s);
             PickIlSan(s, o);
@@ -337,7 +336,7 @@ public sealed class BonHwaIlSanTests
             o.Clear();
             Click(s);                     // a new greeting replaces the waiting Yes/No
             LastMenu(o, Greeting);
-            s.Receive(MenuFrame(0));      // answered: the greeting closes; the orphaned question never resumes
+            s.Receive(MenuPick(0));      // answered: the greeting closes; the orphaned question never resumes
         });
 
         Assert.Equal(1_300_000_000u, c.Exp);
@@ -454,26 +453,11 @@ public sealed class BonHwaIlSanTests
         Assert.True(given, "the ambers were not given");
     }
 
-    private void Click(Session s)
-    {
-        uint id = BonHwa().Npc.Id;
-        s.Receive(SessionFixture.Frame(ClientOp.ClickInfo,
-            new byte[] { 0x01, (byte)(id >> 24), (byte)(id >> 16), (byte)(id >> 8), (byte)id, 0x00 }));
-    }
+    private void Click(Session s) => s.Receive(DialogSupport.Click(BonHwa().Npc));
 
-    private static void PickIlSan(Session s, RecordingOutbound o)
-    {
-        int i = LastMenu(o, Greeting).IndexOf("Il San") + 1;
-        Assert.True(i > 0, "the greeting did not offer Il San");
-        s.Receive(MenuFrame((byte)i));
-    }
+    private static void PickIlSan(Session s, RecordingOutbound o) => s.Receive(MenuPick(o, Greeting, "Il San"));
 
-    private static void PickTrial(Session s, RecordingOutbound o, string trial)
-    {
-        int i = LastMenu(o, TrialPrompt).IndexOf(trial) + 1;
-        Assert.True(i > 0, $"the trial menu did not offer {trial}");
-        s.Receive(MenuFrame((byte)i));
-    }
+    private static void PickTrial(Session s, RecordingOutbound o, string trial) => s.Receive(MenuPick(o, TrialPrompt, trial));
 
     private static bool SetMark(NpcContext ctx, int mark)
     {
@@ -497,75 +481,9 @@ public sealed class BonHwaIlSanTests
 
     private static uint ReadU32(byte[] b) => (uint)(b[0] << 24 | b[1] << 16 | b[2] << 8 | b[3]);
 
-    /// <summary>The newest menu whose prompt contains <paramref name="prompt"/>, as its labels (the 0x30 menu body:
-    /// kind 2, sub 2, …, the prompt, a count, then each label as u8 length + ASCII).</summary>
-    private static List<string> LastMenu(RecordingOutbound o, string prompt)
-    {
-        byte[] tail = Encoding.ASCII.GetBytes(prompt);
-        var body = o.BodiesOf(ServerOp.NpcDialog).LastOrDefault(bd =>
-            bd.Length > 2 && bd[0] == 0x02 && bd[1] == 0x02 && bd.AsSpan().IndexOf(tail) >= 0);
-        Assert.True(body is not null, $"no menu \"{prompt}\" was sent");
-        int i = body!.AsSpan().IndexOf(tail) + tail.Length;
-        int count = body[i++];
-        var labels = new List<string>();
-        for (int k = 0; k < count; k++)
-        {
-            int len = body[i++];
-            labels.Add(Encoding.ASCII.GetString(body, i, len));
-            i += len;
-        }
-        return labels;
-    }
-
-    /// <summary>How many NPC text boxes said exactly <paramref name="text"/> (the message ends the body, after its
-    /// u16BE length).</summary>
-    private static int Shown(RecordingOutbound o, string text)
-    {
-        byte[] want = Encoding.ASCII.GetBytes(text);
-        return o.BodiesOf(ServerOp.NpcDialog).Count(body =>
-        {
-            int at = body.Length - want.Length;
-            return at >= 2 && (body[at - 2] << 8 | body[at - 1]) == want.Length && body.AsSpan(at).SequenceEqual(want);
-        });
-    }
-
-    private static byte[] NextFrame()
-    {
-        var body = new byte[11];
-        body[0] = 0x01;
-        return SessionFixture.Frame(ClientOp.NpcDialog, body);
-    }
-
-    private static byte[] MenuFrame(byte index)
-    {
-        var body = new byte[11];
-        body[0] = 0x02;
-        body[10] = index;
-        return SessionFixture.Frame(ClientOp.NpcDialog, body);
-    }
+    /// <summary>How many NPC text boxes said exactly <paramref name="text"/>.</summary>
+    private static int Shown(RecordingOutbound o, string text) => TextBoxes(o).Count(b => b.Text == text);
 
     /// <summary>A command the way the read loop delivers one: a framed 0x0E chat packet.</summary>
-    private static void Run(Session session, string command)
-    {
-        var text = Encoding.ASCII.GetBytes(command);
-        var body = new byte[2 + text.Length];
-        body[1] = (byte)text.Length;
-        text.CopyTo(body, 2);
-        session.Receive(SessionFixture.Frame(0x0E, body));
-    }
-
-    /// <summary>Run a dialog on a thread of its own, which has no synchronization context: its awaits then resume
-    /// inline on the thread that delivers each reply, as on the read loop.</summary>
-    private static void Drive(Action body)
-    {
-        Exception? fault = null;
-        var t = new Thread(() =>
-        {
-            try { body(); }
-            catch (Exception e) { fault = e; }
-        }) { IsBackground = true };
-        t.Start();
-        Assert.True(t.Join(TimeSpan.FromSeconds(60)), "the dialog thread never finished");
-        if (fault is not null) throw new Xunit.Sdk.XunitException($"the dialog thread failed: {fault}");
-    }
+    private static void Run(Session session, string command) => session.Receive(Say(command));
 }

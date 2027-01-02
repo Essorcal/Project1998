@@ -409,8 +409,8 @@ public class OnlineRegistryReplacedSessionTests
         }
     }
 
-    /// <summary>A kill credited by owner id (<c>ApplyTrapDamage</c> -&gt; <c>Online.ById(owner)?.AwardKillExp</c>,
-    /// the trap and poison path; a pet kill uses the same lookup) that lands after a GM <c>@kick</c> closed the
+    /// <summary>A kill credited by owner id (<c>ApplyTrapDamage</c> -&gt; <c>Online.ById(owner)?.AwardKill</c>,
+    /// the trap path; a pet kill uses the same lookup) that lands after a GM <c>@kick</c> closed the
     /// owner's connection but before their teardown is still paid to them, and their teardown's flush then
     /// saves it — as on master.
     ///
