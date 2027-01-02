@@ -223,8 +223,9 @@ function verbs.arch_targetbuff(ctx, row) return apply_buff(ctx, "target", 300000
 --   slow      slows        yes     no       no                     the leftover Debuff rows with no verb of their own
 --
 -- How long: the row's durationMs is the script's figure. A player holds it as clock time; an ordinary creature as RTK's creature
--- timer counts it, 1.5 times as long (a Sleep 12 s, a Doze 15, a Paralyze 30, Static 15, a Blind 90; the project owner,
+-- timer counts it, 1.5 times as long (a Sleep 12 s, a Doze 15, a Paralyze 30, Static 22.5, a Blind 75; the project owner,
 -- 2027-01-01, as RTK), which holdTarget and amplify do; a boss for its cap. A slow, which has no RTK hold, is clock time.
+-- The figures are the scripts' own; Blind's 50 s and Static's 15 were 60 and 10 here until 2027-01-02 (the owner's word again).
 --
 -- The category is an EXCLUSIVITY slot (RTK checkIfCast): while one runs, the same kind cannot be re-applied --
 -- no stacking, no refreshing, no chain-casting something into a permanent hold. It has to run its course (or
@@ -242,7 +243,7 @@ function verbs.arch_targetbuff(ctx, row) return apply_buff(ctx, "target", 300000
 -- repeats: the sound is the cast's, once (mage/sleep.lua:31 and :42-48; the project owner, 2026-12-28, "As RTK, play it
 -- once").
 local DEBUFF = {
-  blind    = { cat = "blinds", hold = false, blind = true,  repeatMs = 0,    fallback = 60000, amp = 1.0 },
+  blind    = { cat = "blinds", hold = false, blind = true,  repeatMs = 0,    fallback = 50000, amp = 1.0 },
   paralyze = { cat = "paras",  hold = true,  blind = false, repeatMs = 0,    fallback = 20000, amp = 1.0 },
   sleep    = { cat = "sleeps", hold = true,  blind = false, repeatMs = 1000, mobRepeatMs = 1500, fallback = 10000, amp = 1.3 },
   slow     = { cat = "slows",  hold = true,  blind = false, repeatMs = 0,    fallback = 20000, amp = 1.0 },
@@ -1026,7 +1027,8 @@ local CURSE_BEAT_MS = 1500   -- RTK's creature-timer beat, as CURSE_AROUND_BEAT_
 
 -- HOW LONG A CREATURE HOLDS IT. row.duration is the script's setDuration figure: a player holds it as clock time, an ordinary
 -- creature as RTK's creature timer counts it, 1,000 off every 1.5 s, so Vex's 425,000 is 637.5 s (the project owner,
--- 2027-01-01, as RTK; rtk/src/map/mob.c:479, :644-655; World.CreatureTimerMs). A boss keeps the clock time it had. These two have
+-- 2027-01-01, as RTK; rtk/src/map/mob.c:479, :644-655; World.CreatureTimerMs). A boss keeps the clock time it had (the project
+-- owner, 2027-01-02, who was offered RTK's and left it). These two have
 -- no RTK script, so their figure is no script's: clock time, as before.
 local CURSE_CLOCK_TIME = { suppress_mage = true, deteriorate_poet = true }
 

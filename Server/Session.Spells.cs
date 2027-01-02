@@ -2323,7 +2323,8 @@ public sealed partial class Session
     // client is sent what it always was, in the order it always was.
     // byCreatureTimer: durMs is a script's figure, which an ordinary creature holds as RTK's creature timer counts it, 1,000 off
     // every 1.5 s (World.CreatureTimerMs; the project owner, 2027-01-01, as RTK), its slot, armour and graphic alike. A boss
-    // keeps the clock time it had.
+    // keeps the clock time it had: RTK's scripts make no exception of it, and the project owner, offered that on 2027-01-02, left
+    // it as it is.
     internal bool LuaApplyCurse(string category, string stat, int amount, int durMs, SpellDef sp, StatusTarget target,
                                 int beatAnim = 0, int beatMs = 0, int mana = 0, bool byCreatureTimer = false)
     {

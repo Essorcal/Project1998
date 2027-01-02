@@ -30,7 +30,9 @@ public sealed class CreatureHoldLengthTests
     public CreatureHoldLengthTests(SessionFixture fx) => _fx = fx;
 
     /// <summary>Every hold and every base curse: its slot on a creature, its row's figure, and how long an ordinary creature and a
-    /// boss hold it. Suppress and Deteriorate have no RTK script, so no creature timer counts theirs.</summary>
+    /// boss hold it. Suppress and Deteriorate have no RTK script, so no creature timer counts theirs. Each other figure is its
+    /// script's, Blind's and Static's since 2027-01-02 (the project owner, as RTK; <c>mage/blind.lua:3</c>, <c>:60</c>,
+    /// <c>:117</c>, <c>:174</c>, <c>mage/static.lua:3</c>): they were 60 s and 10.</summary>
     private static readonly Dictionary<string, (string Slot, int Figure, int Ordinary, int Boss)> Lengths = new()
     {
         ["sleep_mage"]               = ("sleeps", 8_000, 12_000, 3_000),
@@ -45,11 +47,11 @@ public sealed class CreatureHoldLengthTests
         ["spirit_leash_mage"]        = ("paras", 20_000, 30_000, 2_000),
         ["cold_binds_mage"]          = ("paras", 20_000, 30_000, 2_000),
         ["lockup_mage"]              = ("paras", 20_000, 30_000, 2_000),
-        ["static_mage"]              = ("paras", 10_000, 15_000, 2_000),
-        ["blind_mage"]               = ("blinds", 60_000, 90_000, 2_000),
-        ["dark_veil_mage"]           = ("blinds", 60_000, 90_000, 2_000),
-        ["winters_shadow_mage"]      = ("blinds", 60_000, 90_000, 2_000),
-        ["ice_glare_mage"]           = ("blinds", 60_000, 90_000, 2_000),
+        ["static_mage"]              = ("paras", 15_000, 22_500, 2_000),
+        ["blind_mage"]               = ("blinds", 50_000, 75_000, 2_000),
+        ["dark_veil_mage"]           = ("blinds", 50_000, 75_000, 2_000),
+        ["winters_shadow_mage"]      = ("blinds", 50_000, 75_000, 2_000),
+        ["ice_glare_mage"]           = ("blinds", 50_000, 75_000, 2_000),
         ["blind"]                    = ("blinds", 10_000, 15_000, 2_000),
         ["vex_mage"]                 = ("curses", 425_000, 637_500, 425_000),
         ["deaths_face_mage"]         = ("curses", 425_000, 637_500, 425_000),
