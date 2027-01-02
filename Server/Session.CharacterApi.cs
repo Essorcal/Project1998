@@ -545,6 +545,8 @@ public sealed partial class Session : QuestState.ISessionStore
     /// is worth nothing however it dies: no experience and no quest credit, to the killer or to their group. It was
     /// made out of nothing. RTK pays none for a pet (<c>rtklua/Accepted/Scripts/exp.lua</c>) and gives a lone killer no
     /// kill credit for it (<c>rtk/src/map/clif.c:2470</c>).</item>
+    /// <item>A creature made by EXHUME (<see cref="Mob.WorthNothing"/>) is worth nothing in the same way, charmed or not.
+    /// In everything else it is an ordinary creature, so it is not <see cref="Mob.Summoned"/>.</item>
     /// <item>Every other creature is worth its experience, or its vita when its row has none. An ENDEARED one (owned,
     /// not <see cref="Mob.Summoned"/>) is a real creature that was always standing there, so it pays like any
     /// other.</item>
@@ -556,9 +558,9 @@ public sealed partial class Session : QuestState.ISessionStore
     /// any or no session monitor, never <c>World._lock</c>.</para></summary>
     internal uint AwardKill(ushort map, Mob mob)
     {
-        if (mob.Summoned)
+        if (mob.Summoned || mob.WorthNothing)
         {
-            Log.Info($"   -> conjured mob {mob.Id} '{mob.Name}' destroyed (no exp)");
+            Log.Info($"   -> mob {mob.Id} '{mob.Name}' destroyed, worth nothing (no exp)");
             return 0;
         }
         uint worth = (uint)(mob.Exp > 0 ? mob.Exp : mob.MaxHp);
@@ -604,10 +606,13 @@ public sealed partial class Session : QuestState.ISessionStore
 
         // THE KILLER'S OWN MONITOR IS TAKEN HERE, not left to the caller. Most kills reach AwardKill on the killer's
         // own handler thread, which already holds it (the swing, the shot gun's proc, the spell verbs), so this is the
-        // re-entrant short-circuit for them and costs nothing. The other two come from the WORLD tick thread holding no
-        // session monitor at all: World.ShowTrapHit (a player-set trap carrying its caster's OwnerId) and
-        // World.ApplyMobOnMobHit (a pet), both drained by FlushTick. For those the wrapper is the only thing that puts
-        // the killer's own writes — the solo early-out's AwardExp -> SaveChar below, and the tally — under a monitor.
+        // re-entrant short-circuit for them and costs nothing. So it is for two more that arrive inside it: a player's
+        // step onto a Bladestorm trap (World.CheckPlayerTrapTrigger, on the stepper's own thread, through
+        // World.ShowTrapHit), and a spell's later beats (RunDueSpellTicks, on the WORLD tick thread, which enters the
+        // caster's monitor first). The last two come from the tick thread holding no session monitor at all, both
+        // drained by FlushTick: a trap a creature sprang (World.ShowTrapHit again, so that method is reached both ways)
+        // and World.ApplyMobOnMobHit (a pet). For those the wrapper is the only thing that puts the killer's own writes
+        // — the solo early-out's AwardExp -> SaveChar below, and the tally — under a monitor.
         // None of them holds World._lock at the call, so taking a session monitor here cannot invert the world/session
         // order.
         WithState(() =>

@@ -10,19 +10,21 @@ namespace Tests;
 
 /// <summary>
 /// Every kill is paid by one rule, <c>Session.AwardKill</c>. A conjured creature (<c>Mob.Summoned</c>) is worth nothing
-/// however it dies: no experience and no quest credit, to the killer or to their group. Every other creature, an endeared
-/// one included, is worth its experience, or its vita when it has none, paid and counted once.
+/// however it dies: no experience and no quest credit, to the killer or to their group. So is a creature made by Exhume
+/// (<c>Mob.WorthNothing</c>), which is otherwise an ordinary creature. Every other creature, an endeared one included, is
+/// worth its experience, or its vita when it has none, paid and counted once.
 ///
 /// <para>Each row of <see cref="Paths"/> is one way a world creature can die at a player's hand, killed here through the
-/// method the game kills it through: the swing and the shot gun's proc, each spell verb, and a trap's and a pet's blow as
-/// the world tick lands them. A poison has no row because its tick never takes the last vita
-/// (<c>World.ApplyPoisonTick</c>, pinned in <see cref="SleptCreaturePoisonTickTests"/>).</para>
+/// method the game kills it through: the swing and the shot gun's proc, each spell verb, a trap's and a pet's blow as the
+/// world tick lands them, and a Bladestorm trap that a player's own step springs. A poison has no row because its tick
+/// never takes the last vita (<c>World.ApplyPoisonTick</c>, pinned in <see cref="SleptCreaturePoisonTickTests"/>).</para>
 ///
 /// <para>Each case runs on maps of its own (<see cref="SessionFixture.FreshMap"/>), once for a lone killer and once for a
-/// killer with one group member in range.</para>
+/// killer with one group member in range. The Bladestorm step needs a PvP map, so it runs in the arena
+/// (<see cref="TrapSupport.Arena"/>), and its players leave it again.</para>
 /// </summary>
 [Collection("world")]
-public sealed class KillRewardTests
+public sealed class KillRewardTests : IDisposable
 {
     private const ushort X = 20, Y = 20;   // the killer, facing east at the creature on (X + 1, Y)
     private const int Vita = 500, Experience = 1_000;
@@ -34,15 +36,25 @@ public sealed class KillRewardTests
 
     private readonly SessionFixture _fx;
 
+    /// <summary>Who still stands in the arena, which other classes use too.</summary>
+    private readonly List<Session> _inArena = new();
+
     public KillRewardTests(SessionFixture fx) => _fx = fx;
+
+    public void Dispose()
+    {
+        foreach (var s in _inArena) _fx.World.LeaveMap(s, TrapSupport.Arena);
+        if (_inArena.Count > 0) TrapSupport.ClearTraps(_fx.World, TrapSupport.Arena);
+    }
 
     private static readonly string[] Paths =
     {
         "swing", "shot gun", "damage", "magic damage", "four sides", "five tiles", "sweep", "beat", "faced", "around",
-        "sacrifice", "overflow", "ambush", "trap", "pet",
+        "sacrifice", "overflow", "ambush", "trap", "bladestorm step", "pet",
     };
 
     public static TheoryData<string, string> Conjured => Rows("pet", "ambush");
+    public static TheoryData<string, string> Exhumed => Rows("exhumed", "exhumed, then endeared");
     public static TheoryData<string, string> Real => Rows("experience", "vita", "endeared experience", "endeared vita");
 
     private static TheoryData<string, string> Rows(params string[] kinds)
@@ -64,19 +76,79 @@ public sealed class KillRewardTests
     {
         foreach (bool grouped in new[] { false, true })
         {
-            var (killer, member, mob) = Scene(grouped, kind == "pet" ? 0 : Experience);
+            var (killer, member, mob) = Scene(path, grouped, kind == "pet" ? 0 : Experience);
             if (kind == "pet") _fx.World.OwnSummonedMob(mob, killer.s.PlayerId, 300_000);
             else _fx.World.ExpireUnowned(mob, 300_000);
 
             Kill(path, killer.s, mob);
 
-            foreach (var p in member is { } m ? new[] { killer, m } : new[] { killer })
-            {
-                Assert.Equal((0u, 0, 0, 0), (p.c.Exp, p.s.KillCount(mob.Key), p.s.TotalKills, p.s.TrackedKills(mob.Key)));
-                Assert.Empty(ExperienceLines(p.o));
-            }
-            Assert.Equal(NamesTheKill(path) ? new[] { $"You defeated {mob.Name}." } : Array.Empty<string>(), Messages(killer.o));
+            NobodyIsPaid(path, killer, member, mob);
         }
+    }
+
+    /// <summary>A creature made by Exhume, by the real cast and the real drop, is worth nothing on every path, to anyone,
+    /// in the same words: as it stands, and once it has been endeared.
+    /// <para>Red without <c>AwardKill</c>'s test of <c>Mob.WorthNothing</c>, and without <c>Session.LuaSpawnHere</c> asking
+    /// for it, in every row.</para></summary>
+    [Theory]
+    [MemberData(nameof(Exhumed))]
+    public void ACreatureMadeByExhumeIsWorthNothingHoweverItDies(string path, string kind)
+    {
+        foreach (bool grouped in new[] { false, true })
+        {
+            var (killer, member, mob) = Scene(path, grouped, 0, exhumed: true);
+            if (kind == "exhumed, then endeared") Assert.True(_fx.World.CharmMob(mob, killer.s.PlayerId, 300_000));
+            Assert.False(mob.Summoned);
+
+            Kill(path, killer.s, mob);
+
+            NobodyIsPaid(path, killer, member, mob);
+        }
+    }
+
+    /// <summary>The worth of Exhume's creature is settled as it is made: <c>Mob.WorthNothing</c> can be given only to a
+    /// creature being built, so one that is on a map already has it, and it cannot change after.</summary>
+    [Fact]
+    public void WorthNothingIsSettledBeforeACreatureIsOnAnyMap() =>
+        Assert.Contains(typeof(System.Runtime.CompilerServices.IsExternalInit),
+                        typeof(Mob).GetProperty(nameof(Mob.WorthNothing))!.SetMethod!.ReturnParameter.GetRequiredCustomModifiers());
+
+    /// <summary>Exhume's creatures are the only ones so marked. The horse Mount sets down, Steed's stag, and a creature a GM
+    /// makes are ordinary creatures, worth what any other of their kind is.
+    /// <para>Red with the mark given to everything <c>Session.SummonWorldMob</c> makes.</para></summary>
+    [Theory]
+    [InlineData("mount")]
+    [InlineData("steed")]
+    [InlineData("@summon")]
+    [InlineData("@mob")]
+    public void AnyOtherCreatureSetDownIsAnOrdinaryOne(string maker)
+    {
+        lock (TestProcessState.Gate)
+        {
+            Directory.CreateDirectory(TestProcessState.StateDirectory);
+            File.WriteAllText(Path.Combine(TestProcessState.StateDirectory, "gm_accounts.txt"), "krmaker\n");
+            StaffAccounts.Load();
+        }
+        ushort map = SessionFixture.FreshMap();
+        var killer = Player("krmaker", map, X, Y);
+        switch (maker)
+        {
+            case "mount": killer.s.WithState(() => Assert.True(killer.s.LuaSpawnFaced(Spell("mount"), "horse"))); break;
+            case "steed": killer.s.WithState(() => Assert.True(killer.s.LuaSpawnFaced(Spell("steed"), "arawns_stag"))); break;
+            default:
+                string command = maker == "@summon" ? "@summon 8" : "@mob 1 500";   // mobs.csv id 8: Horse
+                killer.s.Receive(SessionFixture.Frame(0x0E, new[] { (byte)0, (byte)command.Length }.Concat(Encoding.ASCII.GetBytes(command)).ToArray()));
+                break;
+        }
+        var mob = Assert.Single(_fx.World.MobsAt(map, X + 1, Y));
+        Assert.Equal((false, false, 0u), (mob.WorthNothing, mob.Summoned, mob.OwnerId));
+        int worth = mob.Exp > 0 ? mob.Exp : mob.MaxHp;
+        int counted = mob.Key == "" ? 0 : 1;   // @mob's has no mobs.csv name to be counted under
+        mob.Hp = 1;
+
+        Kill("swing", killer.s, mob);
+
+        Assert.Equal(((uint)worth, counted), (killer.c.Exp, killer.s.TotalKills));
     }
 
     /// <summary>Every other creature pays on every path, once: its experience, or its vita when it has none, whether or
@@ -92,7 +164,7 @@ public sealed class KillRewardTests
         bool vita = kind.EndsWith("vita", StringComparison.Ordinal);
         foreach (bool grouped in new[] { false, true })
         {
-            var (killer, member, mob) = Scene(grouped, vita ? 0 : Experience);
+            var (killer, member, mob) = Scene(path, grouped, vita ? 0 : Experience);
             if (kind.StartsWith("endeared", StringComparison.Ordinal))
                 Assert.True(_fx.World.CharmMob(mob, killer.s.PlayerId, 300_000));
 
@@ -148,8 +220,22 @@ public sealed class KillRewardTests
 
     // ===== helpers =======================================================================================
 
+    /// <summary>No experience and no line of it, and no kill credit, for the killer or the member; a weapon still names
+    /// what fell, with no amount.</summary>
+    private static void NobodyIsPaid(string path, (Session s, RecordingOutbound o, Character c) killer,
+                                     (Session s, RecordingOutbound o, Character c)? member, Mob mob)
+    {
+        foreach (var p in member is { } m ? new[] { killer, m } : new[] { killer })
+        {
+            Assert.Equal((0u, 0, 0, 0), (p.c.Exp, p.s.KillCount(mob.Key), p.s.TotalKills, p.s.TrackedKills(mob.Key)));
+            Assert.Empty(ExperienceLines(p.o));
+        }
+        Assert.Equal(NamesTheKill(path) ? new[] { $"You defeated {mob.Name}." } : Array.Empty<string>(), Messages(killer.o));
+    }
+
     /// <summary>Kill <paramref name="mob"/>, which has 1 vita left, along <paramref name="path"/>. A spell verb runs inside
-    /// the killer's monitor, as a cast's does; a trap's and a pet's blow run on a bare thread, as the tick's do.</summary>
+    /// the killer's monitor, as a cast's does; a trap's and a pet's blow run on a bare thread, as the tick's do. The
+    /// Bladestorm step is a walk frame onto the trap: the fan it throws holds the creature one tile further on.</summary>
     private void Kill(string path, Session s, Mob mob)
     {
         ushort map = (ushort)mob.OnMap;
@@ -162,6 +248,11 @@ public sealed class KillRewardTests
                 _fx.World.FlushTickForTest(q);
                 break;
             }
+            case "bladestorm step":
+                _fx.World.PlaceTrap(map, (ushort)(s.PlayerX + 1), s.PlayerY, World.Bladestorm, TrapSupport.Owner,
+                                    Environment.TickCount64 + 600_000);
+                TrapSupport.Walk(s, TrapSupport.East);
+                break;
             case "pet":
             {
                 var pet = new Mob(_fx.World.AllocateMobId(), 1, X + 2, Y, "Kr pet", Vita) { MinDam = 5, MaxDam = 5 };
@@ -216,27 +307,72 @@ public sealed class KillRewardTests
     /// <summary>The two weapon paths tell their wielder what fell; the others show only the experience line.</summary>
     private static bool NamesTheKill(string path) => path is "swing" or "shot gun";
 
-    /// <summary>A killer, a group member in range of the corpse when <paramref name="grouped"/>, and a creature of
-    /// <see cref="Vita"/> with 1 left, worth <paramref name="exp"/>, on a map of their own.</summary>
+    /// <summary>A killer, a group member in range of the corpse when <paramref name="grouped"/>, and a creature with 1
+    /// vita left: one of <see cref="Vita"/> worth <paramref name="exp"/>, or, <paramref name="exhumed"/>, one a
+    /// Geomancer makes with Exhume and walks away from. On a map of their own, or in the arena for the Bladestorm step, where
+    /// the creature stands one tile further off, past the trap.</summary>
     private ((Session s, RecordingOutbound o, Character c) killer, (Session s, RecordingOutbound o, Character c)? member, Mob mob)
-        Scene(bool grouped, int exp)
+        Scene(string path, bool grouped, int exp, bool exhumed = false)
     {
-        ushort map = SessionFixture.FreshMap();
+        bool arena = path == "bladestorm step";
+        ushort map = arena ? TrapSupport.Arena : SessionFixture.FreshMap();
+        var (x, y) = arena ? TrapSupport.OpenRun(map, grouped ? 1 : 0) : (X, Y);
+        int mobX = x + (arena ? 2 : 1);
         int n = Interlocked.Increment(ref _serial);
-        var killer = Player($"KrKiller{n}", map, X, Y);
+        var killer = Player($"KrKiller{n}", map, x, y);
+        if (arena) _inArena.Add(killer.s);
         (Session s, RecordingOutbound o, Character c)? member = null;
         if (grouped)
         {
-            var m = Player($"KrMember{n}", map, X - 5, Y + 5);
+            var m = Player($"KrMember{n}", map, arena ? x : x - 5, y + 5);
+            if (arena) _inArena.Add(m.s);
             SessionFixture.FormParty(killer.s, m.s);
             m.o.Clear();
             member = m;
         }
-        var mob = new Mob(_fx.World.AllocateMobId(), 1, X + 1, Y, $"Kr creature {n}", Vita)
-        { Key = $"kill_reward_{n}", Dir = 3, Exp = exp, Hp = 1 };
-        _fx.World.AddMob(map, mob);
+        Mob mob;
+        if (exhumed)
+        {
+            ushort made = arena ? SessionFixture.FreshMap() : map;   // nobody casts in the arena (Maps.csv MapSpells 0)
+            mob = Exhume($"KrGeomancer{n}", made, mobX, y);
+            if (arena)
+            {
+                _fx.World.DespawnMob(made, mob);
+                _fx.World.AddMob(map, mob);
+            }
+        }
+        else
+        {
+            mob = new Mob(_fx.World.AllocateMobId(), 1, (ushort)mobX, (ushort)y, $"Kr creature {n}", Vita)
+            { Key = $"kill_reward_{n}", Dir = 3, Exp = exp };
+            _fx.World.AddMob(map, mob);
+        }
+        mob.Hp = 1;
         killer.o.Clear();
         return (killer, member, mob);
+    }
+
+    /// <summary>The creature a Geomancer on (<paramref name="x"/>, <paramref name="y"/>) makes: Exhume cast, then an antler
+    /// dropped, both by their own frames. The Geomancer is gone from the map after it.</summary>
+    private Mob Exhume(string name, ushort map, int x, int y)
+    {
+        var (s, _, _) = _fx.PlayerWith(name, c =>
+        {
+            c.ClassName = "Geomancer"; c.Level = 99; c.Dir = 1;
+            c.MaxHp = c.Hp = 100_000; c.MaxMp = c.Mp = 50_000;
+            TrapSupport.Size(c, map);
+            c.Spells.Add(Spell("exhume").Id);
+            c.Inventory.Add(new InvItem(0, Content.ItemByKey("antler")!.Id, 1));
+        }, map, (ushort)x, (ushort)y);
+        try
+        {
+            s.Receive(SpellCastSupport.CastFrame(0));
+            s.Receive(SessionFixture.Frame(ClientOp.DropItem, new byte[] { 1, 0, 0 }));
+        }
+        finally { _fx.World.LeaveMap(s, map); }
+        var mob = Assert.Single(_fx.World.MobsAt(map, x, y));
+        Assert.Equal("dummy_deer", mob.Key);
+        return mob;
     }
 
     /// <summary>A level-99 Warrior (no level-up, no Peasant wall) with no totem (no window adds 5%), facing east.</summary>
@@ -246,7 +382,7 @@ public sealed class KillRewardTests
             c.ClassName = "Warrior"; c.Level = 99; c.Totem = 4; c.Dir = 1; c.Grouped = true;
             c.Might = 40; c.Grace = 100;
             c.MaxHp = c.Hp = 100_000; c.MaxMp = c.Mp = 50_000;
-            c.MapXs = 100; c.MapYs = 100;
+            TrapSupport.Size(c, map);
         }, map, (ushort)x, (ushort)y);
 
     private static List<string> ExperienceLines(RecordingOutbound o) =>

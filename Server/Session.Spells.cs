@@ -5986,8 +5986,9 @@ public sealed partial class Session
     /// <summary>Exhume's creature (<c>ctx:spawnHere</c>; RTK <c>player:spawn(mob, player.x, player.y, 1, player.m)</c>,
     /// <c>Spells/Subpaths/Geomancer/exhume.lua:91</c>): the mobs.csv creature <paramref name="mobKey"/>, unowned, on the
     /// caster's own tile with no test of it (RTK's <c>mobspawn_onetime</c> makes none), facing north (RTK's spawn sets no
-    /// side). Nothing for a caster who is gone (<see cref="CasterGone"/>): the drop's hook can wait at the Lua gate while a
-    /// kick lands. Throws for a creature mobs.csv does not have.</summary>
+    /// side), and worth nothing when killed (<see cref="Mob.WorthNothing"/>). Nothing for a caster who is
+    /// gone (<see cref="CasterGone"/>): the drop's hook can wait at the Lua gate while a kick lands. Throws for a creature
+    /// mobs.csv does not have.</summary>
     internal bool LuaSpawnHere(SpellDef sp, string mobKey)
     {
         var def = Content.MobByKey(mobKey)
@@ -5995,7 +5996,7 @@ public sealed partial class Session
         using var _ = EnterState();   // #29: held by the verb already; the gone-caster test reads under it
         if (CasterGone($"{mobKey} spawn")) return false;
         var mob = SummonWorldMob(def.Look, _char.X, _char.Y, def.Name, def.Hp, dir: 0, color: def.Color, exp: def.Exp,
-                                 moveTime: def.MoveTime, key: def.Key, def: def);
+                                 moveTime: def.MoveTime, key: def.Key, def: def, worthNothing: true);
         Log.Info($"      {sp.Name}(lua) -> spawned '{def.Key}' ({mob.Id}) on the caster's tile ({_char.X},{_char.Y})");
         return true;
     }

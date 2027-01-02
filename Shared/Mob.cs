@@ -173,6 +173,12 @@ public sealed class Mob
     // It also decides what a kill is worth: a conjured creature is worth nothing however it dies (Session.AwardKill).
     public bool Summoned { get; internal set; }
 
+    // True only for a creature made by Exhume: its kill is worth nothing (Session.AwardKill), and that is ALL this says.
+    // It is otherwise an ordinary creature nobody owns: no lifespan, and it can be fought, charmed or left standing, so it
+    // is not Summoned. Nothing but AwardKill reads it. Init-only, so it is part of the creature before the creature is on
+    // any map, and nothing that happens to it later (an Endear included) can take it off.
+    public bool WorthNothing { get; init; }
+
     // True for a creature the WORLD placed — a static spawn point, a trap-ambush point, or a batch spawn
     // group — and false for every ad-hoc one (a summon, a dismounted horse, a GM's colour-test dummy).
     // Only these drop loot. It used to be implicit: drops were rolled inside the "did this mob belong to a
