@@ -295,7 +295,8 @@ public sealed class SpellContext
     /// exclusivity slot ("blinds"/"paras"/"sleeps"/"slows") — a second cast is REFUSED while it runs, which is
     /// what stops a hold being chain-cast; <paramref name="hold"/> freezes it, <paramref name="blind"/> takes
     /// its sight; <paramref name="repeatFxMs"/> &gt; 0 re-draws the spell's animation on that cadence for the
-    /// whole duration (RTK <c>while_cast</c>). Mob-only — a PC gets "It doesn't work.", per RTK.
+    /// whole duration (RTK <c>while_cast</c>). <paramref name="durMs"/> is the script's figure, which an ordinary creature holds
+    /// 1.5 times as long (RTK's creature timer). Mob-only — a PC gets "It doesn't work.", per RTK.
     /// False (no mana spent) on no target or an occupied slot. It reads this cast's one target
     /// (<see cref="StatusTarget"/>), the one <see cref="canHold"/> asked about, or nobody if that target has gone.</summary>
     public bool holdTarget(string category, double durMs, bool hold, bool blind, double repeatFxMs) =>
@@ -468,11 +469,13 @@ public sealed class SpellContext
     /// <paramref name="beatMs"/> while the curse holds (the script's while_cast; 0 draws none). A player's
     /// repeat is not asked for here: it follows the curse's key (<see cref="Session.TickCurseGraphic"/>). It takes
     /// <paramref name="mana"/> from the caster itself, once the curse is written. False, with nothing done, taken or said, only
-    /// for a player who has died since <see cref="curseTargetIsDead"/> was asked.</summary>
+    /// for a player who has died since <see cref="curseTargetIsDead"/> was asked. With <paramref name="byCreatureTimer"/>,
+    /// <paramref name="durMs"/> is a script's figure, which an ordinary creature holds 1.5 times as long (RTK's creature
+    /// timer); a player and a boss hold it as clock time.</summary>
     public bool applyCurse(string category, string stat, double amount, double durMs, double beatAnim = 0, double beatMs = 0,
-                           double mana = 0) =>
+                           double mana = 0, bool byCreatureTimer = false) =>
         _s.LuaApplyCurse(category, stat, (int)System.Math.Round(amount), (int)durMs, _sp, StatusTarget, (int)beatAnim, (int)beatMs,
-                         (int)mana);
+                         (int)mana, byCreatureTimer);
     /// <summary>Remove every active status of <paramref name="category"/> from the caster (RTK cure-by-category).</summary>
     public void cureCategory(string category) => _s.LuaCureCategory(category);
 

@@ -2020,7 +2020,8 @@ public sealed partial class Session
     /// "sleeps" · "blinds" · "slows"); <paramref name="hold"/> freezes it in place, <paramref name="blind"/>
     /// takes its sight. <paramref name="repeatFxMs"/> &gt; 0 keeps re-drawing the spell's own animation on
     /// that cadence for as long as the status runs (RTK <c>while_cast</c> — doze/sleep do this, paralyze
-    /// doesn't). The spell's sound plays once, here, and does not repeat.
+    /// doesn't). The spell's sound plays once, here, and does not repeat. <paramref name="durMs"/> is the script's figure: a
+    /// player's clock time, and 1.5 times as long on an ordinary creature (<see cref="World.CreatureTimerMs"/>).
     /// <para>Mostly mob-only: RTK's paralyze, static, blind and Sleep all reject <c>BL_PC</c>. <b>Doze is the
     /// exception</b> (<see cref="Content.HoldHitsPlayers(SpellDef)"/>) and lands on another player in a PvP map — see
     /// <see cref="ReceiveSleep"/> for what a hold can and can't mean against a 4.95 client.</para>
@@ -2053,8 +2054,12 @@ public sealed partial class Session
         int anim = fx is not null ? Content.EffectAnim(fx, sp.PathId) : 0;
         int snd  = fx is not null ? Content.EffectSound(fx, sp.PathId) : 0;
         // RTK shortens a hold on a boss to a token figure of 2,000 (doze/sleep both do `if target.isBoss ~= 0 then
-        // duration = 2000`) — you can interrupt one, you can't lock it down.
+        // duration = 2000`) — you can interrupt one, you can't lock it down. Any other creature is held for the script's
+        // figure as RTK's creature timer counts it, 1,000 off every 1.5 s, so a Sleep's 8,000 is 12 s (the project owner,
+        // 2027-01-01, as RTK; rtk/src/map/mob.c:479, :644-655). A slow is a staff spell with no hold in RTK, so none of
+        // its script's to count.
         if (mob!.IsBoss) durMs = Math.Min(durMs, category == Mob.SleepSlot ? BossSleepMs : BossHoldMs);
+        else if (category != "slows") durMs = World.CreatureTimerMs(durMs);
         // The slot is asked again here, under the world lock, because HoldRefused's read of it is not: another
         // caster's hold may have filled it since.
         if (!_world.ApplyMobStatus(mob, category, durMs, hold, blind, anim, repeatFxMs, sp.Key))
@@ -2316,8 +2321,11 @@ public sealed partial class Session
     // False, with nothing done or charged, for a player who has died since the verb asked (IfLiving); the verb says the line.
     // True otherwise, with `mana` taken: after the write, so that death costs nothing, and before the graphic, so the caster's
     // client is sent what it always was, in the order it always was.
+    // byCreatureTimer: durMs is a script's figure, which an ordinary creature holds as RTK's creature timer counts it, 1,000 off
+    // every 1.5 s (World.CreatureTimerMs; the project owner, 2027-01-01, as RTK), its slot, armour and graphic alike. A boss
+    // keeps the clock time it had.
     internal bool LuaApplyCurse(string category, string stat, int amount, int durMs, SpellDef sp, StatusTarget target,
-                                int beatAnim = 0, int beatMs = 0, int mana = 0)
+                                int beatAnim = 0, int beatMs = 0, int mana = 0, bool byCreatureTimer = false)
     {
         var (pc, mob, _) = target;
         var fx = Content.FxFor(sp);
@@ -2337,6 +2345,7 @@ public sealed partial class Session
             // Occupy the category slot as well as applying the stat, so the next curse's checkIfCast can see
             // it. Neither a hold nor a blind — a curse only weakens, it doesn't stop the creature.
             string slot = CatFamily(category);
+            if (byCreatureTimer && !mob.IsBoss) durMs = World.CreatureTimerMs(durMs);
             bool landed = _world.ApplyMobCurse(mob, slot, stat, amount, durMs, sp.Key, beatAnim, beatMs);
             LuaDebitMana(mana);
             if (!landed)
@@ -2682,12 +2691,13 @@ public sealed partial class Session
     }
 
     /// <summary>Arm the sleep-family damage amplifier on whatever this cast just held (player or mob), for no longer than the
-    /// sleep it goes with.</summary>
+    /// sleep it goes with: <paramref name="durMs"/> is the figure <see cref="LuaHoldTarget"/> was given, counted on a creature
+    /// as that counts it.</summary>
     internal void LuaAmplify(double mult, int durMs, StatusTarget target)
     {
         var (pc, mob, _) = target;
         if (pc is not null) pc.ArmSleepAmp(mult, durMs);
-        else if (mob is not null) _world.ArmSleepAmp(mob, mult, durMs);
+        else if (mob is not null) _world.ArmSleepAmp(mob, mult, World.CreatureTimerMs(durMs));
     }
 
     /// <summary>Wake up — on damage (RTK's rule), or when the timer lapses. Clears the slot so a Cure isn't
@@ -4607,7 +4617,8 @@ public sealed partial class Session
     /// for <paramref name="durMs"/> as RTK's creature timer counts that figure (<see cref="World.CreatureTimerMs"/>, 1,000
     /// off every 1.5 s): the scripts' <c>setDuration</c> of 425,000 (<c>insult.lua:42</c>) lasts 637.5 s on a creature
     /// (<c>rtk/src/map/mob.c</c>, <c>mob_timer_spawns</c> and <c>mob_duratimer</c>), the project owner's ruling
-    /// (2026-11-12, "As RTK: 637.5 s"). The base-class curses (<see cref="LuaApplyCurse"/>) keep clock time.</para></summary>
+    /// (2026-11-12, "As RTK: 637.5 s"). The base-class curses (<see cref="LuaApplyCurse"/>) count the
+    /// same, but on a boss, where they keep clock time and these do not.</para></summary>
     internal int LuaCurseAround(SpellDef sp, string category, string stat, int amount, int durMs, string blockedBy,
                                 string line, int beatAnim, int beatMs)
     {

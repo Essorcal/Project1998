@@ -169,10 +169,11 @@ public sealed class CurseSlotAndArmourTests
     }
 
     /// <summary>The control, green before the change too: an ordinary curse is what it was. The slot, the armour and the
-    /// graphic run the same time under the curse's key, for the figure each path always gave a creature; the caster pays
+    /// graphic run the same time under the curse's key, for the figure as RTK's creature timer counts it (Vex's since 2027-01-01,
+    /// by the project owner's word); the caster pays
     /// and reads what they did; and the packets come in the same order.</summary>
     [Theory]
-    [InlineData("vex_mage", 30, 425_000, 60, "You cast Vex.", "08 29 19 08 0A 1A 08")]
+    [InlineData("vex_mage", 30, 637_500, 60, "You cast Vex.", "08 29 19 08 0A 1A 08")]
     [InlineData("insult", 30, 637_500, 200, "You cast Insult.", "08 29 0A 1A 08")]
     [InlineData("soften_skin", 35, 637_500, 500, "You cast Soften skin.", "19 29 08 08 0A 1A 08")]
     public void AnOrdinaryCurseIsUnchanged(string key, int armour, int ms, int spent, string line, string ops)

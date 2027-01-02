@@ -891,13 +891,13 @@ public sealed class BarbarianSpellTests
         finally { Leave(Arena, caster, other); _fx.World.DespawnMob(Arena, mob); }
     }
 
-    /// <summary>The base-class curses keep clock time on a creature (the ruling: "base-class curses stay as they are"):
-    /// the Poet's Scourge (<c>verbs.curse</c>), the same curses slot and the same 425,000, holds a creature for 425 s and
-    /// is gone at 425 s and a beat. A curse rolls to take hold (75%), so fresh casters at fresh creatures until one does,
-    /// at most 20. Green on e95d50a as well; red with <c>World.CreatureTimerMs</c> put into
-    /// <c>Session.LuaApplyCurse</c>'s creature branch.</summary>
+    /// <summary>A base-class curse holds a creature as long as these two do (the project owner, 2027-01-01, as RTK, in place of an
+    /// earlier "base-class curses stay as they are"): the Poet's Scourge (<c>verbs.curse</c>), the same curses slot and the
+    /// same 425,000, holds a creature for 637.5 s, past 425 s and a beat, and is gone at 637.5 s and a beat. A curse rolls to
+    /// take hold (75%), so fresh casters at fresh creatures until one does, at most 20. Red with clock time in
+    /// <c>Session.LuaApplyCurse</c>'s creature branch. Every other one is in CreatureHoldLengthTests.</summary>
     [Fact]
-    public void ABaseCurseOnACreatureStillRunsClockTime()
+    public void ABaseCurseOnACreatureRunsAsLongAsTheseTwo()
     {
         Assert.Equal("curse", Content.SpellParams["scourge_poet"]["verb"]);
         Assert.Equal("425000", Content.SpellParams["scourge_poet"]["duration"]);
@@ -910,7 +910,8 @@ public sealed class BarbarianSpellTests
                 caster.Receive(SpellCastSupport.CastFrame(0));
                 if (_fx.World.MobStatusKey(mob, "curses") != "scourge_poet") continue;   // lost its roll
                 var curse = CreatureCurse(mob, "scourge_poet");
-                Assert.True(Near(curse.SlotLeft, PlayerCurseMs) && Near(curse.ArmorLeft, PlayerCurseMs) && curse.KeyPast425s == "",
+                Assert.True(Near(curse.SlotLeft, CreatureCurseMs) && Near(curse.ArmorLeft, CreatureCurseMs)
+                            && curse.KeyPast425s == "scourge_poet" && curse.KeyPast637s == "",
                             $"Scourge on a creature: {curse}");
                 return;
             }

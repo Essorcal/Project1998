@@ -222,6 +222,10 @@ function verbs.arch_targetbuff(ctx, row) return apply_buff(ctx, "target", 300000
 --   sleep     sleeps       yes     no       YES (see below)        mage/doze.lua + sleep.lua (while_cast -> sendAnimation(2))
 --   slow      slows        yes     no       no                     the leftover Debuff rows with no verb of their own
 --
+-- How long: the row's durationMs is the script's figure. A player holds it as clock time; an ordinary creature as RTK's creature
+-- timer counts it, 1.5 times as long (a Sleep 12 s, a Doze 15, a Paralyze 30, Static 15, a Blind 90; the project owner,
+-- 2027-01-01, as RTK), which holdTarget and amplify do; a boss for its cap. A slow, which has no RTK hold, is clock time.
+--
 -- The category is an EXCLUSIVITY slot (RTK checkIfCast): while one runs, the same kind cannot be re-applied --
 -- no stacking, no refreshing, no chain-casting something into a permanent hold. It has to run its course (or
 -- be cured) first. Different kinds are different slots, so blind+paralyze deliberately still stack.
@@ -1020,6 +1024,12 @@ local CURSE_BEAT_ANIM = {
 }
 local CURSE_BEAT_MS = 1500   -- RTK's creature-timer beat, as CURSE_AROUND_BEAT_MS and CREATURE_BEAT_MS
 
+-- HOW LONG A CREATURE HOLDS IT. row.duration is the script's setDuration figure: a player holds it as clock time, an ordinary
+-- creature as RTK's creature timer counts it, 1,000 off every 1.5 s, so Vex's 425,000 is 637.5 s (the project owner,
+-- 2027-01-01, as RTK; rtk/src/map/mob.c:479, :644-655; World.CreatureTimerMs). A boss keeps the clock time it had. These two have
+-- no RTK script, so their figure is no script's: clock time, as before.
+local CURSE_CLOCK_TIME = { suppress_mage = true, deteriorate_poet = true }
+
 -- What a refused curse says: `category` is the curse's own, `by` what is in its way. The Dishearten family has one line for a
 -- Bolster and for a Dishearten in the way, whichever it is and whoever cast it (the project owner, 2026-12-29, "As RTK";
 -- poet/dishearten.lua:24-31, :90-97, :156-163, :222-229; deteriorate_poet has no script and takes the family's line).
@@ -1049,7 +1059,7 @@ function verbs.curse(ctx, row)
   local ch = row.chance or CURSE_CHANCE[row.category] or 100
   if ch < 100 and not ctx:roll(ch) then ctx:debitMana(mana); ctx:say("Something went wrong."); return true end
   if not ctx:applyCurse(row.category, row.stat or "", math.floor(tonumber(row.amount) or 0), row.duration or 200000,
-                        CURSE_BEAT_ANIM[ctx.spellKey] or 0, CURSE_BEAT_MS, mana) then
+                        CURSE_BEAT_ANIM[ctx.spellKey] or 0, CURSE_BEAT_MS, mana, not CURSE_CLOCK_TIME[ctx.spellKey]) then
     ctx:say(curseDeadMsg(row.category)); return false
   end
   return true

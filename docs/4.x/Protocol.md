@@ -3441,7 +3441,11 @@ have a row (100 % of the four caster classes' teachable sets); the rest fall bac
   on a PvP map, the caster included (RTK's `canPK`, which asks the map; `spell_verbs.lua`'s `ARENA_PROTECTION`).
   Keeping these as two bodies is precisely how the slot guard came to be enforced on one and not the other.
 - **Debuff** → paralyze/sleep: freezes the target mob's wandering (`Mob.FrozenUntil`, honoured by `World.Tick`)
-  for the RTK duration, subject to the spell's hit-chance roll.
+  for the RTK duration, subject to the spell's hit-chance roll. RTK's creature timer takes 1,000 off a script's figure every
+  1.5 s (`rtk/src/map/mob.c`, `mob_duratimer`), so a hold or a base curse lasts 1.5 times its row's figure on an ordinary
+  creature (`World.CreatureTimerMs`): Sleep 12 s, Doze 15, Paralyze 30, Static 15, a mage's Blind 90, Vex and Scourge
+  637.5. A boss sleeps 3 s and is held or blinded 2 s, and keeps a curse for the figure itself, as a player does.
+  Suppress and Deteriorate have no RTK script and run their figure on every target.
 - **ManaBattery** (Invoke / Spirit's Power / …) → verbatim RTK: HP cost = 40 % of *max* mana (HP floored at 100),
   refill mana to full, 22 s cooldown.
 - **Gateway** (`Session.CastGateway`, base key `gateway`) → **live-confirmed on 4.95 (2026-07-25)** — warped
