@@ -3989,11 +3989,7 @@ public sealed partial class Session
         if (gi.ItemId < 0) { _char.Coins += (uint)gi.Amount; SendStats(); MarkDirty(); return; }
         var def = Content.ItemById(gi.ItemId);
         if (def is null) return;
-        int left = Math.Max(1, gi.Amount) - GivePlaced(def, gi.Amount, gi.Dura, gi.CustomName, owner: gi.Owner);
-        if (left > 0)
-            _world.DropItem(_char.Map, new GroundItem { Id = _world.AllocateItemId(), ItemId = gi.ItemId,
-                X = (ushort)tx, Y = (ushort)ty, Amount = left, Dura = gi.Dura, Graphic = gi.Graphic, CustomName = gi.CustomName,
-                Owner = gi.Owner });
+        PlaceOrLay(def, gi.Amount, gi.Dura, gi.Graphic, gi.CustomName, gi.Owner, (ushort)tx, (ushort)ty);   // the rest back where it lay
         Log.Info($"      Filch(lua) -> grabbed item {gi.ItemId} from ({tx},{ty})");
     }
 
@@ -5363,13 +5359,8 @@ public sealed partial class Session
         if (CasterGone($"give of '{itemKey}'")) return 0;
         var def = string.IsNullOrEmpty(itemKey) ? null : Content.ItemByKey(itemKey);
         if (def is null || amount <= 0) return 0;
-        ushort dura = def.Durability;
-        int placed = GivePlaced(def, amount, dura);
+        int placed = PlaceOrLay(def, amount, def.Durability, def.Icon, "", def.Bonded ? _char.Name : "", _char.X, _char.Y);
         int left = amount - placed;
-        if (left > 0)
-            _world.DropItem(_char.Map, new GroundItem { Id = _world.AllocateItemId(), ItemId = def.Id, X = _char.X, Y = _char.Y,
-                                                        Amount = left, Dura = dura, Graphic = def.Icon,
-                                                        Owner = def.Bonded ? _char.Name : "" });
         SaveChar();
         Log.Info($"      (lua) gave {placed} {def.Key} to '{_char.Name}'{(left > 0 ? $", {left} dropped at their feet" : "")}");
         return placed;
@@ -5790,12 +5781,7 @@ public sealed partial class Session
                 taken++;
                 if (got.ItemId < 0) { _char.Coins += (uint)Math.Max(0, got.Amount); MarkDirty(); continue; }
                 if (Content.ItemById(got.ItemId) is not { } def) continue;
-                int placed = GivePlaced(def, got.Amount, got.Dura, got.CustomName, owner: got.Owner);
-                int left = got.Amount - placed;
-                if (left > 0)
-                    _world.DropItem(_char.Map, new GroundItem { Id = _world.AllocateItemId(), ItemId = got.ItemId, X = _char.X,
-                                                                Y = _char.Y, Amount = left, Dura = got.Dura, Graphic = got.Graphic,
-                                                                CustomName = got.CustomName, Owner = got.Owner });
+                PlaceOrLay(def, got.Amount, got.Dura, got.Graphic, got.CustomName, got.Owner, _char.X, _char.Y);
                 MarkDirty();
             }
         }
