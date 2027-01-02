@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Runtime.ExceptionServices;
 using System.Text;
 using Server;
@@ -8,12 +9,15 @@ using Xunit;
 namespace Tests;
 
 /// <summary>
-/// Gan, Lan and Saeroun trade: each had stock and no shop, and a keeper without a shop just stands there.
+/// Two things a player gets in full: Gan, Lan and Saeroun trade (each had stock and no shop), and a broken node pays its
+/// whole roll whatever the bag has room for. Neither would fail loudly: a keeper without a shop just stands there, and lost ore is not missed.
 /// </summary>
 [Collection("world")]
 public sealed class ShopsAndGatheringTests
 {
     private const int Gan = 106, Lan = 233, Saeroun = 320, Quentor = 337;
+    private const ushort CX = 10, CY = 10;
+    private const string BagFull = "You can't have more.";
     private static readonly TimeSpan Bound = TimeSpan.FromSeconds(30);
     private static int _serial;
 
@@ -139,7 +143,150 @@ public sealed class ShopsAndGatheringTests
         Assert.Empty(goods.Where(d => d.SellPrice > d.BuyPrice).Select(d => $"{d.Key}: sold for {d.BuyPrice}, bought for {d.SellPrice}"));
     }
 
+    // ---- a broken node ----------------------------------------------------------------------------------------------
+
+    /// <summary>How much of a yield the bag can take.</summary>
+    public enum Bag
+    {
+        /// <summary>All of it.</summary>
+        Room,
+
+        /// <summary>One more of each thing the node gives, whose limits are one stack; the other slots are free.</summary>
+        OneMoreToTheLimit,
+
+        /// <summary>As <see cref="OneMoreToTheLimit"/>, and no other slot is free.</summary>
+        OneMoreInAFullBag,
+
+        /// <summary>None: every slot holds something else.</summary>
+        Full,
+    }
+
+    /// <summary>
+    /// <b>A broken node pays its whole roll.</b> The same rolls are paid to an empty bag and to the bag under test, and
+    /// what reaches the second player, in the bag and at their feet together, is what reached the first. Each item lies
+    /// in one pile. The player reads the bag's own line once for each item that did not fit, and then the node's line,
+    /// as in RTK; with room, only the node's line.
+    /// </summary>
+    [Theory]
+    [InlineData("ore", Bag.Room)]
+    [InlineData("ore", Bag.OneMoreInAFullBag)]
+    [InlineData("ore", Bag.OneMoreToTheLimit)]
+    [InlineData("ore", Bag.Full)]
+    [InlineData("very_tall_wheat", Bag.Room)]
+    [InlineData("very_tall_wheat", Bag.OneMoreInAFullBag)]
+    [InlineData("very_tall_wheat", Bag.OneMoreToTheLimit)]
+    [InlineData("very_tall_wheat", Bag.Full)]
+    [InlineData("ginko_tree", Bag.Room)]
+    [InlineData("ginko_tree", Bag.Full)]
+    public void ABrokenNodePaysItsWholeRoll(string node, Bag bag)
+    {
+        var def = Content.HarvestNodes[node];
+        int dropped = 0, most = 0;
+        for (int seed = 1; seed <= 20; seed++)
+        {
+            var paid = Harvest(def, Bag.Room, seed);
+            Assert.Empty(paid.Ground);
+            Assert.InRange(paid.Gained.Values.Sum(), 1, 2 + def.Rolls);
+
+            var got = Harvest(def, bag, seed);
+            var all = got.Gained.ToDictionary(g => g.Key, g => g.Value);
+            foreach (var g in got.Ground)
+            {
+                Assert.Equal((CX, CY), (g.X, g.Y));
+                all[g.ItemId] = all.GetValueOrDefault(g.ItemId) + g.Amount;
+            }
+            Assert.Equal(paid.Gained.OrderBy(g => g.Key), all.OrderBy(g => g.Key));
+            Assert.Equal(got.Ground.Length, got.Ground.Select(g => g.ItemId).Distinct().Count());
+
+            var fits = paid.Gained.ToDictionary(g => g.Key, g => bag switch { Bag.Room => g.Value, Bag.Full => 0, _ => 1 });
+            Assert.Equal(fits.Where(f => f.Value > 0).OrderBy(f => f.Key), got.Gained.OrderBy(g => g.Key));
+
+            string Why(GroundItem g) => bag == Bag.Full ? BagFull
+                : $"{Content.ItemById(g.ItemId)!.Name}, You can't have more than {Content.ItemById(g.ItemId)!.CarryCap}.";
+            Assert.Equal(got.Ground.Select(Why).Append(def.Message), got.Lines);
+
+            dropped += got.Ground.Sum(g => g.Amount);
+            most = Math.Max(most, got.Ground.Sum(g => g.Amount));
+        }
+        if (bag == Bag.Room) Assert.Equal(0, dropped);
+        else Assert.True(most > 1, "no seed left more than one over, so losing the rest would not have shown");
+    }
+
+    /// <summary>
+    /// <b>The swing that breaks a node, with a full bag, on both clients.</b> The player drops the sickle beside the
+    /// wheat, as the client sends it. The sickle stays in the bag, the yield lies at their feet, and each pile is drawn
+    /// for them once.
+    /// </summary>
+    [Theory]
+    [InlineData(2005)]
+    [InlineData(2006)]
+    public void ASwingWithAFullBagLeavesTheYieldAtYourFeet(int port)
+    {
+        ushort map = SessionFixture.FreshMap();
+        var (s, o, c) = _fx.PlayerWith($"Reaper{Interlocked.Increment(ref _serial)}", ch =>
+        {
+            ch.MapXs = ch.MapYs = 30;
+            ch.Inventory.Add(new InvItem(0, ItemOf("basic_sickle").Id, 1));
+            FillFrom(ch, 1);
+        }, map, CX, CY, port);
+        try
+        {
+            _fx.World.AddMob(map, new Mob(_fx.World.AllocateMobId(), 1, CX, CY - 1, "Wheat", 1) { Key = "very_tall_wheat" });
+            o.Clear();
+            s.Receive(SessionFixture.Frame(ClientOp.DropItem, new byte[] { 1, 0, 0 }));
+
+            Assert.Equal((c.MaxInv, 1), (c.Inventory.Count, Count(c, "Basic sickle")));
+            var ground = _fx.World.ItemsOn(map);
+            Assert.Contains(ground, g => g.ItemId == ItemOf("wheat").Id);
+            Assert.All(ground, g => Assert.Equal((CX, CY), (g.X, g.Y)));
+            Assert.All(ground, g => Assert.Single(Drawn(o), id => id == g.Id));
+            Assert.Equal("You have gathered some Wheat.", SpellCastSupport.MiniTexts(o)[^1]);
+        }
+        finally { _fx.World.LeaveMap(s, map); }
+    }
+
     // ---- harness ----------------------------------------------------------------------------------------------------
+
+    private static readonly MethodInfo GiveHarvestYield =
+        typeof(Session).GetMethod("GiveHarvestYield", BindingFlags.Instance | BindingFlags.NonPublic)
+        ?? throw new MissingMethodException(nameof(Session), "GiveHarvestYield");
+
+    /// <summary>One broken node's payment to a new player on a map of their own, with the rolls <paramref name="seed"/>
+    /// gives: what the bag gained by item id, what lies on the ground, and what the player read.</summary>
+    private (Dictionary<int, int> Gained, GroundItem[] Ground, List<string> Lines) Harvest(Content.HarvestNodeDef def, Bag bag, int seed)
+    {
+        ushort map = SessionFixture.FreshMap();
+        var before = new Dictionary<int, int>();
+        var (s, o, c) = _fx.PlayerWith($"Miner{Interlocked.Increment(ref _serial)}", ch =>
+        {
+            ch.MapXs = ch.MapYs = 30;
+            byte slot = 0;
+            if (bag is Bag.OneMoreInAFullBag or Bag.OneMoreToTheLimit)
+                foreach (string key in def.Yield.Select(y => y.Item).Concat(def.Bonus.Select(b => b.Item)).Distinct())
+                {
+                    var item = ItemOf(key);
+                    Assert.True(item.StackCap > 1 && item.CarryCap == item.StackCap, $"{key} has no limit to reach");
+                    before[item.Id] = item.CarryCap - 1;
+                    ch.Inventory.Add(new InvItem(slot++, item.Id, item.CarryCap - 1));
+                }
+            if (bag is Bag.OneMoreInAFullBag or Bag.Full) FillFrom(ch, slot);
+        }, map, CX, CY);
+        try
+        {
+            s.WithState(() => GiveHarvestYield.Invoke(s, new object?[] { def, new Random(seed) }));
+            var gained = c.Inventory.Where(i => i.ItemId != ItemOf("frost_sabre").Id).GroupBy(i => i.ItemId)
+                .Select(g => (g.Key, N: g.Sum(i => i.Amount) - before.GetValueOrDefault(g.Key)))
+                .Where(g => g.N != 0).ToDictionary(g => g.Key, g => g.N);
+            return (gained, _fx.World.ItemsOn(map), SpellCastSupport.MiniTexts(o));
+        }
+        finally { _fx.World.LeaveMap(s, map); }
+    }
+
+    /// <summary>Something that does not stack in every slot from <paramref name="slot"/> on.</summary>
+    private static void FillFrom(Character c, int slot)
+    {
+        for (; slot < c.MaxInv; slot++) c.Inventory.Add(new InvItem((byte)slot, ItemOf("frost_sabre").Id, 1));
+    }
 
     /// <summary>A player beside an NPC the world has placed.</summary>
     private (Session S, RecordingOutbound O, Character C, Mob Npc) At(int npcId, uint coins = 0)
@@ -176,6 +323,12 @@ public sealed class ShopsAndGatheringTests
         var said = o.BodiesOf(ServerOp.Speech).Select(b => Encoding.ASCII.GetString(b).TrimEnd('\0')).ToList();
         Assert.True(said.Count(t => t.EndsWith(text, StringComparison.Ordinal)) == 1, $"not said once: {text} | said: {string.Join(" | ", said)}");
     }
+
+    /// <summary>The ids in every creature-list frame (<c>0x07</c>): a u16 count, then 12 bytes each, the id at +4.</summary>
+    private static List<uint> Drawn(RecordingOutbound o) =>
+        o.BodiesOf(ServerOp.CreatureList)
+         .SelectMany(b => Enumerable.Range(0, (b[0] << 8) | b[1]).Select(i => U32(b, 2 + 12 * i + 4)))
+         .ToList();
 
     /// <summary>The rows of the last NPC menu (<c>0x30</c>): the prompt's u16 length at [21], then a count and each row
     /// length-prefixed (<c>Session.SendNpcMenuP</c>).</summary>

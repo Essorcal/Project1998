@@ -101,31 +101,41 @@ public sealed partial class Session
     }
 
     /// <summary>Pay out a broken node: one guaranteed unit plus <c>Rolls</c> coin-flips of the yield table,
-    /// then one roll on the bonus table. A full pack stops the payout where it is and says so — the rest is
-    /// forfeit, which is RTK's behaviour too (its addItem simply fails).</summary>
-    private void GiveHarvestYield(Content.HarvestNodeDef def)
+    /// then one roll on the bonus table. What the bag has no room for lies at the player's feet, as RTK's
+    /// <c>addItem</c> (<c>pc_additem</c>) lays it: one pile for each item, with the bag's own line once for each.
+    /// The node's message follows either way, as in RTK's <c>after_death</c>. <paramref name="rng"/> is for a
+    /// test that needs the same rolls twice.</summary>
+    private void GiveHarvestYield(Content.HarvestNodeDef def, Random? rng = null)
     {
-        int given = 0;
-        bool room = true;
+        rng ??= Random.Shared;
+        bool gathered = false;
+        var over = new List<(string Item, int Amount)>();
 
-        for (int i = 0; room && i <= def.Rolls; i++)
+        for (int i = 0; i <= def.Rolls; i++)
         {
-            if (i > 0 && Random.Shared.Next(2) != 0) continue;     // RTK: `local rand = math.random(1, 2)`
-            var item = PickWeighted(def.Yield);
+            if (i > 0 && rng.Next(2) != 0) continue;     // RTK: `local rand = math.random(1, 2)`
+            var item = PickWeighted(def.Yield, rng);
             if (item is null) break;
-            if (GiveRewardItem(item, 1)) given++; else room = false;
+            Pay(item);
             // <- a skill point per item gathered would go here (RTK crafting.skillChanceIncrease)
         }
 
-        if (room && def.Bonus.Length > 0)
+        if (def.Bonus.Length > 0)
         {
-            double roll = Random.Shared.NextDouble() * 100.0, acc = 0;
+            double roll = rng.NextDouble() * 100.0, acc = 0;
             foreach (var (item, pct) in def.Bonus)
-                if (roll < (acc += pct)) { GiveRewardItem(item, 1); break; }   // remainder = nothing
+                if (roll < (acc += pct)) { Pay(item); break; }   // remainder = nothing
         }
 
-        if (!room) Notify("Your bags are full.");
-        else if (given > 0 && def.Message.Length > 0) Notify(def.Message);
+        foreach (var (item, amount) in over) gathered |= GiveRewardItem(item, amount, neverRefused: true);
+        if (gathered && def.Message.Length > 0) Notify(def.Message);
+
+        void Pay(string item)
+        {
+            if (HasRoomFor(item)) { gathered |= GiveRewardItem(item, 1); return; }
+            int at = over.FindIndex(o => o.Item == item);
+            if (at < 0) over.Add((item, 1)); else over[at] = (item, over[at].Amount + 1);
+        }
     }
 
     /// <summary>RTK's tree-felling tool breakage: 1-in-(base + this swing's damage), so a harder swing is a
@@ -141,13 +151,13 @@ public sealed partial class Session
 
     /// <summary>Pick one entry from a weighted table (weights are relative, so something always comes out).
     /// Null only if the table is empty.</summary>
-    private static string? PickWeighted((string Item, double Weight)[] table)
+    private static string? PickWeighted((string Item, double Weight)[] table, Random rng)
     {
         double total = 0;
         foreach (var (_, w) in table) total += w;
         if (total <= 0) return table.Length > 0 ? table[0].Item : null;
 
-        double roll = Random.Shared.NextDouble() * total, acc = 0;
+        double roll = rng.NextDouble() * total, acc = 0;
         foreach (var (item, w) in table)
             if (roll < (acc += w)) return item;
         return table[^1].Item;
