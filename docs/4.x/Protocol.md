@@ -1835,7 +1835,9 @@ Gotchas that cost real debugging time:
 `4f | picSize(u16BE) | pic[] | blurbLen(u8) | blurb[] | 00`. Parse both (mirrors the client's own
 `clif_changeprofile`: `picSize = u16BE(body[0]); text at body[2+picSize]`), persist to the character,
 and reply with a `0x02` "Your profile has been saved." message. A later `0x43` click then shows the
-player's own words + drawing.
+player's own words + drawing. The server takes a picture of up to 2,844 bytes, the client's own size (§9.5a).
+A larger one is ignored: the stored picture stays and the blurb is saved as usual. A stored picture over that
+size is not shown on the `0x34` card (`00 00` in its place).
 
 ### 9.5a Profile PICTURES — where they actually come from ✅ *(RE'd 2026-08-08)*
 
