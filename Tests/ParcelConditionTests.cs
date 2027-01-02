@@ -89,14 +89,91 @@ public sealed class ParcelConditionTests
         held.Dura = (ushort)(def.Durability - 1);
         from.SendFirstItem(to.Name);
         Assert.Equal((1, 0), (from.Shown(Refusal), from.Shown(Sent)));
+        Assert.False(from.AskedFor("Who do you want to send this"));       // told before a name is typed
         Assert.Same(held, Assert.Single(from.Character.Inventory));
         Assert.Equal(coins, from.Character.Coins);
         Assert.Empty(Parcel.ListFor(to.Name));
 
         held.Dura = def.Durability;
         from.SendFirstItem(to.Name);
+        Assert.True(from.AskedFor("Who do you want to send this"));
         Assert.Equal((1, 1), (from.Shown(Refusal), from.Shown(Sent)));
         Assert.Equal((int)def.Durability, Assert.Single(Parcel.ListFor(to.Name)).Dura);
+    }
+
+    /// <summary>An untouched pipe or wine, used once by the real use key while the box asks for the name, is refused after
+    /// the name with the line a used one always had, before the seal is spoken of: nothing leaves the bag or the purse, and
+    /// no parcel is made. A name that nobody has, or the sender's own, is still answered first. Red without the second
+    /// question (it goes, part-used).</summary>
+    [Theory]
+    [InlineData("herb_pipe", 100_000u)]
+    [InlineData("wine", 100_000u)]
+    [InlineData("herb_pipe", 0u)]
+    public void AnItemUsedWhileTheNameIsAskedIsRefused(string key, uint coins)
+    {
+        using var from = Join("PcnFrom");
+        using var to = Join("PcnTo");
+        from.Given(key);
+        from.Character.Coins = coins;
+        var held = Assert.Single(from.Character.Inventory);
+        int full = Content.ItemByKey(key)!.Durability;
+
+        from.SendFirstItem(to.Name, whileNamed: () => from.Use(held.Slot));
+
+        Assert.Equal((1, 0), (from.Shown(Refusal), from.Shown(Sent)));
+        Assert.Same(held, Assert.Single(from.Character.Inventory));
+        Assert.Equal((full - 1, coins), ((int)held.Dura, from.Character.Coins));
+        Assert.Empty(Parcel.ListFor(to.Name));
+
+        held.Dura = (ushort)full;
+        from.SendFirstItem("Nobody At All", whileNamed: () => from.Use(held.Slot));
+        Assert.Equal((1, 1), (from.Shown(Refusal), from.Shown("Character does not exist.")));
+        held.Dura = (ushort)full;
+        from.SendFirstItem(from.Name, whileNamed: () => from.Use(held.Slot));
+        Assert.Equal((1, 1), (from.Shown(Refusal), from.Shown("You can't send a parcel to yourself.")));
+    }
+
+    /// <summary>A pipe smoked to its end while the name is asked, or a sword put on, is no longer in the bag, and hears that
+    /// as before, not its condition. Red with the second question asked of an item that is gone.</summary>
+    [Theory]
+    [InlineData("herb_pipe")]
+    [InlineData("novice_sword")]
+    public void AnItemGoneWhileTheNameIsAskedIsSaidToBeGone(string key)
+    {
+        using var from = Join("PcnFrom");
+        using var to = Join("PcnTo");
+        from.Given(key);
+        uint coins = from.Character.Coins;
+        var held = Assert.Single(from.Character.Inventory);
+
+        from.SendFirstItem(to.Name, whileNamed: () =>
+        {
+            if (held.Dura > 1) held.Dura = 1;            // the pipe's last puff; the sword's wear
+            from.Use(held.Slot);
+        });
+
+        Assert.Empty(from.Character.Inventory);
+        Assert.Equal((0, 0, 1), (from.Shown(Refusal), from.Shown(Sent), from.Shown($"You no longer have 1 {Content.ItemByKey(key)!.Name}.")));
+        Assert.Equal(coins, from.Character.Coins);
+        Assert.Empty(Parcel.ListFor(to.Name));
+    }
+
+    /// <summary>An untouched item whose owner uses something else meanwhile still goes, for its seal.</summary>
+    [Fact]
+    public void AnUntouchedItemStillGoesWhenAnotherIsUsed()
+    {
+        using var from = Join("PcnFrom");
+        using var to = Join("PcnTo");
+        from.Given("herb_pipe");
+        from.Given("wine");
+        uint coins = from.Character.Coins;
+
+        from.SendFirstItem(to.Name, whileNamed: () => from.Use(1));
+
+        Assert.Equal((0, 1), (from.Shown(Refusal), from.Shown(Sent)));
+        Assert.Equal("wine", Content.ItemById(Assert.Single(from.Character.Inventory).ItemId)!.Key);
+        Assert.Equal(100, Assert.Single(Parcel.ListFor(to.Name)).Dura);
+        Assert.True(from.Character.Coins < coins);
     }
 
     // ===== players and the dialog ====================================================================
@@ -118,8 +195,9 @@ public sealed class ParcelConditionTests
             Session.WithState(() => Assert.True(Session.GiveRewardItem(key, amount)));
 
         /// <summary>Send Parcel, "Item", the first item listed, the amount where it is asked for, then the
-        /// recipient's name unless the messenger has refused the item, and the last box clicked away.</summary>
-        public void SendFirstItem(string to, int? amount = null)
+        /// recipient's name unless the messenger has refused the item, and the last box clicked away.
+        /// <paramref name="whileNamed"/> happens while the box asks for the name.</summary>
+        public void SendFirstItem(string to, int? amount = null, Action? whileNamed = null)
         {
             int refused = Shown(Refusal);
             Run(() => Session.ParcelSendFlow(_npc), () =>
@@ -127,10 +205,17 @@ public sealed class ParcelConditionTests
                 Session.Receive(Menu(2));
                 Session.Receive(Menu(1));
                 if (amount is { } n) Session.Receive(Input(n.ToString()));
-                if (Shown(Refusal) == refused) Session.Receive(Input(to));
+                if (Shown(Refusal) == refused)
+                {
+                    whileNamed?.Invoke();
+                    Session.Receive(Input(to));
+                }
                 Session.Receive(Next());
             });
         }
+
+        /// <summary>The use key on bag slot <paramref name="slot"/>, which smokes, drinks or puts on what is there.</summary>
+        public void Use(int slot) => Session.Receive(SessionFixture.Frame(ClientOp.UseItem, new[] { (byte)(slot + 1) }));
 
         /// <summary>Receive Parcel, with one waiting.</summary>
         public void Collect() => Run(() => Session.ParcelReceiveFlow(_npc), () => Session.Receive(Next()));
@@ -155,6 +240,10 @@ public sealed class ParcelConditionTests
                 return at >= 2 && (body[at - 2] << 8 | body[at - 1]) == want.Length && body.AsSpan(at).SequenceEqual(want);
             });
         }
+
+        /// <summary>Whether any box so far held <paramref name="question"/>.</summary>
+        public bool AskedFor(string question) =>
+            Outbound.BodiesOf(ServerOp.NpcDialog).Any(body => Encoding.ASCII.GetString(body).Contains(question, StringComparison.Ordinal));
 
         public void Dispose() => Fx.World.LeaveMap(Session, SessionFixture.HomeMap);
     }

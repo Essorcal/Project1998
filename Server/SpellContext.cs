@@ -23,7 +23,7 @@ public sealed class SpellContext
 
     /// <summary>What this cast strikes, resolved ONCE: the damage resolver's answer (<c>Session.ResolveDamageTarget</c>
     /// — an aimed id directly, else the faced tile, creature first), taken the first time a verb asks and kept for
-    /// the rest of the cast. <see cref="hasTarget"/>, <see cref="targetHp"/>, <see cref="fxTarget"/> and
+    /// the rest of the cast. <see cref="hasTarget"/>, <see cref="victimDistance"/>, <see cref="drain"/> and
     /// <see cref="damage"/> all read it, so a verb that reads its victim and then strikes it names one victim, or
     /// none.
     /// <para>They used to resolve separately, and the resolvers disagree on an id (#343's review, F2). Drain read its
@@ -188,6 +188,14 @@ public sealed class SpellContext
     /// axes (RTK's <c>distanceSquare</c>), or -1 when there is none. Earth strike and Nature's smite read it for their
     /// 10-tile reach (RTK <c>Spells/Subpaths/Druid/earth_strike.lua:10-14</c>).</summary>
     public double victimDistance        => _s.LuaVictimDistance(Victim);
+    /// <summary>Does this cast's victim (<see cref="Victim"/>), a creature, hold a status of <paramref name="category"/>,
+    /// such as "venoms" for any poison? False for a player and for none. Drain refuses a poisoned creature.</summary>
+    public bool victimHasStatus(string category) => _s.LuaVictimHasStatus(category, Victim);
+    /// <summary>Take all the vita this cast's victim (<see cref="Victim"/>) has left, if that is <paramref name="most"/> or
+    /// less: it dies whatever its armour or sleep, the caster pays <paramref name="manaCost"/> and is healed by what was taken,
+    /// with the spell's graphic over each. False, free and with nothing shown, for no creature, one that is dead by now, or one
+    /// with more. The vita is read as it is taken, so the heal is never more than the blow (<c>Session.LuaDrain</c>).</summary>
+    public bool drain(double most, double manaCost) => _s.LuaDrain((int)most, (int)manaCost, _sp, Victim);
     /// <summary>Full magic-attack sequence matching the C# Damage archetype exactly: mana check → this cast's victim
     /// (<see cref="Victim"/>; an NPC is none) → spend mana → deflect roll → apply. Returns false if the cast couldn't
     /// happen (no mana, with a notice; no victim, silently), true otherwise (including a deflect). Used by
@@ -209,11 +217,6 @@ public sealed class SpellContext
     /// <summary>Is this cast's heal target (<see cref="HealTarget"/>) a ghost? Shaman's solace answers one "You need
     /// a different type of cure." (RTK <c>shamans_solace.lua:23-26</c>).</summary>
     public bool   healIsGhost           => _s.LuaHealIsGhost(HealTarget);
-    /// <summary>Current HP of this cast's victim (<see cref="Victim"/>), 0 if it isn't a living mob the blow can hurt
-    /// (an NPC is no victim) — Drain's "is it weak enough" test and the amount of life it yields.</summary>
-    public double targetHp              => _s.LuaTargetMobHp(Victim);
-    /// <summary>Play this spell's own anim/sound over this cast's victim (<see cref="Victim"/>) instead of the caster.</summary>
-    public void fxTarget()              => _s.LuaFxTarget(_sp, Victim);
     /// <summary>Restore the caster's own mana (capped at max).</summary>
     public void restoreMana(double amt) => _s.LuaRestoreMana((int)System.Math.Round(amt));
     /// <summary>Apply a timed stat buff (e.g. "might"/"dam"/"hit") of <paramref name="amount"/> for
@@ -427,9 +430,9 @@ public sealed class SpellContext
     /// <summary>What a targeted cast is aimed at, resolved from the client target id or the faced tile:
     /// "player" (incl. a self-cast), "mob" (a mob/NPC/pet), or "none". Read by <c>arch_debuff</c>, which needs
     /// the distinction (Doze can land on a player, so <see cref="hasTarget"/> — mobs only — would refuse it).
-    /// It is <c>arch_debuff</c>'s first question, so it resolves this cast's one target (<see cref="StatusTarget"/>);
-    /// a cast aimed at nothing that falls back to the caster on a PvP map is "none" here, as it always was. The buff
-    /// verbs use <see cref="buffTarget"/> instead, which resolves AND remembers.</summary>
+    /// It reads this cast's one target (<see cref="StatusTarget"/>), which <see cref="dozeAtTheDead"/>,
+    /// <c>arch_debuff</c>'s first question, has resolved by then; a cast aimed at nothing that falls back to the caster on
+    /// a PvP map is "none" here, as it always was. The buff verbs use <see cref="buffTarget"/> instead, which resolves AND remembers.</summary>
     public string targetKind            => _s.LuaTargetBuffKind(StatusTarget);
 
     /// <summary>Roll the RTK magic-deflect check (only if the spell can fail) against what the cast is aimed at: a

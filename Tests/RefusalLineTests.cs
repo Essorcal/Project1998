@@ -458,7 +458,7 @@ public sealed class RefusalLineTests
     }
 
     /// <summary>Baekho's Cunning is no sanctuary (RTK's set does not hold it), at any tier: a Sanctuary over it lands as ever, for
-    /// 60 mana and five minutes, and the Cunning runs on beneath; the next one is refused. Red with the refusal asked of any
+    /// 60 mana and 185 seconds, and the Cunning runs on beneath; the next one is refused. Red with the refusal asked of any
     /// reduction of the target's rather than of the Sanctuary line's slot.</summary>
     [Theory]
     [InlineData(0.85)]

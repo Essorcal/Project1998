@@ -729,7 +729,7 @@ public sealed partial class Session
 
     /// <summary>The victim a damage verb reads and then strikes: the damage resolver's answer, which
     /// <c>SpellContext</c> takes once per cast and hands back to <see cref="LuaHasTarget"/>,
-    /// <see cref="LuaTargetMobHp"/>, <see cref="LuaFxTarget"/> and <see cref="LuaDamageTarget"/>, so the read
+    /// <see cref="LuaVictimDistance"/>, <see cref="LuaDrain"/> and <see cref="LuaDamageTarget"/>, so the read
     /// and the blow cannot name two targets (#343's review, F2).
     /// <para>An NPC is no victim (#348's review, F1). The resolver takes any living mob, and an NPC is one, but
     /// <c>World.TryDamage</c> refuses it, so a blow at one strikes nothing. Read as a victim, it let Drain heal its
@@ -869,6 +869,25 @@ public sealed partial class Session
             if (died) AwardKill(_char.Map, mob!);   // AwardExp shows "+N experience"; no separate caster flavor
             Log.Info($"      (lua) {sp.Name} -> mob {mob!.Id} '{mob.Name}' for {net} before any amplifier (raw {amt}, ac {mob.Ac}, died={died})");
         }
+        return true;
+    }
+
+    /// <summary>Drain and its three versions, once their verb has asked everything it asks (<c>ctx:drain</c>; RTK
+    /// <c>Spells/rogue/drain.lua</c>): take all the vita this cast's victim has left, if that is <paramref name="most"/> or
+    /// less, then charge <paramref name="mana"/>, heal the caster by what was taken, and let the creature die as any kill does.
+    /// <para>The blow comes first because it is the one step another player can get in front of
+    /// (<see cref="World.TryDrain"/>): the caster gains what it took and no more, and one that is dead by then, or back above
+    /// <paramref name="most"/>, is false, with nothing spent or shown.</para></summary>
+    internal bool LuaDrain(int most, int mana, SpellDef sp, (Mob? mob, Session? pc) victim)
+    {
+        if (victim.mob is not { } mob || !_world.TryDrain(_char.Map, mob, most, out int taken, out bool died, _char.Id)) return false;
+        LuaDebitMana(mana);
+        LuaFxTarget(sp, victim);     // the spell's graphic over the creature (unaligned 1, aligned 84)
+        LuaHeal(taken, sp);
+        LuaFxTarget(sp, victim);     // and again with the blow, as every damage spell draws its own
+        ShowDamageResult(mob.Id, mob, died);
+        if (died) AwardKill(_char.Map, mob);
+        Log.Info($"      (lua) {sp.Name} -> mob {mob.Id} '{mob.Name}' drained of {taken} (died={died})");
         return true;
     }
 
@@ -1409,10 +1428,10 @@ public sealed partial class Session
     /// <c>game-data/ServerTuning.csv</c>.</summary>
     private static byte HealBarCritByte => Content.HealCritByte;
 
-    /// <summary>Current HP of this cast's victim (0 if it isn't a living mob) — Drain reads it to decide whether
-    /// the creature is weak enough to absorb, and how much life that yields. The victim is the one the blow then
-    /// strikes (<see cref="LuaDamageVictim"/>).</summary>
-    internal int LuaTargetMobHp((Mob? mob, Session? pc) victim) => victim.mob is { Alive: true } m ? m.Hp : 0;
+    /// <summary>Does this cast's victim, a creature, hold a status of <paramref name="category"/> now? Any one in that slot,
+    /// whoever's: RTK's <c>target:checkIfCast(table)</c>.</summary>
+    internal bool LuaVictimHasStatus(string category, (Mob? mob, Session? pc) victim) =>
+        victim.mob is { } m && _world.MobHasStatus(m, category);
 
     /// <summary>Play THIS spell's own animation/sound on this cast's victim rather than on the caster — for
     /// spells whose documented effect is drawn over the victim (Drain's atlas gif is the target's).</summary>
@@ -3989,11 +4008,7 @@ public sealed partial class Session
         if (gi.ItemId < 0) { _char.Coins += (uint)gi.Amount; SendStats(); MarkDirty(); return; }
         var def = Content.ItemById(gi.ItemId);
         if (def is null) return;
-        int left = Math.Max(1, gi.Amount) - GivePlaced(def, gi.Amount, gi.Dura, gi.CustomName, owner: gi.Owner);
-        if (left > 0)
-            _world.DropItem(_char.Map, new GroundItem { Id = _world.AllocateItemId(), ItemId = gi.ItemId,
-                X = (ushort)tx, Y = (ushort)ty, Amount = left, Dura = gi.Dura, Graphic = gi.Graphic, CustomName = gi.CustomName,
-                Owner = gi.Owner });
+        PlaceOrLay(def, gi, (ushort)tx, (ushort)ty);   // the rest back where it lay
         Log.Info($"      Filch(lua) -> grabbed item {gi.ItemId} from ({tx},{ty})");
     }
 
@@ -5363,13 +5378,8 @@ public sealed partial class Session
         if (CasterGone($"give of '{itemKey}'")) return 0;
         var def = string.IsNullOrEmpty(itemKey) ? null : Content.ItemByKey(itemKey);
         if (def is null || amount <= 0) return 0;
-        ushort dura = def.Durability;
-        int placed = GivePlaced(def, amount, dura);
+        int placed = PlaceOrLay(def, amount, def.Durability, def.Icon, "", def.Bonded ? _char.Name : "", _char.X, _char.Y);
         int left = amount - placed;
-        if (left > 0)
-            _world.DropItem(_char.Map, new GroundItem { Id = _world.AllocateItemId(), ItemId = def.Id, X = _char.X, Y = _char.Y,
-                                                        Amount = left, Dura = dura, Graphic = def.Icon,
-                                                        Owner = def.Bonded ? _char.Name : "" });
         SaveChar();
         Log.Info($"      (lua) gave {placed} {def.Key} to '{_char.Name}'{(left > 0 ? $", {left} dropped at their feet" : "")}");
         return placed;
@@ -5764,7 +5774,8 @@ public sealed partial class Session
     /// pile still locked to someone else ("That item does not belong to you."), each refusal followed by
     /// <paramref name="refusal"/>; the rest are taken: coins into the purse (RTK sends no status for them, so the purse
     /// shows them at the next status), an item into the bag with its durability, engraved name and owner, what does not
-    /// fit lying at the caster's feet with the bag's line (RTK <c>addItem</c>, <c>pc_dropitemfull</c>). Returns how many
+    /// fit lying at the caster's feet with the bag's line (RTK <c>addItem</c>, <c>pc_dropitemfull</c>), still reserved if it
+    /// was the caster's own death pile (ours, not RTK's). Returns how many
     /// were taken. Nothing for a caster who is going away or replaced. Saved.</summary>
     internal int LuaPilfer(SpellDef sp, int spaces, string? refusal)
     {
@@ -5790,12 +5801,7 @@ public sealed partial class Session
                 taken++;
                 if (got.ItemId < 0) { _char.Coins += (uint)Math.Max(0, got.Amount); MarkDirty(); continue; }
                 if (Content.ItemById(got.ItemId) is not { } def) continue;
-                int placed = GivePlaced(def, got.Amount, got.Dura, got.CustomName, owner: got.Owner);
-                int left = got.Amount - placed;
-                if (left > 0)
-                    _world.DropItem(_char.Map, new GroundItem { Id = _world.AllocateItemId(), ItemId = got.ItemId, X = _char.X,
-                                                                Y = _char.Y, Amount = left, Dura = got.Dura, Graphic = got.Graphic,
-                                                                CustomName = got.CustomName, Owner = got.Owner });
+                PlaceOrLay(def, got, _char.X, _char.Y);
                 MarkDirty();
             }
         }

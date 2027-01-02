@@ -1002,8 +1002,8 @@ end
 -- is already in effect."; here they say what the other curses say. The Dishearten family says that second wording
 -- (curseBlockMsg below).
 -- Row: mana, category (curses/disheartens/...), stat, amount, duration. Removed later by a Cure of that category.
--- canCurse, hasStatus and applyCurse all read the cast's one target, resolved at canCurse (#343's
--- review, F1), so the slot checked is the slot written; a target that has left since is nobody.
+-- curseTargetIsDead, canCurse, hasStatus and applyCurse all read the cast's one target, resolved at the first of them
+-- (#343's review, F1), so the slot checked is the slot written; a target that has left since is nobody.
 -- Take-hold chance per curse category. Like HOLD_CHANCE above these are OURS: RTK's curse scripts have no
 -- failure roll at all, so a curse always stuck. A per-spell `chance` column in SpellParams.csv overrides.
 -- Note what this interacts with: because a landed curse OCCUPIES its category slot and blocks every other
@@ -1292,18 +1292,23 @@ end
 -- life it had left. Only works on a mob at or under row.amount HP (RTK 1000) -- "drains all animals/summons
 -- less than 1000 vita and gives you their remaining life". Nothing scales off the caster, so a level-99 mage
 -- and a level-80 one drain identically; the yield is entirely the victim's remaining HP.
+-- The drained creature always dies, whatever its armour or sleep, and two refusals come before the mana, as the scripts
+-- order them: a creature more than DRAIN_REACH tiles off on either axis (drain.lua:3-6, distanceSquare), then a poisoned
+-- one, by any poison and whoever's (:13-16, checkIfCast(venoms)). The project owner, 2027-01-02: "Kill, and RTK's limits".
+-- The blow used to be netted by the creature's armour, so one with good armour lived, its life already the caster's, and
+-- could be drained again. (A mythic boss keeps its stand at a lethal blow, this one too, as in RTK: World.TryDrain.)
+local DRAIN_REACH = 6
 function verbs.drain(ctx, row)
   local mana = row.mana or 60
+  -- Everything here reads ONE victim, resolved once (SpellContext.Victim). Only a creature is asked these two: an id that
+  -- names none, a player, or an NPC (which no blow can hurt) is no victim, and hears the last line below.
+  if ctx.hasTarget then
+    if ctx.victimDistance > DRAIN_REACH then ctx:say("Target is too far away!"); return false end
+    if ctx:victimHasStatus("venoms") then ctx:say("It doesn't work."); return false end
+  end
   if not ctx:enoughMana(mana) then ctx:say("Your will is too weak."); return false end
-  -- targetHp, fxTarget and damage all read ONE victim, resolved here once (SpellContext.Victim), so the life
-  -- you take and the creature you kill are the same one. No creature you could strike reads 0: an id that names
-  -- none, a player, or an NPC (which no blow can hurt, so it is no victim).
-  local hp = ctx.targetHp
-  if hp <= 0 or hp > (row.amount or 1000) then ctx:say("It doesn't work."); return false end
-  ctx:debitMana(mana)
-  ctx:fxTarget()                      -- the spell's own anim over the VICTIM (unaligned 1 / aligned 84)
-  ctx:heal(hp)                        -- their remaining life becomes yours...
-  ctx:damage(hp)                      -- ...and it kills them (normal death/loot/exp path)
+  -- The blow, the mana, the caster's gain and the kill, in one step (Session.LuaDrain).
+  if not ctx:drain(row.amount or 1000, mana) then ctx:say("It doesn't work."); return false end
   return true
 end
 
