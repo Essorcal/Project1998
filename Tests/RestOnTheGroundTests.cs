@@ -11,7 +11,7 @@ namespace Tests;
 /// What lies on the ground when a stack does not fit, site by site and field by field: the id, the item, the tile, the
 /// amount, the condition, the graphic, the engraved name, the owner, the map and the looter lock. And what the bag, the
 /// saved row, the log and the player's screen got. The sites differ on purpose, and each row here is one site's own rule:
-/// goods taken off the ground go back as they were, whoever holds the session; goods made for the player are not laid down
+/// goods taken off the ground go back as they were, the lock of the player's own death pile too, whoever holds the session; goods made for the player are not laid down
 /// by a session that is going away.
 ///
 /// <para><see cref="OnlyWhatDidNotFitTests"/> asks how much went where; this class asks what it is.</para>
@@ -112,8 +112,8 @@ public sealed class RestOnTheGroundTests
             var want = new List<Rest>();
             if (refused && offTheGround)                                        // never picked up
                 want.Add(new Rest(last - 1, item.Id, CX, ahead, Coming, 7, LaidIcon, engraved, "Somebody", map, s.PileKey, long.MaxValue));
-            else if (laid && offTheGround)                                      // as it was, but for the lock
-                want.Add(new Rest(last + 1, item.Id, CX, tile, Coming - fits, 7, LaidIcon, engraved, "Somebody", map, "", 0));
+            else if (laid && offTheGround)                                      // as it was, its lock too
+                want.Add(new Rest(last + 1, item.Id, CX, tile, Coming - fits, 7, LaidIcon, engraved, "Somebody", map, s.PileKey, long.MaxValue));
             else if (laid)                                                      // new goods, at the table's condition
                 want.Add(new Rest(last + 1, item.Id, CX, CY, Coming - fits, item.Durability, item.Icon, "", "", map, "", 0));
             Assert.Equal(want, _fx.World.ItemsOn(map).Select(Read));
@@ -193,6 +193,101 @@ public sealed class RestOnTheGroundTests
         finally { Clear(s, map); }
     }
 
+    /// <summary>What does not fit of a player's own death pile stays reserved for them, until the moment the whole pile was (the
+    /// project owner, 2027-01-02; RTK's <c>pc_dropitemfull</c> clears it). Until then another player standing on it reads
+    /// "That item does not belong to you." and a Filch comes up empty; the owner takes it the same way again, or with F1's
+    /// "Recover Death Pile". Once the time is up anyone may take it. Red with the rest laid down without the lock.</summary>
+    [Theory]
+    [MemberData(nameof(OwnPiles))]
+    public void TheRestOfYourOwnDeathPileStaysYours(Site site, Then then)
+    {
+        var item = ItemOf("pebble");
+        long end = Environment.TickCount64 + 200_000;                           // the time left, not a new five minutes
+        var (s, _, c) = Digger(c => { c.Inventory.Add(new InvItem(0, item.Id, 15, 7)); Fill(c, from: 1); }, CY);
+        Session? other = null;
+        try
+        {
+            int ahead = site is Site.Filch or Site.Pilfer ? CY - 1 : CY;
+            Lay(item, ahead, s.PileKey, end);
+            s.WithState(() => Bring(s, site, item));
+
+            var rest = Assert.Single(_fx.World.ItemsOn(Map));
+            Assert.Equal((5, s.PileKey, end), (rest.Amount, rest.Looter, rest.LockedUntil));
+
+            var (o2, out2, c2) = Digger(_ => { }, rest.Y);
+            other = o2;
+            out2.Clear();
+            Bring(o2, Site.Pickup, item);
+            Assert.Equal("That item does not belong to you.", Assert.Single(SpellCastSupport.MiniTexts(out2)));
+            c2.Y = (ushort)(rest.Y + 1);
+            o2.WithState(() => Bring(o2, Site.Filch, item));
+            Assert.Empty(c2.Inventory);
+            Assert.Same(rest, Assert.Single(_fx.World.ItemsOn(Map)));
+            c2.Y = rest.Y;
+
+            if (then == Then.AnotherTakesItLater)
+            {
+                rest.LockedUntil = Environment.TickCount64 - 1;                 // its time is up
+                Bring(o2, Site.Pickup, item);
+                Assert.Equal((item.Id, 5), (Assert.Single(c2.Inventory).ItemId, c2.Inventory[0].Amount));
+            }
+            else
+            {
+                _fx.World.LeaveMap(o2, Map);
+                c.Inventory.RemoveAll(i => i.Slot == 1);                        // room for the five
+                if (then == Then.TheOwnerRecoversIt) Assert.Equal((true, 1), s.WithState(() => (s.DeathPileInReach(), s.RecoverDeathPile())));
+                else if (site == Site.Pilfer) Bring(s, Site.Pickup, item);      // Pilfer laid it at their feet
+                else s.WithState(() => Bring(s, site, item));
+                Assert.Equal(25, c.Inventory.Where(i => i.ItemId == item.Id).Sum(i => i.Amount));
+            }
+            Assert.Empty(_fx.World.ItemsOn(Map));
+        }
+        finally
+        {
+            if (other is not null) Clear(other, Map);
+            Clear(s, Map);
+        }
+    }
+
+    /// <summary>What becomes of the reserved rest.</summary>
+    public enum Then { TheOwnerTakesIt, TheOwnerRecoversIt, AnotherTakesItLater }
+
+    public static TheoryData<Site, Then> OwnPiles
+    {
+        get
+        {
+            var rows = new TheoryData<Site, Then>();
+            foreach (var site in new[] { Site.Pickup, Site.PickupAll, Site.Filch, Site.Pilfer })
+                foreach (var then in Enum.GetValues<Then>()) rows.Add(site, then);
+            return rows;
+        }
+    }
+
+    /// <summary>Goods that are nobody's, or whose reservation has run out, the player's own or another's, go back with none.
+    /// Red with the lock copied whatever it says.</summary>
+    [Theory]
+    [InlineData(Site.Pickup)]
+    [InlineData(Site.PickupAll)]
+    [InlineData(Site.Filch)]
+    [InlineData(Site.Pilfer)]
+    public void NothingElseIsReserved(Site site)
+    {
+        var item = ItemOf("pebble");
+        foreach (string whose in new[] { "nobody's", "own", "another's" })
+        {
+            var (s, _, c) = Digger(c => { c.Inventory.Add(new InvItem(0, item.Id, 15, 7)); Fill(c, from: 1); }, CY);
+            try
+            {
+                string looter = whose switch { "own" => s.PileKey, "another's" => "another@1", _ => "" };
+                Lay(item, site is Site.Filch or Site.Pilfer ? CY - 1 : CY, looter, looter.Length == 0 ? 0 : Environment.TickCount64 - 1);
+                s.WithState(() => Bring(s, site, item));
+                var rest = Assert.Single(_fx.World.ItemsOn(Map));
+                Assert.Equal((whose, 5, "", 0L), (whose, rest.Amount, rest.Looter, rest.LockedUntil));
+            }
+            finally { Clear(s, Map); }
+        }
+    }
+
     // ---- harness ----------------------------------------------------------------------------------------------------
 
     private static void Bring(Session s, Site site, ItemDef item, int amount = Coming)
@@ -207,6 +302,16 @@ public sealed class RestOnTheGroundTests
             case Site.NpcGift:   Assert.True(s.GiveRewardItem(item.Key, amount)); break;
         }
     }
+
+    private (Session S, RecordingOutbound Out, Character C) Digger(Action<Character> bag, int y) =>
+        _fx.PlayerWith($"Rog{Interlocked.Increment(ref _serial)}", c => { c.MapXs = c.MapYs = 30; bag(c); }, Map, CX, (ushort)y);
+
+    private void Lay(ItemDef item, int y, string looter, long until) =>
+        _fx.World.DropItem(Map, new GroundItem
+        {
+            Id = _fx.World.AllocateItemId(), ItemId = item.Id, X = CX, Y = (ushort)y, Amount = Coming, Dura = 7,
+            Graphic = LaidIcon, Looter = looter, LockedUntil = until,
+        });
 
     private static Rest Read(GroundItem g) => new(g.Id, g.ItemId, g.X, g.Y, g.Amount, g.Dura, g.Graphic, g.CustomName, g.Owner,
                                                   g.OnMap, g.Looter, g.LockedUntil);

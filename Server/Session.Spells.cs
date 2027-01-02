@@ -4008,7 +4008,7 @@ public sealed partial class Session
         if (gi.ItemId < 0) { _char.Coins += (uint)gi.Amount; SendStats(); MarkDirty(); return; }
         var def = Content.ItemById(gi.ItemId);
         if (def is null) return;
-        PlaceOrLay(def, gi.Amount, gi.Dura, gi.Graphic, gi.CustomName, gi.Owner, (ushort)tx, (ushort)ty);   // the rest back where it lay
+        PlaceOrLay(def, gi, (ushort)tx, (ushort)ty);   // the rest back where it lay
         Log.Info($"      Filch(lua) -> grabbed item {gi.ItemId} from ({tx},{ty})");
     }
 
@@ -5774,7 +5774,8 @@ public sealed partial class Session
     /// pile still locked to someone else ("That item does not belong to you."), each refusal followed by
     /// <paramref name="refusal"/>; the rest are taken: coins into the purse (RTK sends no status for them, so the purse
     /// shows them at the next status), an item into the bag with its durability, engraved name and owner, what does not
-    /// fit lying at the caster's feet with the bag's line (RTK <c>addItem</c>, <c>pc_dropitemfull</c>). Returns how many
+    /// fit lying at the caster's feet with the bag's line (RTK <c>addItem</c>, <c>pc_dropitemfull</c>), still reserved if it
+    /// was the caster's own death pile (ours, not RTK's). Returns how many
     /// were taken. Nothing for a caster who is going away or replaced. Saved.</summary>
     internal int LuaPilfer(SpellDef sp, int spaces, string? refusal)
     {
@@ -5800,7 +5801,7 @@ public sealed partial class Session
                 taken++;
                 if (got.ItemId < 0) { _char.Coins += (uint)Math.Max(0, got.Amount); MarkDirty(); continue; }
                 if (Content.ItemById(got.ItemId) is not { } def) continue;
-                PlaceOrLay(def, got.Amount, got.Dura, got.Graphic, got.CustomName, got.Owner, _char.X, _char.Y);
+                PlaceOrLay(def, got, _char.X, _char.Y);
                 MarkDirty();
             }
         }

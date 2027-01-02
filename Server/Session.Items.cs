@@ -191,8 +191,8 @@ public sealed partial class Session
             if (gi.ItemId < 0) { _char.Coins += (uint)gi.Amount; SendStats(); MarkDirty(); continue; }   // coins -> purse
             var def = Content.ItemById(gi.ItemId);
             if (def is null) continue;
-            // A bond comes along off the ground. Pack full: what did not fit is back on the floor, so it isn't lost; stop grabbing.
-            int placed = PlaceOrLay(def, gi.Amount, gi.Dura, gi.Graphic, gi.CustomName, gi.Owner, _char.X, _char.Y);
+            // A bond comes along off the ground, and a death pile's lock stays on the rest. Pack full: what did not fit is back on the floor, so it isn't lost; stop grabbing.
+            int placed = PlaceOrLay(def, gi, _char.X, _char.Y);
             if (placed < Math.Max(1, gi.Amount)) return;
         } while (pickAll);                                // ',' runs once; '<' loops until the tile is empty
     }

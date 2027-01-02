@@ -96,14 +96,29 @@ public sealed partial class Session : QuestState.ISessionStore
     /// and owner. Returns how many went into the bag. Whether goods may still be laid down for a session that is going away is
     /// the caller's to ask first: what came off the ground always goes back, what is made for the player does not
     /// (<see cref="LuaGiveItem"/>). Takes the world lock, so never under the write gate (docs/common/Locking.md).</summary>
-    private int PlaceOrLay(ItemDef def, int amount, ushort dura, ushort graphic, string customName, string owner, ushort x, ushort y)
+    private int PlaceOrLay(ItemDef def, int amount, ushort dura, ushort graphic, string customName, string owner, ushort x, ushort y,
+                           string looter = "", long lockedUntil = 0)
     {
         int placed = GivePlaced(def, amount, dura, customName, owner: owner);
         int left = Math.Max(1, amount) - placed;
         if (left > 0)
             _world.DropItem(_char.Map, new GroundItem { Id = _world.AllocateItemId(), ItemId = def.Id, X = x, Y = y, Amount = left,
-                                                        Dura = dura, Graphic = graphic, CustomName = customName, Owner = owner });
+                                                        Dura = dura, Graphic = graphic, CustomName = customName, Owner = owner,
+                                                        Looter = looter, LockedUntil = lockedUntil });
         return placed;
+    }
+
+    /// <summary><see cref="PlaceOrLay(ItemDef, int, ushort, ushort, string, string, ushort, ushort, string, long)"/> for a pile
+    /// just taken off the ground (a pick-up, Filch, Pilfer): the rest is as the pile was. Of the player's own death pile it
+    /// also stays reserved for them until the same moment, as F1's recovery leaves it (<see cref="RecoverDeathPile"/>).
+    /// <para>That is the project owner's decision (2027-01-02, "Keep it reserved") and not RTK's: its
+    /// <c>pc_dropitemfull</c> (<c>rtk/src/map/pc.c</c>) clears the looters, so there anyone may take the rest at once. A
+    /// reservation that has run out is not laid down again.</para></summary>
+    private int PlaceOrLay(ItemDef def, GroundItem pile, ushort x, ushort y)
+    {
+        bool own = pile.BelongsTo(PileKey);
+        return PlaceOrLay(def, pile.Amount, pile.Dura, pile.Graphic, pile.CustomName, pile.Owner, x, y,
+                          own ? pile.Looter : "", own ? pile.LockedUntil : 0);
     }
 
     /// <summary>How many more of <paramref name="def"/> the bag may take before hitting its inventory-wide
