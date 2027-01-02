@@ -388,6 +388,9 @@ public sealed class SpellContext
     /// yourself, or a mob/pet). False when nothing resolves; say nothing, a cast that finds nothing is silent.
     /// Every other buff primitive reads this resolution, so call it first.</summary>
     public bool buffTarget(string mode) => _s.LuaBuffTarget(mode, _targetId);
+    /// <summary>How long a creature holds a script's figure, as RTK's creature timer counts it: 1.5 s for each 1,000
+    /// (<see cref="World.CreatureTimerMs"/>).</summary>
+    public double creatureTimerMs(double figure) => World.CreatureTimerMs((int)figure);
     /// <summary>Is the resolved buff target a player, the caster included? False for a creature.</summary>
     public bool buffTargetIsPlayer() => _s.LuaBuffTargetIsPlayer;
     /// <summary>Does the resolved buff target already carry a status in this exclusivity category (RTK

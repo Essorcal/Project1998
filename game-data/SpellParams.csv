@@ -27,7 +27,7 @@ bolster_poet,ward,1000,,,-4,,bolsters,armor,37000,"Bolster: ward, armor -4 (bett
 dark_armor_poet,ward,1000,,,-4,,bolsters,armor,37000,Dark Armor: bolster clone,rtk-lua,,,,,
 life_armor_poet,ward,1000,,,-4,,bolsters,armor,37000,Life Armor: bolster clone,rtk-lua,,,,,
 armor_of_elements_poet,ward,1000,,,-4,,bolsters,armor,37000,Armor of Elements: bolster clone,rtk-lua,,,,,
-harden_armor_mage,ward,30,,,-10,,hardarmors,armor,300000,"Harden Armor: ward, armor -10; hardarmors family (independent of bolster); 300s, 185s on a player on a PvP map (spell_verbs.lua ARENA_PROTECTION, this and its seven clones); PC or mob",rtk-lua,,,,,
+harden_armor_mage,ward,30,,,-10,,hardarmors,armor,300000,"Harden Armor: ward, armor -10; hardarmors family (independent of bolster); 300s, 185s on a player on a PvP map, 450s on a creature (spell_verbs.lua protectionMs, this and its seven clones); PC or mob",rtk-lua,,,,,
 thicken_skin_mage,ward,30,,,-10,,hardarmors,armor,300000,Thicken Skin: harden clone,rtk-lua,,,,,
 shield_of_life_mage,ward,30,,,-10,,hardarmors,armor,300000,Shield of Life: harden clone,rtk-lua,,,,,
 elemental_armor_mage,ward,30,,,-10,,hardarmors,armor,300000,Elemental Armor: harden clone,rtk-lua,,,,,

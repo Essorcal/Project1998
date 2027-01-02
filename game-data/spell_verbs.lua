@@ -119,24 +119,28 @@ local function buff_slot(ctx)
   return nil
 end
 
--- HOW LONG A PROTECTION LASTS IN AN ARENA. Sanctuary, Harden Armor and Valor and their versions, mage's and poet's, 24 spells,
+-- HOW LONG A PROTECTION LASTS. Sanctuary, Harden Armor and Valor and their versions, mage's and poet's, 24 spells,
 -- run their row's 300 s, and 185 s on a player where the caster may attack them, the caster themselves and their friends
 -- included (the project owner, 2027-01-01, as RTK). Each script says so at its top, `if player:canPK(target) then duration =
 -- 185000` (rtklua/Accepted/Spells/mage/ and poet/: sanctuary.lua, harden_armor.lua, valor.lua, in each of the four), and RTK's
 -- canPK asks the target's map, or a player-killer's mark, which this server does not have (Accepted/player.lua:3734-3744),
 -- and never whether they are the caster or a friend; this server's canPK is the PvP map.
--- A creature keeps the 300 s: Harden Armor's and Valor's scripts ask for a player, and a Sanctuary lands on none here.
+-- On a creature, a boss too and on any map, Harden Armor and Valor hold as RTK's creature timer counts the 300,000: 450 s (the
+-- project owner, 2027-01-02, "Harden Armor and Valor last 450 s on a creature instead of 300 s, by the same timer rule"). That
+-- a Harden Armor lands on a creature at all is this server's, for a pet: its scripts stop there (harden_armor.lua:29-30 and
+-- kin), where Valor's do not. A Sanctuary lands on none here.
 local ARENA_PROTECTION_MS = 185000
-local ARENA_PROTECTION = {}
+local PROTECTION = {}
 for _, k in ipairs({ "sanctuary", "protect_soul", "guard_life", "magic_shield",
                      "harden_armor", "thicken_skin", "shield_of_life", "elemental_armor",
                      "valor", "strengthen", "bless_muscles", "power_burst" }) do
-  ARENA_PROTECTION[k .. "_mage"] = true
-  ARENA_PROTECTION[k .. "_poet"] = true
+  PROTECTION[k .. "_mage"] = true
+  PROTECTION[k .. "_poet"] = true
 end
 local function protectionMs(ctx, dur, atPlayer)
-  if atPlayer and ARENA_PROTECTION[ctx.spellKey] and ctx:mapPvp(ctx.map) then return ARENA_PROTECTION_MS end
-  return dur
+  if not PROTECTION[ctx.spellKey] then return dur end
+  if not atPlayer then return ctx:creatureTimerMs(dur) end
+  return ctx:mapPvp(ctx.map) and ARENA_PROTECTION_MS or dur
 end
 
 -- Buff + TargetBuff: ONE body. The two archetypes differ only in WHO the buff lands on -- the caster (Buff has

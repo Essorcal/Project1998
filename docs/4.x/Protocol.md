@@ -3438,7 +3438,9 @@ have a row (100 % of the four caster classes' teachable sets); the rest fall bac
   a stat delta — is the one branch, and is players-only; that slot is its exclusivity slot too, so a Sanctuary is
   refused, free, on a player already in one (a cast, a potion, a Muse's song, a Good earth trap; not Baekho's
   Cunning). Sanctuary, Harden Armor and Valor and their versions, mage's and poet's, last 300 s, and 185 s on any player
-  on a PvP map, the caster included (RTK's `canPK`, which asks the map; `spell_verbs.lua`'s `ARENA_PROTECTION`).
+  on a PvP map, the caster included (RTK's `canPK`, which asks the map; `spell_verbs.lua`'s `protectionMs`). On a creature,
+  a boss too, a Harden Armor or a Valor lasts 450 s, its 300,000 as RTK's creature timer counts it. A creature has no such
+  slot, so a recast there starts the time anew.
   Keeping these as two bodies is precisely how the slot guard came to be enforced on one and not the other.
 - **Debuff** → paralyze/sleep: freezes the target mob's wandering (`Mob.FrozenUntil`, honoured by `World.Tick`)
   for the RTK duration, subject to the spell's hit-chance roll. RTK's creature timer takes 1,000 off a script's figure every

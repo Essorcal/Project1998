@@ -8,8 +8,8 @@ namespace Tests;
 
 /// <summary>
 /// Sanctuary, Harden Armor and Valor and their versions, mage's and poet's, last 185 s on a player on a PvP map, and 300 s
-/// everywhere else and on a creature (the project owner, 2027-01-01, as RTK). They lasted 300 s everywhere, and nothing
-/// complained.
+/// in a town (the project owner, 2027-01-01, as RTK). On a creature a Harden Armor and a Valor last 450 s, the 300,000 as
+/// RTK's creature timer counts it (2027-01-02). They lasted 300 s everywhere, and nothing complained.
 /// <para>All 24 scripts open with it, read one by one: <c>duration = 300000</c>, and <c>185000</c> if <c>player:canPK(target)</c>
 /// (<c>rtklua/Accepted/Spells/</c> <c>mage/</c> and <c>poet/</c>, <c>sanctuary.lua</c>, <c>harden_armor.lua</c>,
 /// <c>valor.lua</c>). canPK asks the target's map, and not who they are (<c>Accepted/player.lua:3734-3744</c>), so the
@@ -20,7 +20,7 @@ namespace Tests;
 public sealed class ArenaProtectionLengthTests
 {
     private const ushort Town = 64705, Arena = 3018;   // content-free; PvP on and no spawns
-    private const int ArenaMs = 185_000, ElsewhereMs = 300_000;
+    private const int ArenaMs = 185_000, ElsewhereMs = 300_000, CreatureMs = 450_000;
     private const string Taken = "Another spell of that type is already in effect.";
 
     private static readonly FieldInfo NextActionTick = Private("_nextActionTick"), ActionCount = Private("_actionCount"),
@@ -74,26 +74,52 @@ public sealed class ArenaProtectionLengthTests
                 });
     }
 
-    /// <summary>A Harden Armor or a Valor on a creature keeps its 300 s on a PvP map: the scripts ask for a player
-    /// (<c>target.blType == BL_PC</c>). A Sanctuary lands on none. Red with the PvP length given by the map alone.</summary>
+    /// <summary>A Harden Armor or a Valor on a creature, ordinary or a boss, in a town or on a PvP map: its armour or its might runs
+    /// 450 s, and is taken back whole by the world's own tick when that is up. A creature has no slot for either, so a recast is
+    /// not refused: it starts the 450 s anew and does not add to it. A Sanctuary lands on none. Red with the creature timer out of
+    /// <c>protectionMs</c> (300 s), with it kept from a boss, and with the PvP length given by the map alone.</summary>
     [Theory]
     [MemberData(nameof(The24))]
-    public void OnACreatureItIs300SecondsInAnArenaToo(string key) => With(Arena, key, (caster, _) =>
+    public void OnACreatureItIs450Seconds(string key)
     {
-        var mob = new Mob(_fx.World.AllocateMobId(), 1, 16, 41, "Warded", 1_000);
-        _fx.World.AddMob(Arena, mob);
-        try
-        {
-            long before = Environment.TickCount64;
-            string line = Cast(caster, mob.Id);
-            long after = Environment.TickCount64;
-            if (IsSanctuary(key)) { Assert.Equal($"{Content.SpellByKey(key)!.Name} has no effect on that.", line); return; }
-            long until = 0;
-            _fx.World.UnderWorldLockForTest(() => until = Assert.Single(mob.Buffs!).ExpiresAt);
-            Assert.InRange(until, before + ElsewhereMs, after + ElsewhereMs);
-        }
-        finally { _fx.World.DespawnMob(Arena, mob); }
-    });
+        foreach (ushort map in new[] { Town, Arena })
+            foreach (bool boss in new[] { false, true })
+                With(map, key, (caster, _) =>
+                {
+                    var mob = new Mob(_fx.World.AllocateMobId(), 1, 16, 41, "Warded", 1_000) { IsBoss = boss };
+                    _fx.World.AddMob(map, mob);
+                    try
+                    {
+                        var bare = (mob.Ac, mob.MinDam, mob.MaxDam);
+                        (int, int, int) warded = default;
+                        for (int cast = 0; cast < 2; cast++)
+                        {
+                            long before = Environment.TickCount64;
+                            string line = Cast(caster, mob.Id);
+                            long after = Environment.TickCount64;
+                            if (IsSanctuary(key)) { Assert.Equal($"{Content.SpellByKey(key)!.Name} has no effect on that.", line); return; }
+                            Assert.Equal($"You cast {Content.SpellByKey(key)!.Name}.", line.Split(" | ")[^1]);
+                            _fx.World.UnderWorldLockForTest(() =>
+                            {
+                                var b = Assert.Single(mob.Buffs!);
+                                Assert.InRange(b.ExpiresAt, before + CreatureMs, after + CreatureMs);
+                                b.ExpiresAt -= 100_000;   // 100 s on: the recast's end is its own
+                                if (cast == 0) warded = (mob.Ac, mob.MinDam, mob.MaxDam);
+                                Assert.NotEqual(bare, warded);
+                                Assert.Equal(warded, (mob.Ac, mob.MinDam, mob.MaxDam));
+                            });
+                        }
+                        _fx.World.UnderWorldLockForTest(() =>
+                        {
+                            Assert.Single(mob.Buffs!).ExpiresAt = Environment.TickCount64 - 1;
+                            World.MobAiTick.Step(_fx.World.MobTickContextForTest(map), mob);
+                            Assert.Equal(bare, (mob.Ac, mob.MinDam, mob.MaxDam));
+                            Assert.Empty(mob.Buffs!);
+                        });
+                    }
+                    finally { _fx.World.DespawnMob(map, mob); }
+                });
+    }
 
     /// <summary>The list, the end and the recast agree, one of each family on a PvP map: 100 s in, it is still listed and a recast is
     /// refused; 185 s in it is off the list, a Valor has said its end line, and a recast lands for 185 s more. Red at 300 s: at 185
