@@ -18,7 +18,8 @@ namespace Server;
 ///
 /// <para>Everything else is RTK's: a two-minute exclusive claim on the node, a fixed per-swing damage
 /// (65 unskilled, rising with the crafting skill) rather than your weapon's, a 1-in-33 critical that
-/// quintuples it, a yield rolled once when the node breaks, and — for trees — a chance the tool snaps.</para>
+/// quintuples it, a yield rolled once when the node breaks, and — for trees — a chance the tool snaps and
+/// no swing at all with no room for the wood.</para>
 ///
 /// <para><b>Not modelled yet:</b> crafting skill LEVELS. RTK scales both the swing damage (65 → 235) and the
 /// ore quality table by an eleven-tier skill rank, and grants a skill point per item gathered. We have no
@@ -40,6 +41,15 @@ public sealed partial class Session
     {
         var (node, def, toolIndex) = FindHarvestNode(tool);
         if (node is null || def is null) return false;
+
+        // A tree asks for room before every swing (RTK ginko_tree.lua), and a refusal costs nothing: no claim, no
+        // damage, no wear, and the axe stays in the bag.
+        if (def.NeedsRoomFor.Length > 0 && !HasRoomFor(def.NeedsRoomFor))
+        {
+            if (AtLimitOf(def.NeedsRoomFor)) CarryCapNotice(Content.ItemByKey(def.NeedsRoomFor)!);
+            else Notify("Your bags are full.");
+            return true;
+        }
 
         // Claim: the node belongs to whoever started it, for two minutes. Lapsed claims are settled lazily
         // rather than on a world tick — a node nobody is touching has nothing to observe it, so healing it on

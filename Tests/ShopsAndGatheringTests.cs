@@ -285,6 +285,92 @@ public sealed class ShopsAndGatheringTests
         finally { _fx.World.LeaveMap(s, map); }
     }
 
+    /// <summary>What is in the bag when the axe is dropped at a tree.</summary>
+    public enum Axe
+    {
+        /// <summary>The most Ginko wood allowed, and free slots.</summary>
+        WoodAtItsLimit,
+
+        /// <summary>The most Ginko wood allowed, and no free slot.</summary>
+        WoodAtItsLimitInAFullBag,
+
+        /// <summary>No Ginko wood and no free slot.</summary>
+        FullBag,
+
+        /// <summary>No free slot, and one more Ginko wood fits with what is there.</summary>
+        OneMoreInAFullBag,
+
+        /// <summary>A free slot.</summary>
+        Room,
+    }
+
+    /// <summary>
+    /// <b>A tree is not swung at with no room for its wood, and the refusal costs nothing.</b> The player drops the axe
+    /// beside the tree, as the client sends it. They read one line, the limit's first as in RTK, even at a tree somebody
+    /// else is cutting. The axe stays in the bag, the tree is not hit and not claimed, and there is no swing to see. With
+    /// room for one the swing lands.
+    /// </summary>
+    [Theory]
+    [InlineData(Axe.WoodAtItsLimit, "axe", 2005, "Ginko wood, You can't have more than 100.")]
+    [InlineData(Axe.WoodAtItsLimit, "hunangs_axe", 2006, "Ginko wood, You can't have more than 100.")]
+    [InlineData(Axe.WoodAtItsLimitInAFullBag, "axe", 2005, "Ginko wood, You can't have more than 100.")]
+    [InlineData(Axe.FullBag, "axe", 2005, "Your bags are full.")]
+    [InlineData(Axe.FullBag, "hunangs_axe", 2006, "Your bags are full.")]
+    [InlineData(Axe.OneMoreInAFullBag, "axe", 2005, null)]
+    [InlineData(Axe.Room, "axe", 2006, null)]
+    public void ATreeIsNotSwungAtWithNoRoomForItsWood(Axe bag, string axe, int port, string? refusal)
+    {
+        ushort map = SessionFixture.FreshMap();
+        var wood = ItemOf("ginko_wood");
+        var (s, o, c) = _fx.PlayerWith($"Cutter{Interlocked.Increment(ref _serial)}", ch =>
+        {
+            ch.MapXs = ch.MapYs = 30;
+            ch.Inventory.Add(new InvItem(0, ItemOf(axe).Id, 1));
+            int held = bag switch { Axe.WoodAtItsLimit or Axe.WoodAtItsLimitInAFullBag => wood.CarryCap, Axe.OneMoreInAFullBag => wood.CarryCap - 1, _ => 0 };
+            if (held > 0) ch.Inventory.Add(new InvItem(1, wood.Id, held));
+            if (bag is not (Axe.WoodAtItsLimit or Axe.Room)) FillFrom(ch, ch.Inventory.Count);
+        }, map, CX, CY, port);
+        try
+        {
+            var tree = new Mob(_fx.World.AllocateMobId(), 1, CX, CY - 1, "Ginko tree", 10_000) { Key = "ginko_tree" };
+            _fx.World.AddMob(map, tree);
+            var before = c.Inventory.Select(i => (i.Slot, i.ItemId, i.Amount)).ToList();
+            void Drop()
+            {
+                o.Clear();
+                s.Receive(SessionFixture.Frame(ClientOp.DropItem, new byte[] { 1, 0, 0 }));
+            }
+
+            Drop();
+            Assert.Empty(_fx.World.ItemsOn(map));
+            if (refusal is null)
+            {
+                Assert.True(tree.Hp < tree.MaxHp, "the tree was not hit");
+                Assert.Equal(c.Id, tree.HarvestClaimBy);
+                Assert.Single(o.BodiesOf(ServerOp.Action));
+                Assert.DoesNotContain("Your bags are full.", SpellCastSupport.MiniTexts(o));
+                return;
+            }
+            Assert.Equal(new[] { refusal }, SpellCastSupport.MiniTexts(o));
+            Assert.Equal((tree.MaxHp, 0u, 0L), (tree.Hp, tree.HarvestClaimBy, tree.HarvestClaimUntil));
+            Assert.Empty(o.BodiesOf(ServerOp.Action));
+            Assert.Equal(before, c.Inventory.Select(i => (i.Slot, i.ItemId, i.Amount)));
+
+            Assert.True(_fx.World.TryClaimHarvestNode(tree, c.Id + 1, 120_000));
+            Drop();
+            Assert.Equal(new[] { refusal }, SpellCastSupport.MiniTexts(o));
+            Assert.Equal(c.Id + 1, tree.HarvestClaimBy);
+        }
+        finally { _fx.World.LeaveMap(s, map); }
+    }
+
+    /// <summary>Only the tree asks for room: RTK's wheat and ore scripts do not. The sickle's swing with a full bag is
+    /// <see cref="ASwingWithAFullBagLeavesTheYieldAtYourFeet"/>; this is every other node by its row.</summary>
+    [Fact]
+    public void OnlyATreeAsksForRoom() =>
+        Assert.Equal(new[] { ("ginko_tree", "ginko_wood") },
+            Content.HarvestNodes.Values.Where(n => n.NeedsRoomFor.Length > 0).Select(n => (n.NodeMob, n.NeedsRoomFor)));
+
     // ---- the bank ---------------------------------------------------------------------------------------------------
 
     /// <summary>A withdrawal asked for by voice, and what the vault and the bag hold.</summary>

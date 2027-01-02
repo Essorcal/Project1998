@@ -969,6 +969,7 @@ public static partial class Content
                 Weighted("Yield"), I("Rolls"), Weighted("Bonus"),
                 Clean(col.Require("BreakChance", "")).Split('|', StringSplitOptions.RemoveEmptyEntries)
                     .Select(s => int.TryParse(s, out var v) ? v : 0).ToArray(),
+                Clean(col.Require("NeedsRoomFor", "")),
                 Clean(col.Require("Message", "")));
             col.Keep();
         }
