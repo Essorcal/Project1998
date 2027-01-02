@@ -16,7 +16,7 @@ namespace Tests;
 [Collection("world")]
 public sealed class ShopsAndGatheringTests
 {
-    private const int Gan = 106, Lan = 233, Saeroun = 320, Quentor = 337;
+    private const int Gan = 106, Lan = 233, Saeroun = 320, Quentor = 337, Baegi = 24, Pitch = 69;
     private const int Walsuk = 52;          // an inn keeper (InnNpc: shop and bank), map 2
     private const ushort CX = 10, CY = 10;
     private const string BagFull = "You can't have more.";
@@ -120,6 +120,44 @@ public sealed class ShopsAndGatheringTests
             OnOwnThread(() => s.Receive(Say($"i buy {name.ToLowerInvariant()}")));
             AssertSaid(o, $"Saeroun: I do not sell {name} here, please check elsewhere.");
             Assert.Equal((10_000u, 0), (c.Coins, c.Inventory.Count));
+        }
+        finally { _fx.World.LeaveMap(s, s.CharMap); }
+    }
+
+    /// <summary>The three ring shops buy the worked ambers, as RTK's do (<c>NPCs/Common/ring_shop.lua</c>, which joins
+    /// their keys from parts), each for half its price.</summary>
+    [Theory]
+    [InlineData(Lan)]
+    [InlineData(Baegi)]
+    [InlineData(Pitch)]
+    public void ARingShopBuysTheWorkedAmbers(int keeper)
+    {
+        (string Name, int Pays)[] ambers =
+        {
+            ("Tarnished amber", 120), ("Tarnished dk amber", 200), ("Tarnished yw amber", 500), ("Tarnished wt amber", 400),
+            ("Crafted amber", 400), ("Crafted dk amber", 800), ("Crafted yw amber", 1_750), ("Crafted wt amber", 1_200),
+            ("Well cftd amber", 800), ("Well cftd dk amber", 2_000), ("Well cftd yw amber", 5_000), ("Well cftd wt amber", 5_000),
+        };
+        string called = Content.NpcById(keeper)!.Name;
+        var (s, o, c, _) = At(keeper, configure: ch =>
+        {
+            foreach (var (name, _) in ambers)
+                ch.Inventory.Add(new InvItem((byte)ch.Inventory.Count, Content.Items.Single(i => i.Name == name).Id, 1));
+        });
+        try
+        {
+            OnOwnThread(() =>
+            {
+                uint coins = 0;
+                foreach (var (name, pays) in ambers)
+                {
+                    Assert.Equal(1, Count(c, name));
+                    o.Clear();
+                    s.Receive(Say($"buy my {name.ToLowerInvariant()}"));
+                    AssertSaid(o, $"{called}: I bought {name} for {pays} coins.");
+                    Assert.Equal((coins += (uint)pays, 0), (c.Coins, Count(c, name)));
+                }
+            });
         }
         finally { _fx.World.LeaveMap(s, s.CharMap); }
     }
