@@ -1835,7 +1835,9 @@ Gotchas that cost real debugging time:
 `4f | picSize(u16BE) | pic[] | blurbLen(u8) | blurb[] | 00`. Parse both (mirrors the client's own
 `clif_changeprofile`: `picSize = u16BE(body[0]); text at body[2+picSize]`), persist to the character,
 and reply with a `0x02` "Your profile has been saved." message. A later `0x43` click then shows the
-player's own words + drawing.
+player's own words + drawing. The server takes a picture of up to 2,844 bytes, the client's own size (§9.5a).
+A larger one is ignored: the stored picture stays and the blurb is saved as usual. A stored picture over that
+size is not shown on the `0x34` card (`00 00` in its place).
 
 ### 9.5a Profile PICTURES — where they actually come from ✅ *(RE'd 2026-08-08)*
 
@@ -4594,6 +4596,12 @@ keeps it open) msgLen(u8) message[...] trailer(u8=7)`. Replying with only a 0x0D
 window ("Your post didn't go through due to an error"). RTK's canonical texts: "Your message has been
 posted." / "Your message has been sent." / "User does not exist." / "The message has been deleted." /
 "You can only delete your own messages.".
+
+**Limits (RTK `boards_post` and `nmail_write`, `rtk/src/map/map.c`).** Sub-4 and sub-6 take a subject of at most
+52 bytes and a text of at most 4,000, counted as sent. A longer one is answered with the failure ack and "That
+letter didn't go through.", ahead of the empty-subject, empty-text and no-such-user lines, and nothing is stored
+(RTK refuses it without a word to the player). A kept copy's `[To <name>] <subject>` may pass 52. A stored text
+over 4,000 bytes is shown as its first 4,000.
 
 **Reply: NOT live-confirmed.** RTK's real board storage lives in a *separate char-server process*
 talking its own SQL database (`Boards` table: `BrdBnmId/BrdPosition/BrdChaName/BrdTopic/BrdMonth/BrdDay`,

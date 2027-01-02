@@ -966,8 +966,9 @@ public sealed partial class Session
 
     // RTK sendParcelTo: choose Gold or Item, name a recipient (offline OK — resolved against the char store),
     // pay a seal, and it's queued at the messenger. Items must be tradeable (not NoDrop), non-food (Type 0),
-    // and fully repaired; a 5% seal fee (RTK item.price*.05) is charged per item parcel. Gold parcels are
-    // free to send, matching RTK. Coin/possession are RE-checked after each async prompt before committing.
+    // and, for gear and charged goods, in full condition; a 5% seal fee (RTK item.price*.05) is charged per item
+    // parcel. Gold parcels are free to send, matching RTK. Coin/possession are RE-checked after each async prompt
+    // before committing.
     internal async Task ParcelSendFlow(Mob npc)
     {
         int kind = await DlgMenu(npc, "What would you like to send?", new[] { "Gold", "Item" });
@@ -1016,7 +1017,10 @@ public sealed partial class Session
             amount = Math.Min(amount, item.Amount);
         }
 
-        if (item.Dura != def.Durability) { await DlgSay(npc, "Item must be in perfect condition to send. Go and repair it first!"); return; }
+        // RTK compares dura with maxDura (Parcel.lua), and an untouched item there is at its maximum. Here only gear
+        // and charged goods carry a condition (GivePlaced seeds no other kind, and nothing wears one down), so a bought
+        // potion or map holds 0 against a table row that is not 0, and is not asked.
+        if ((def.IsEquip || def.IsCharged) && item.Dura != def.Durability) { await DlgSay(npc, "Item must be in perfect condition to send. Go and repair it first!"); return; }
 
         var to2 = await DlgInput(npc, $"Who do you want to send this {amount} {def.Name} to?");
         if (to2 is null) return;
@@ -1816,15 +1820,24 @@ public sealed partial class Session
         finally { _conversationStep--; }
     }
 
+    // The most bytes a profile picture may have: the 4.95 client's own size, which sends exactly 2,844 or none (the
+    // 0x49 note below). What 5.33 sends is not known, so it has the same limit.
+    private const int ProfilePicMax = 2844;
+
     // The client sends 0x4F when the player saves their profile from the edit box. Body (matches the
     // client's own change-profile parse): [picSize u16BE][picSize bytes][blurbLen u8][blurb bytes][00].
-    // We persist both so a later click (0x34) shows the player's own words + drawing.
+    // We persist both so a later click (0x34) shows the player's own words + drawing. A picture over
+    // ProfilePicMax is ignored: the character keeps the one they have, and the text after it is saved.
     private void HandleChangeProfile(byte[] dec)
     {
         if (dec.Length < 3) return;
         int picLen = (dec[0] << 8) | dec[1];
         int off = 2;
-        if (picLen > 0 && off + picLen <= dec.Length)
+        if (picLen > ProfilePicMax)
+        {
+            off += picLen;
+        }
+        else if (picLen > 0 && off + picLen <= dec.Length)
         {
             _char.ProfilePic = dec[off..(off + picLen)];
             off += picLen;
@@ -2316,8 +2329,9 @@ public sealed partial class Session
         d.Add((byte)(tc.Exchange ? 1 : 0));   // exchange / trade status
         d.Add(tc.Nation);      // nation index -> NATION_E.EPF
 
-        // FIELD #15 — profile PICTURE bitmap: u16BE size + bytes (empty = 00 00)
-        var pic = tc.ProfilePic ?? Array.Empty<byte>();
+        // FIELD #15 — profile PICTURE bitmap: u16BE size + bytes (empty = 00 00). A stored one over ProfilePicMax is
+        // not shown; the character keeps it.
+        var pic = tc.ProfilePic is { Length: <= ProfilePicMax } shown ? shown : Array.Empty<byte>();
         d.AddRange(PacketWriter.U16BEBytes((ushort)pic.Length));
         d.AddRange(pic);
 
