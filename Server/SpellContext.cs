@@ -303,7 +303,8 @@ public sealed class SpellContext
         _s.LuaHoldTarget(category, (int)durMs, hold, blind, (int)repeatFxMs, _sp, StatusTarget);
 
     /// <summary>May <see cref="holdTarget"/> land on what this cast resolves to? Its own refusals, asked without
-    /// holding anything: a player for anything but the Doze family ("It doesn't work."), a player off a PvP map
+    /// holding anything: a player for anything but the Doze family ("It doesn't work."; a dead one, for a Blind or
+    /// Static, "That is no longer useful."), a player off a PvP map
     /// ("You can't attack that target."), a dead one (<see cref="dozeAtTheDead"/>), an NPC ("It doesn't work."), nothing at
     /// all (silent), and an occupied
     /// <paramref name="category"/> slot. Each says its line and spends nothing. Ask it before anything that can
@@ -464,7 +465,7 @@ public sealed class SpellContext
     /// or a Static's line does not turn on it: theirs are the same either way.</summary>
     public bool alreadyCast(string category) => _s.LuaAlreadyCastOnTarget(category, _sp, StatusTarget);
     /// <summary>Is the resolved curse target a dead player? A creature is not. <see cref="applyCurse"/> asks again when it
-    /// writes.</summary>
+    /// writes. Static asks it too: it is the same one target (<see cref="StatusTarget"/>).</summary>
     public bool curseTargetIsDead()     => StatusTarget.Pc is { IsDead: true };
     /// <summary>Apply a categorized status to the resolved curse target: <paramref name="category"/> occupies the
     /// exclusivity slot; <paramref name="stat"/>/<paramref name="amount"/> is the effect (e.g. armor -5 → take more

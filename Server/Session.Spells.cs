@@ -2102,7 +2102,15 @@ public sealed partial class Session
         if (pc is not null)
         {
             if (!Content.HoldHitsPlayers(sp))
-            { SendMiniText("It doesn't work."); Log.Info($"      -x {sp.Name}: holds don't work on players (only the Doze family does)"); return true; }
+            {
+                // A Blind and Static at a dead player say their scripts' other line (the project owner, 2027-01-02, as RTK; rtklua/
+                // Accepted/Spells/mage/blind.lua:15-16, :72-73, :129-130, :186-187, static.lua:15-16, NPCs/blind.lua:15-16). A
+                // Paralyze has one line for a player, dead or not (paralyze.lua:17-18), and a Sleep's script asks for no dead.
+                bool useless = pc.IsDead && (category == "blinds" || sp.Key == "static_mage");
+                SendMiniText(useless ? HoldDeadMsg : "It doesn't work.");
+                Log.Info($"      -x {sp.Name}: holds don't work on players (only the Doze family does)");
+                return true;
+            }
             if (LuaDozeAtTheDead(sp, new StatusTarget(pc, null, false))) return true;
             // PvP is required to hold ANY player (RTK's `canPK`), yourself included — the same boundary the
             // curse and damage paths draw. A self-doze is harmless in isolation, but off a PvP map it has no
@@ -2227,10 +2235,12 @@ public sealed partial class Session
     /// <c>NPCs/venom.lua:17-18</c>, <c>:25-26</c>, <c>NPCs/burn.lua:13-14</c>, <c>:21-22</c>).</summary>
     private const string PoisonRefusedMsg = "Another spell of this type is already cast.";
 
-    /// <summary>What a poison and a Doze say at a dead player (the project owner, 2027-01-01, as RTK): the one line
-    /// <c>rtklua/Accepted/Spells/mage/venom.lua</c> has for a player, and <c>mage/doze.lua</c>'s for a dead one. A curse's and a
+    /// <summary>What a poison, a Doze, a Blind and Static say at a dead player (the project owner, 2027-01-01, as RTK): the one line
+    /// <c>rtklua/Accepted/Spells/mage/venom.lua</c> has for a player, and <c>mage/doze.lua</c>'s for a dead one; and a Blind's and
+    /// Static's (<see cref="HoldRefused"/>; 2027-01-02). A curse's and a
     /// Dishearten's are their verb's (spell_verbs.lua's <c>curseDeadMsg</c>).</summary>
-    private const string PoisonDeadMsg = "It doesn't work.", DozeDeadMsg = "You can't do that.";
+    private const string PoisonDeadMsg = "It doesn't work.", DozeDeadMsg = "You can't do that.",
+                         HoldDeadMsg = "That is no longer useful.";
 
     /// <summary>The Dishearten family's refusal line, whichever Dishearten holds the slot and whoever cast it (RTK
     /// <c>rtklua/Accepted/Spells/poet/dishearten.lua:28-31</c>, <c>:94-97</c>, <c>:160-163</c>, <c>:226-229</c>). The verb's

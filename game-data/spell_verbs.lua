@@ -286,11 +286,12 @@ local AMP_BY_SPELL = { sleep_mage = 1.5, sweet_musings_mage = 1.5, essence_of_po
 local HOLD_CHANCE = { blind = 75, sleep = 80, paralyze = 100, slow = 90 }
 
 -- A Blind and a Paralyze ask what they are aimed at before its slot, as their scripts do (the project owner, 2027-01-01, as
--- RTK; rtklua/Accepted/Spells/mage/blind.lua and paralyze.lua), so a player always hears "It doesn't work.", whatever
+-- RTK; rtklua/Accepted/Spells/mage/blind.lua and paralyze.lua), so a living player always means "It doesn't work.", whatever
 -- holds their slot. Every other hold asks the slot first: Static's script does (static.lua:20-23), and so do Sleep's and
--- Doze's.
+-- Doze's. But Static asks for the dead before the slot (static.lua:15-16), and canHold has its line for them.
 local function asksTheTargetFirst(ctx, cat)
-  return cat == "blinds" or (cat == "paras" and ctx.spellKey ~= "static_mage")
+  if ctx.spellKey == "static_mage" then return ctx:curseTargetIsDead() end
+  return cat == "blinds" or cat == "paras"
 end
 
 function verbs.arch_debuff(ctx, row)

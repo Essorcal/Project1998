@@ -147,6 +147,45 @@ public sealed class HostileSpellOnAGhostTests
         });
     }
 
+    /// <summary>The holds that land on no player. A Blind and Static say "That is no longer useful." of a dead one, as their scripts do
+    /// (the project owner, 2027-01-02, as RTK; <c>mage/blind.lua:15-16</c>, <c>:72-73</c>, <c>:129-130</c>, <c>:186-187</c>,
+    /// <c>mage/static.lua:15-16</c>, <c>NPCs/blind.lua:15-16</c>); a Paralyze's script has the one line for a player, dead or not
+    /// (<c>mage/paralyze.lua:17-18</c>), and a Sleep's asks for no dead. All after the mana, before the slot but for a
+    /// Sleep's, on any map, and free. Of a living player each says "It doesn't work.", as before. Red with the line out of
+    /// <c>Session.HoldRefused</c>; with it said of every hold; with it said of the living; and, for Static, with its slot
+    /// asked before the dead.</summary>
+    [Theory]
+    [InlineData("blind_mage", Curse)]
+    [InlineData("dark_veil_mage", Curse)]
+    [InlineData("winters_shadow_mage", Curse)]
+    [InlineData("ice_glare_mage", Curse)]
+    [InlineData("blind", Curse)]
+    [InlineData("static_mage", Curse)]
+    [InlineData("paralyze_mage", Weak)]
+    [InlineData("sleep_mage", Weak)]
+    public void AHoldThatLandsOnNoPlayerHasItsLineForTheDead(string key, string line)
+    {
+        string slot = key == "sleep_mage" ? Mob.SleepSlot : key is "static_mage" or "paralyze_mage" ? "paras" : "blinds";
+        foreach (ushort map in new[] { Town, Arena })
+            foreach (bool taken in new[] { false, true })
+                foreach (bool aimed in new[] { true, false })
+                    With(map, key, (caster, target) =>
+                    {
+                        Cast(caster, aimed ? target : null);
+                        Assert.Equal((Weak, Mana), (string.Join(" | ", SpellCastSupport.MiniTexts(caster.Out)), caster.C.Mp));
+                        Kill(target);
+                        if (taken && key != "sleep_mage") target.S.ReceiveCurse("", 0, 600_000, "held_before", "Held before", slot);
+                        string held = State(target.S);
+                        Cast(caster, aimed ? target : null);
+                        Refused($"{key} on map {map}, slot {(taken ? "taken" : "free")}, {(aimed ? "aimed" : "faced")}",
+                                key, caster, target, held, line);
+                        caster.C.Mp = 4;
+                        Cast(caster, aimed ? target : null);
+                        Assert.Equal(("You do not have enough mana.", 4u),
+                                     (string.Join(" | ", SpellCastSupport.MiniTexts(caster.Out)), caster.C.Mp));
+                    });
+    }
+
     private static readonly TimeSpan Bound = TimeSpan.FromSeconds(30);   // a hang's bound, never a wait on a healthy run
 
     /// <summary>One who dies under the cast. This thread holds the target's monitor; the caster's real 0x0F frame runs on another,
@@ -189,6 +228,7 @@ public sealed class HostileSpellOnAGhostTests
     [InlineData("frost_sabre", "chill")]
     [InlineData("blood", "venom")]
     [InlineData("flamefang", "burn")]
+    [InlineData("forsaken_staff", "blind")]
     public void AWeaponsSpellIsRefusedOnTheDeadToo(string item, string key) => With(Arena, key, (caster, target) =>
     {
         Assert.Equal(key, Content.WeaponProcFor(item)!.Value.Spell);
@@ -203,7 +243,7 @@ public sealed class HostileSpellOnAGhostTests
             caster.S.Receive(SessionFixture.Frame(ClientOp.Attack, new byte[] { 0 }));
             lines = SpellCastSupport.MiniTexts(caster.Out);
         }
-        Assert.Equal((Lines[key].Line, Mana, ""), (string.Join(" | ", lines), caster.C.Mp, State(target.S)));
+        Assert.Equal((key == "blind" ? Curse : Lines[key].Line, Mana, ""), (string.Join(" | ", lines), caster.C.Mp, State(target.S)));
         foreach (var p in new[] { caster, target }) Assert.Empty(p.Out.BodiesOf(ServerOp.Effect));
         Assert.Empty(SpellCastSupport.MiniTexts(target.Out));
     });
@@ -231,10 +271,10 @@ public sealed class HostileSpellOnAGhostTests
         finally { _fx.World.LeaveMap(target.S, map); _fx.World.LeaveMap(caster.S, map); }
     }
 
-    private static void Refused(string what, string key, Who caster, Who target, string held)
+    private static void Refused(string what, string key, Who caster, Who target, string held, string? line = null)
     {
         string lines = string.Join(" | ", SpellCastSupport.MiniTexts(caster.Out));
-        Assert.True(lines == Lines[key].Line && caster.C.Mp == Mana && SpellCastSupport.AetherLeft(caster.S, key) == 0,
+        Assert.True(lines == (line ?? Lines[key].Line) && caster.C.Mp == Mana && SpellCastSupport.AetherLeft(caster.S, key) == 0,
                     $"{what}: [{lines}], spent {Mana - caster.C.Mp}, a wait of {SpellCastSupport.AetherLeft(caster.S, key)} ms");
         Assert.True(State(target.S) == held && target.S.IsDead && !target.S.Poisoned && !target.S.Asleep,
                     $"{what}: [{held}] then [{State(target.S)}]");
