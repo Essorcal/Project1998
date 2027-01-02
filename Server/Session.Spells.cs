@@ -866,11 +866,7 @@ public sealed partial class Session
         {
             if (fx is not null) BroadcastFx(mob!.Id, Content.EffectAnim(fx, sp.PathId), Content.EffectSound(fx, sp.PathId));
             ShowDamageResult(mob!.Id, mob, died);
-            if (died)
-            {
-                uint reward = (uint)(mob!.Exp > 0 ? mob.Exp : mob.MaxHp);
-                AwardKillExp(reward, _char.Map, mob!.X, mob.Y, mob.Key);   // AwardExp shows "+N experience"; no separate caster flavor
-            }
+            if (died) AwardKill(_char.Map, mob!);   // AwardExp shows "+N experience"; no separate caster flavor
             Log.Info($"      (lua) {sp.Name} -> mob {mob!.Id} '{mob.Name}' for {net} before any amplifier (raw {amt}, ac {mob.Ac}, died={died})");
         }
         return true;
@@ -917,11 +913,7 @@ public sealed partial class Session
         {
             if (fx is not null) BroadcastFx(mob!.Id, Content.EffectAnim(fx, sp.PathId), Content.EffectSound(fx, sp.PathId));
             ShowDamageResult(mob!.Id, mob, died);
-            if (died)
-            {
-                uint reward = (uint)(mob!.Exp > 0 ? mob.Exp : mob.MaxHp);
-                AwardKillExp(reward, _char.Map, mob!.X, mob.Y, mob.Key);   // AwardExp shows "+N experience"; no separate caster flavor
-            }
+            if (died) AwardKill(_char.Map, mob!);   // AwardExp shows "+N experience"; no separate caster flavor
             Log.Info($"      (lua-arch) {sp.Name} -> mob {mob!.Id} '{mob.Name}' for {net} before any amplifier (raw {amt}, ac {mob.Ac}, died={died})");
             // Overkill off the NET figure, which is what the FAQ's own worked example uses.
             TryArchetypeOverflow(sp, net - preMobHp, mx, my);
@@ -996,7 +988,7 @@ public sealed partial class Session
                 {
                     BroadcastFx(mob.Id, anim, snd);
                     ShowDamageResult(mob.Id, mob, died);
-                    if (died) AwardKillExp((uint)(mob.Exp > 0 ? mob.Exp : mob.MaxHp), _char.Map, mob.X, mob.Y, mob.Key);
+                    if (died) AwardKill(_char.Map, mob);
                     hitCount++;
                 }
                 continue;
@@ -1077,7 +1069,7 @@ public sealed partial class Session
                 {
                     BroadcastFx(mob.Id, anim, snd);
                     ShowDamageResult(mob.Id, mob, died);
-                    if (died) AwardKillExp((uint)(mob.Exp > 0 ? mob.Exp : mob.MaxHp), _char.Map, mob.X, mob.Y, mob.Key);
+                    if (died) AwardKill(_char.Map, mob);
                     hitCount++;
                 }
                 continue;
@@ -1146,7 +1138,7 @@ public sealed partial class Session
             {
                 BroadcastFx(mob.Id, anim, snd);
                 ShowDamageResult(mob.Id, mob, died);
-                if (died) AwardKillExp((uint)(mob.Exp > 0 ? mob.Exp : mob.MaxHp), _char.Map, mob.X, mob.Y, mob.Key);
+                if (died) AwardKill(_char.Map, mob);
                 hitCount++;
             }
         }
@@ -3092,7 +3084,7 @@ public sealed partial class Session
         if (!_world.TryDamage(map, mob, SpellRaw(amt, mob), out bool died, _char.Id, minDamage: Math.Max(0, minimum)))
             return false;
         ShowDamageResult(mob.Id, mob, died, onMap: map);
-        if (died) AwardKillExp((uint)(mob.Exp > 0 ? mob.Exp : mob.MaxHp), map, mob.X, mob.Y, mob.Key);
+        if (died) AwardKill(map, mob);
         Log.Info($"      (lua) {sp.Name} -> struck mob {mob.Id} '{mob.Name}' on map {map} for {SpellNet(amt, mob)} " +
                  $"before any amplifier, at least {minimum} (raw {amt}, ac {mob.Ac}, died={died})");
         return true;
@@ -4360,7 +4352,7 @@ public sealed partial class Session
             {
                 BroadcastFx(mob.Id, anim, snd);
                 ShowDamageResult(mob.Id, mob, died);
-                if (died) AwardKillExp((uint)(mob.Exp > 0 ? mob.Exp : mob.MaxHp), _char.Map, mob.X, mob.Y, mob.Key);
+                if (died) AwardKill(_char.Map, mob);
                 struck++;
             }
         }
@@ -4725,7 +4717,7 @@ public sealed partial class Session
                 if (!_world.TryDamage(_char.Map, mob, SpellRaw(amount, mob), out bool died, _char.Id)) continue;
                 BroadcastFx(mob.Id, anim, -1);
                 ShowDamageResult(mob.Id, mob, died);
-                if (died) AwardKillExp((uint)(mob.Exp > 0 ? mob.Exp : mob.MaxHp), _char.Map, mob.X, mob.Y, mob.Key);
+                if (died) AwardKill(_char.Map, mob);
                 struck++;
             }
         }
@@ -5994,8 +5986,9 @@ public sealed partial class Session
     /// <summary>Exhume's creature (<c>ctx:spawnHere</c>; RTK <c>player:spawn(mob, player.x, player.y, 1, player.m)</c>,
     /// <c>Spells/Subpaths/Geomancer/exhume.lua:91</c>): the mobs.csv creature <paramref name="mobKey"/>, unowned, on the
     /// caster's own tile with no test of it (RTK's <c>mobspawn_onetime</c> makes none), facing north (RTK's spawn sets no
-    /// side). Nothing for a caster who is gone (<see cref="CasterGone"/>): the drop's hook can wait at the Lua gate while a
-    /// kick lands. Throws for a creature mobs.csv does not have.</summary>
+    /// side), and worth nothing when killed (<see cref="Mob.WorthNothing"/>). Nothing for a caster who is
+    /// gone (<see cref="CasterGone"/>): the drop's hook can wait at the Lua gate while a kick lands. Throws for a creature
+    /// mobs.csv does not have.</summary>
     internal bool LuaSpawnHere(SpellDef sp, string mobKey)
     {
         var def = Content.MobByKey(mobKey)
@@ -6003,7 +5996,7 @@ public sealed partial class Session
         using var _ = EnterState();   // #29: held by the verb already; the gone-caster test reads under it
         if (CasterGone($"{mobKey} spawn")) return false;
         var mob = SummonWorldMob(def.Look, _char.X, _char.Y, def.Name, def.Hp, dir: 0, color: def.Color, exp: def.Exp,
-                                 moveTime: def.MoveTime, key: def.Key, def: def);
+                                 moveTime: def.MoveTime, key: def.Key, def: def, worthNothing: true);
         Log.Info($"      {sp.Name}(lua) -> spawned '{def.Key}' ({mob.Id}) on the caster's tile ({_char.X},{_char.Y})");
         return true;
     }
@@ -6260,7 +6253,7 @@ public sealed partial class Session
         _world.TryDamage(_char.Map, mob, damage * Combat.ArmorFactor(mob.Ac, floor: -95), out bool died, _char.Id);
         BroadcastFx(mob.Id, SacrificeAnim(fam), SacrificeSound(fam));
         ShowDamageResult(mob.Id, mob, died);
-        if (died) { uint reward = (uint)(mob.Exp > 0 ? mob.Exp : mob.MaxHp); AwardKillExp(reward, _char.Map, mob.X, mob.Y, mob.Key); }
+        if (died) AwardKill(_char.Map, mob);
         Log.Info($"      {sp.Name}(lua) -> sacrifice strike ({fam}) dmg {netDamage} overkill {overkill}");
         return overkill;
     }
@@ -6324,11 +6317,7 @@ public sealed partial class Session
             ShowDamageResult(mob.Id, mob, died, crit ? (byte)0xFF : HitCritByte);
             PlayHitSfx(mob.Id);   // physical strike — same on-connect impact sfx as a plain swing
             Log.Info($"      {sp.Name}(lua) -> leapt behind '{mob.Name}' and struck for {raw:0.###} before its floor{(rear ? " (from behind x2)" : "")}{(crit ? " (CRIT)" : "")}");
-            if (died)
-            {
-                uint reward = (uint)(mob.Exp > 0 ? mob.Exp : mob.MaxHp);
-                AwardKillExp(reward, _char.Map, mob.X, mob.Y, mob.Key);
-            }
+            if (died) AwardKill(_char.Map, mob);
         }
     }
 
@@ -7171,7 +7160,7 @@ public sealed partial class Session
             ShowDamageResult(mob.Id, mob, died);
             // "Do enemies killed by overflow damage yield experience? Yes, they do, even when not previously
             // damaged." (FAQ V.) Their own overkill is DISCARDED — see the one-hop note above.
-            if (died) AwardKillExp((uint)(mob.Exp > 0 ? mob.Exp : mob.MaxHp), _char.Map, mob.X, mob.Y, mob.Key);
+            if (died) AwardKill(_char.Map, mob);
         }
         foreach (var peer in peers)
         {

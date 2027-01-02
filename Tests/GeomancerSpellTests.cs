@@ -1200,8 +1200,8 @@ public sealed class GeomancerSpellTests
 
     /// <summary>While Exhume's run lasts, dropping one of the script's sixteen items spends one of it, lands nothing on the
     /// floor, plays graphic 14 over the caster and puts that item's creature on the caster's own tile, unowned: the eleven
-    /// RTK has and the project owner's five stand-ins (beef, rare pork, horse meat, bone and dragon's tooth). Red on the base
-    /// (the item drops).</summary>
+    /// RTK has and the project owner's five stand-ins (beef, rare pork, horse meat, bone and dragon's tooth). Each is worth
+    /// nothing when killed, and is otherwise an ordinary creature with no lifespan. Red on the base (the item drops).</summary>
     [Theory]
     [InlineData("fox_fur", "dummy_fox")]
     [InlineData("red_fox_fur", "dummy_blood_fox")]
@@ -1234,9 +1234,10 @@ public sealed class GeomancerSpellTests
             int floor = _fx.World.ItemsOn(ExhumeDropMap).Where(g => g.ItemId == def.Id).Sum(g => g.Amount);
             int held = cc.Inventory.Where(i => i.ItemId == def.Id).Sum(i => i.Amount);
             Assert.True(held == 1 && floor == 0 && Effects(cOut, caster.PlayerId).Contains(14)
-                        && made is [{ } m] && m.Key == creature && m.OwnerId == 0,
+                        && made is [{ } m] && m.Key == creature && m.OwnerId == 0
+                        && m.WorthNothing && !m.Summoned && m.PetExpiresAt == 0,
                         $"{item}: held {held}, floor {floor}, graphics [{string.Join(",", Effects(cOut, caster.PlayerId))}], made " +
-                        $"[{string.Join(", ", made.Select(x => $"{x.Key} owner {x.OwnerId}"))}]");
+                        $"[{string.Join(", ", made.Select(x => $"{x.Key} owner {x.OwnerId}, worth nothing {x.WorthNothing}, summoned {x.Summoned}, expires {x.PetExpiresAt}"))}]");
         }
         finally { foreach (var m in made) _fx.World.DespawnMob(ExhumeDropMap, m); Leave(ExhumeDropMap, caster); }
     }
