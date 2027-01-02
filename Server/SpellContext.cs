@@ -430,9 +430,9 @@ public sealed class SpellContext
     /// <summary>What a targeted cast is aimed at, resolved from the client target id or the faced tile:
     /// "player" (incl. a self-cast), "mob" (a mob/NPC/pet), or "none". Read by <c>arch_debuff</c>, which needs
     /// the distinction (Doze can land on a player, so <see cref="hasTarget"/> — mobs only — would refuse it).
-    /// It is <c>arch_debuff</c>'s first question, so it resolves this cast's one target (<see cref="StatusTarget"/>);
-    /// a cast aimed at nothing that falls back to the caster on a PvP map is "none" here, as it always was. The buff
-    /// verbs use <see cref="buffTarget"/> instead, which resolves AND remembers.</summary>
+    /// It reads this cast's one target (<see cref="StatusTarget"/>), which <see cref="dozeAtTheDead"/>,
+    /// <c>arch_debuff</c>'s first question, has resolved by then; a cast aimed at nothing that falls back to the caster on
+    /// a PvP map is "none" here, as it always was. The buff verbs use <see cref="buffTarget"/> instead, which resolves AND remembers.</summary>
     public string targetKind            => _s.LuaTargetBuffKind(StatusTarget);
 
     /// <summary>Roll the RTK magic-deflect check (only if the spell can fail) against what the cast is aimed at: a

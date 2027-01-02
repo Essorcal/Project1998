@@ -3423,9 +3423,10 @@ have a row (100 % of the four caster classes' teachable sets); the rest fall bac
   the holder's: mage Might over a Valor still says the second line. Twenty of these are refused on a **dead player** too,
   for free and before the slot is asked, each in RTK's words: a Sanctuary *"You can't cast that now."*, a Harden Armor
   *"That is no longer useful."*, a Bolster *"It doesn't work."*. So is every curse (*"That is no longer useful."*,
-  which a Blind and Static say there too),
+  which a Blind and Static say there too) but Insult and Dishonor,
   Dishearten and poison (*"It doesn't work."*) and Doze (*"You can't do that."*), by the book or by a weapon, before the map
-  is asked; a Doze before the mana too, the others after it. Ensure, Valor and their versions still land on a ghost. Two
+  is asked; a Doze before the mana too, the others after it. Insult and Dishonor strike around the caster: a
+  ghost there ends their round without a word, and they still cost their mana. Ensure, Valor and their versions still land on a ghost. Two
   more go in RTK's order: a Blind or a Paralyze at a living player says *"It doesn't work."* whatever holds their slot, and a
   fury cast short of mana says so while another runs. The slot is the point: Might used
   to be the one status family with no guard at all, so it was spammable *and* Might + Spirit Strength (one slot in

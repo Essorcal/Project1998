@@ -1002,8 +1002,8 @@ end
 -- is already in effect."; here they say what the other curses say. The Dishearten family says that second wording
 -- (curseBlockMsg below).
 -- Row: mana, category (curses/disheartens/...), stat, amount, duration. Removed later by a Cure of that category.
--- canCurse, hasStatus and applyCurse all read the cast's one target, resolved at canCurse (#343's
--- review, F1), so the slot checked is the slot written; a target that has left since is nobody.
+-- curseTargetIsDead, canCurse, hasStatus and applyCurse all read the cast's one target, resolved at the first of them
+-- (#343's review, F1), so the slot checked is the slot written; a target that has left since is nobody.
 -- Take-hold chance per curse category. Like HOLD_CHANCE above these are OURS: RTK's curse scripts have no
 -- failure roll at all, so a curse always stuck. A per-spell `chance` column in SpellParams.csv overrides.
 -- Note what this interacts with: because a landed curse OCCUPIES its category slot and blocks every other

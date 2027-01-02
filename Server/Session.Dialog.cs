@@ -1019,7 +1019,7 @@ public sealed partial class Session
 
         // RTK compares dura with maxDura (Parcel.lua), and an untouched item there is at its maximum. Here only gear
         // and charged goods carry a condition (GivePlaced seeds no other kind, and nothing wears one down), so a bought
-        // potion or map holds 0 against a table row that is not 0, and is not asked.
+        // potion or a carved arrow holds 0 against a table row that is not 0, and is not asked.
         // Asked here too, where RTK asks only once the name is in, so that nobody types a name for an item that cannot go.
         const string worn = "Item must be in perfect condition to send. Go and repair it first!";
         bool Worn() => (def.IsEquip || def.IsCharged) && item.Dura != def.Durability;
