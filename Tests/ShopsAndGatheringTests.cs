@@ -9,13 +9,15 @@ using Xunit;
 namespace Tests;
 
 /// <summary>
-/// Two things a player gets in full: Gan, Lan and Saeroun trade (each had stock and no shop), and a broken node pays its
-/// whole roll whatever the bag has room for. Neither would fail loudly: a keeper without a shop just stands there, and lost ore is not missed.
+/// Three things a player gets, or is told, in full: Gan, Lan and Saeroun trade (each had stock and no shop), a broken
+/// node pays its whole roll whatever the bag has room for, and a spoken withdrawal that comes out in part says why.
+/// None of the three would fail loudly: a keeper without a shop just stands there, and lost ore is not missed.
 /// </summary>
 [Collection("world")]
 public sealed class ShopsAndGatheringTests
 {
     private const int Gan = 106, Lan = 233, Saeroun = 320, Quentor = 337;
+    private const int Walsuk = 52;          // an inn keeper (InnNpc: shop and bank), map 2
     private const ushort CX = 10, CY = 10;
     private const string BagFull = "You can't have more.";
     private static readonly TimeSpan Bound = TimeSpan.FromSeconds(30);
@@ -245,6 +247,71 @@ public sealed class ShopsAndGatheringTests
         finally { _fx.World.LeaveMap(s, map); }
     }
 
+    // ---- the bank ---------------------------------------------------------------------------------------------------
+
+    /// <summary>A withdrawal asked for by voice, and what the vault and the bag hold.</summary>
+    public enum Asked
+    {
+        /// <summary>Ten of one stack of ten, and five fit under the item's limit.</summary>
+        PartOfOneStack,
+
+        /// <summary>Everything, from two stacks of five, and the first alone reaches the limit.</summary>
+        OneStackOfTwo,
+
+        /// <summary>Both of two swords, and there is one free slot.</summary>
+        OneSwordOfTwo,
+
+        /// <summary>Ten, and all ten fit.</summary>
+        AllOfIt,
+
+        /// <summary>Ten, and the vault holds five, which fit: nothing kept the rest back.</summary>
+        MoreThanStored,
+
+        /// <summary>Ten, and the limit is already reached.</summary>
+        NoneByTheLimit,
+
+        /// <summary>Ten, and no slot is free.</summary>
+        NoneByTheBag,
+    }
+
+    /// <summary>
+    /// <b>A spoken withdrawal that comes out in part says why, once.</b> The line is the one the bag says everywhere
+    /// else: the item's limit, or that it is full. One that comes out whole says nothing of the kind, nor does one
+    /// that emptied the vault; one that is refused outright is as it was.
+    /// </summary>
+    [Theory]
+    [InlineData(Asked.PartOfOneStack, 5, "Here's your Ginseng (5).", "Ginseng, You can't have more than 20.")]
+    [InlineData(Asked.OneStackOfTwo, 5, "Here's your Ginseng (5).", "Ginseng, You can't have more than 20.")]
+    [InlineData(Asked.OneSwordOfTwo, 1, "Here's your Frost sabre.", BagFull)]
+    [InlineData(Asked.AllOfIt, 10, "Here's your Ginseng (10).", null)]
+    [InlineData(Asked.MoreThanStored, 5, "Here's your Ginseng (5).", null)]
+    [InlineData(Asked.NoneByTheLimit, 0, null, "Ginseng, You can't have more than 20.")]
+    [InlineData(Asked.NoneByTheBag, 0, "I can't return that to you.", BagFull)]
+    public void ASpokenWithdrawalInPartSaysWhy(Asked asked, int comes, string? spoken, string? line)
+    {
+        bool swords = asked == Asked.OneSwordOfTwo;
+        var item = ItemOf(swords ? "frost_sabre" : "ginseng");
+        int held = asked switch { Asked.NoneByTheLimit => 20, Asked.PartOfOneStack or Asked.OneStackOfTwo => 15, _ => 0 };
+        int[] vault = asked switch { Asked.OneStackOfTwo => new[] { 5, 5 }, Asked.OneSwordOfTwo => new[] { 1, 1 }, Asked.MoreThanStored => new[] { 5 }, _ => new[] { 10 } };
+        var (s, o, c, _) = At(Walsuk, configure: ch =>
+        {
+            if (held > 0) ch.Inventory.Add(new InvItem(0, item.Id, held));
+            if (swords) FillFrom(ch, 1, "basic_sickle");
+            if (asked == Asked.NoneByTheBag) FillFrom(ch, 0, "basic_sickle");
+            foreach (int n in vault) ch.BankItems.Add(new InvItem(0, item.Id, n));
+        });
+        try
+        {
+            string name = item.Name.ToLowerInvariant();
+            OnOwnThread(() => s.Receive(Say(asked is Asked.OneStackOfTwo or Asked.OneSwordOfTwo ? $"give my all {name} back" : $"give my {name} number 10 back")));
+
+            Assert.Equal((held + comes, vault.Sum() - comes), (Count(c, item.Name), c.BankItems.Sum(i => i.Amount)));
+            if (spoken is not null) AssertSaid(o, $"Walsuk: {spoken}");
+            Assert.Equal(line is null ? Array.Empty<string>() : new[] { line }, SpellCastSupport.MiniTexts(o));
+        }
+        finally { _fx.World.LeaveMap(s, s.CharMap); }
+    }
+
     // ---- harness ----------------------------------------------------------------------------------------------------
 
     private static readonly MethodInfo GiveHarvestYield =
@@ -283,13 +350,13 @@ public sealed class ShopsAndGatheringTests
     }
 
     /// <summary>Something that does not stack in every slot from <paramref name="slot"/> on.</summary>
-    private static void FillFrom(Character c, int slot)
+    private static void FillFrom(Character c, int slot, string with = "frost_sabre")
     {
-        for (; slot < c.MaxInv; slot++) c.Inventory.Add(new InvItem((byte)slot, ItemOf("frost_sabre").Id, 1));
+        for (; slot < c.MaxInv; slot++) c.Inventory.Add(new InvItem((byte)slot, ItemOf(with).Id, 1));
     }
 
     /// <summary>A player beside an NPC the world has placed.</summary>
-    private (Session S, RecordingOutbound O, Character C, Mob Npc) At(int npcId, uint coins = 0)
+    private (Session S, RecordingOutbound O, Character C, Mob Npc) At(int npcId, uint coins = 0, Action<Character>? configure = null)
     {
         var def = Content.NpcById(npcId) ?? throw new InvalidOperationException($"no NPC {npcId}");
         var npc = _fx.World.NpcsNear(def.Map, def.X, def.Y, 0).FirstOrDefault(m => m.NpcDefId == npcId);
@@ -300,6 +367,7 @@ public sealed class ShopsAndGatheringTests
             ch.MapXs = info.Xs;
             ch.MapYs = info.Ys;
             ch.Coins = coins;
+            configure?.Invoke(ch);
         }, def.Map, def.X, (ushort)(def.Y + 1));
         return (s, o, c, npc!);
     }
