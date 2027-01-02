@@ -20,6 +20,9 @@ Two things extract_shops.py doesn't have to deal with, both discovered by eyebal
   (config.lua) — e.g. `bossDropSalesEnabled = false`, which is what made the librarian buy dungeon keys. Those
   blocks are stripped before scanning, so a disabled feature's items don't leak into the list.
 
+* A key can be joined from parts, which no quoted string holds: ring_shop.lua walks `local ambers = {…}` and
+  inserts `"tarnished_" .. ambers[i]`. Each such join is spelled out for every string of its list.
+
 Output columns: NpcIdentifier,ItemKeys(|-separated)
 """
 import re
@@ -147,7 +150,17 @@ def sell_strings(text: str, buy_bodies: dict[str, list[str]], sell_bodies: dict[
             add(sell_bodies.get(ref, []))
         add(re.findall(r'Item\(\s*"([a-z0-9_]+)"', body))
         add(STR.findall(body))
+        add(joined_strings(body))
     return found
+
+def joined_strings(body: str) -> list[str]:
+    """The keys a body joins from a prefix and a local list: `"tarnished_" .. ambers[i]`, for each of `ambers`."""
+    out: list[str] = []
+    for prefix, var in re.findall(r'"([a-z0-9_]+)"\s*\.\.\s*(\w+)\[\w+\]', body):
+        m = re.search(r'\blocal\s+' + re.escape(var) + r'\s*=\s*\{', body)
+        if m:
+            out += [prefix + k for k in STR.findall(balanced(body, m.end() - 1, "{", "}"))]
+    return out
 
 def main():
     items = valid_item_keys()

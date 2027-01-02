@@ -1413,6 +1413,12 @@ public sealed partial class Session
         // RTK: "Here's your <item>." — count in parens when > 1.
         if (moved == 1) NpcBubble(npc, $"Here's your {def.Name}.");
         else if (moved > 1) NpcBubble(npc, $"Here's your {def.Name} ({moved}).");
+        // A part came out and the vault still holds some of what was asked for: the bag says why, as GivePlaced does,
+        // the item's limit if that is reached and the full bag if not. None left in the vault is no refusal.
+        if (moved > 0 && remaining > 0 && _char.BankItems.Any(i => i.ItemId == def.Id))
+        {
+            if (CarryRoom(def) <= 0) CarryCapNotice(def); else SendMiniText("You can't have more.");
+        }
         return true;
     }
 

@@ -263,7 +263,7 @@ public static partial class Content
     /// percentages whose remainder is "nothing".</summary>
     public sealed record HarvestNodeDef(string NodeMob, string[] Tools, string Skill,
         (string Item, double Weight)[] Yield, int Rolls, (string Item, double Percent)[] Bonus,
-        int[] BreakChance, string Message)
+        int[] BreakChance, string NeedsRoomFor, string Message)
     {
         /// <summary>Index of <paramref name="toolKey"/> in <see cref="Tools"/>, or -1 if this node doesn't
         /// take that tool.</summary>
