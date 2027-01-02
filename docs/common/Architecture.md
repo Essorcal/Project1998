@@ -47,15 +47,15 @@ Shared/           ← referenced by everything. No dependencies of its own beyon
 |---|---|
 | **`Shared/`** | Everything both processes must agree on: the accounts and characters tables, the SQLite handle, opcodes, the handoff token, path resolution, the CSV reader every content table is loaded through (`Csv.cs`), connection admission, PROXY-protocol parsing, the world calendar. If login and game could ever disagree about it, it belongs here. |
 | **`Protocol.Tk495/`** | The wire adapter — `TkCrypt` (the NexonInc cipher, both schemes) and `TkPacket` (framing). Deliberately isolated: it is the one piece that is specific to *these* 2001-era clients, and a future non-NexusTK client would replace this project and keep the rest. |
-| **`Server/`** | The game. ~62 files, of which 20 are `Session.*.cs` partials. |
+| **`Server/`** | The game: the world (`World*.cs`), one class per connection (`Session*.cs`, below), the content loader, combat, quests and NPCs. |
 | **`LoginServer/`** | The front door. Also hosts offline account administration (`--set-password`, `--list`) as one-shot arguments, so an operator can fix an account without opening the ports. |
 | **`Tools/`** | The client-redirect patcher. Rewrites the server address inside a client's `Inter.dat` so it points at your machine. |
 | **`LoginProbe/`** | A headless client that walks login → handoff → world entry. Useful for checking the handshake without launching a real client. |
 | **`Tests/`** | xunit. See §5 — these are not what you would guess. |
 
-### `Session` is one class in twenty files
+### `Session` is one class in many files
 
-`Server/Session.cs` plus nineteen `Session.*.cs` partials is one class per connection: it reads packets,
+`Server/Session.cs` plus its `Session.*.cs` partials is one class per connection: it reads packets,
 dispatches on opcode, and holds that player's state. The partials are a filing system, not a design —
 `Session.Combat.cs`, `Session.Items.cs`, `Session.Spells.cs` and so on. When you are looking for the
 handler for an opcode, the opcode→handler table is the thing to grep; the file it lives in is incidental.

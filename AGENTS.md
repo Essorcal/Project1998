@@ -21,13 +21,13 @@ in 2001, and how do we know?"
 ## Orientation
 
 ```
-Server/          the game process (~62 files; Session.*.cs are partials of one class)
+Server/          the game process (Session.*.cs are partials of one class)
 LoginServer/     the login process
 Shared/          anything both processes must agree on
 Protocol.Tk495/  the wire adapter: cipher + framing for the 2001 clients
-game-data/       ALL game content: CSVs, Lua, 1,750 .map terrain files
+game-data/       ALL game content: CSVs, Lua, .map terrain files
 docs/            see docs/README.md -- 4.x / 5.x / common / research
-re/              the reverse-engineering workbench (~155 Python scripts)
+re/              the reverse-engineering workbench (Python scripts)
 Tests/           guards on silent failures, not unit tests
 ```
 

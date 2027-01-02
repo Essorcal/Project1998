@@ -1,10 +1,10 @@
-using System.Runtime.ExceptionServices;
 using System.Text;
 using System.Text.Json;
 using Server;
 using Shared;
 using Tests.Support;
 using Xunit;
+using static Tests.Support.DialogSupport;
 
 namespace Tests;
 
@@ -20,7 +20,6 @@ namespace Tests;
 public sealed class GiftWaitsForRoomTests
 {
     private const string Filler = "frost_sabre";
-    private static readonly TimeSpan Bound = TimeSpan.FromSeconds(30);
     private static readonly JsonSerializerOptions WithFields = new() { IncludeFields = true };
     private static int _serial;
 
@@ -492,11 +491,11 @@ public sealed class GiftWaitsForRoomTests
     {
         for (int i = 0; i < 60 && s.DialogBusy; i++)
         {
-            bool menu = o.BodiesOf(ServerOp.NpcDialog).Last()[0] == 0x02;
+            bool menu = Boxes(o)[^1].Kind == MenuBox;
             // The quiz: "Is there a justice system within Nexus?" is its one Yes.
             string text = LastText(o);
             bool no = text.StartsWith("Are you allowed to", StringComparison.Ordinal) || text.StartsWith("Can you use new", StringComparison.Ordinal);
-            s.Receive(menu ? MenuPick((byte)(no ? 2 : 1)) : Next());
+            s.Receive(menu ? MenuPick(no ? 2 : 1) : Next());
         }
         Assert.False(s.DialogBusy, $"the dialog is still open: {LastText(o)}");
     }
@@ -518,51 +517,4 @@ public sealed class GiftWaitsForRoomTests
 
     private static ItemDef Item(string key) => Content.ItemByKey(key) ?? throw new InvalidOperationException($"no item '{key}'");
     private static int Count(Character c, string key) => c.Inventory.Where(i => i.ItemId == Item(key).Id).Sum(i => i.Amount);
-
-    private static void OnOwnThread(Action body)
-    {
-        Exception? fault = null;
-        var t = new Thread(() => fault = Record.Exception(body)) { IsBackground = true };
-        t.Start();
-        Assert.True(t.Join(Bound), "the fact's thread never finished");
-        if (fault is not null) ExceptionDispatchInfo.Capture(fault).Throw();
-    }
-
-    /// <summary>The message or prompt of the last NPC box (<c>0x30</c>): u16BE length at [21], ASCII from [23].</summary>
-    private static string LastText(RecordingOutbound o)
-    {
-        var b = o.BodiesOf(ServerOp.NpcDialog).Last();
-        return Encoding.ASCII.GetString(b, 23, Math.Min((b[21] << 8) | b[22], b.Length - 23));
-    }
-
-    /// <summary>The text box's next arrow (<c>0x3A</c>): kind 1, step 2 at [8].</summary>
-    private static byte[] Next()
-    {
-        var body = new byte[10];
-        body[0] = 0x01;
-        body[8] = 0x02;
-        return SessionFixture.Frame(ClientOp.NpcDialog, body);
-    }
-
-    /// <summary>A submitted input box (<c>0x3A</c>): kind 4, step 2 at [8], the length at [10], the text from [11].</summary>
-    private static byte[] Typed(string text)
-    {
-        var body = new byte[11 + text.Length];
-        body[0] = 0x04;
-        body[8] = 0x02;
-        body[10] = (byte)text.Length;
-        Encoding.ASCII.GetBytes(text, 0, text.Length, body, 11);
-        return SessionFixture.Frame(ClientOp.NpcDialog, body);
-    }
-
-    /// <summary>A menu pick (<c>0x3A</c>): kind 2, step 2, then 01 and the 1-based row at [10].</summary>
-    private static byte[] MenuPick(byte row)
-    {
-        var body = new byte[12];
-        body[0] = 0x02;
-        body[8] = 0x02;
-        body[9] = 0x01;
-        body[10] = row;
-        return SessionFixture.Frame(ClientOp.NpcDialog, body);
-    }
 }

@@ -19,11 +19,14 @@
 # BreakChance  1-in-(N + hit damage) chance per swing that the tool is destroyed; 0 = never. Only RTK's ginko
 #              tree does this. Per-tool when |-separated in Tools order, so a better axe survives longer --
 #              which is RTK's `if hunangs_axe then breakChance = breakChance * 2` said as data.
+# NeedsRoomFor item key the bag must have room for, or the swing is refused: nothing is hit, claimed or worn,
+#              and the tool stays in the bag. Blank = swing whatever the bag holds. Only RTK's ginko tree asks
+#              (AI/crafting/ginko_tree.lua); its wheat and ore do not.
 # Message      status line on a completed harvest.
-NodeMob,Tools,Skill,Yield,Rolls,Bonus,BreakChance,Message
-very_tall_wheat,basic_sickle,farming,wheat:100,2,rice:33|peas:33,0,You have gathered some Wheat.
-tall_wheat,basic_sickle,farming,wheat:100,2,rice:33|peas:33,0,You have gathered some Wheat.
-damp_wheat,basic_sickle,farming,wheat:100,2,rice:33|peas:33,0,You have gathered some Wheat.
-bent_grain,basic_sickle,farming,wheat:100,2,rice:33|peas:33,0,You have gathered some Wheat.
-ore,mining_pick,mining,ore_poor:65|ore_med:35,8,,0,You have gathered some Ore.
-ginko_tree,axe|hunangs_axe,woodcutting,ginko_wood:100,5,silver_tree_branch:0.4,300|600,You have gathered some Ginko wood.
+NodeMob,Tools,Skill,Yield,Rolls,Bonus,BreakChance,NeedsRoomFor,Message
+very_tall_wheat,basic_sickle,farming,wheat:100,2,rice:33|peas:33,0,,You have gathered some Wheat.
+tall_wheat,basic_sickle,farming,wheat:100,2,rice:33|peas:33,0,,You have gathered some Wheat.
+damp_wheat,basic_sickle,farming,wheat:100,2,rice:33|peas:33,0,,You have gathered some Wheat.
+bent_grain,basic_sickle,farming,wheat:100,2,rice:33|peas:33,0,,You have gathered some Wheat.
+ore,mining_pick,mining,ore_poor:65|ore_med:35,8,,0,,You have gathered some Ore.
+ginko_tree,axe|hunangs_axe,woodcutting,ginko_wood:100,5,silver_tree_branch:0.4,300|600,ginko_wood,You have gathered some Ginko wood.
