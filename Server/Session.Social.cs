@@ -867,6 +867,20 @@ public sealed partial class Session
         }
     }
 
+    // The most a post or a letter may hold, subject and text, in bytes as the client sent them: RTK's own limits
+    // (rtk/src/map/map.c, boards_post and nmail_write). RTK tests them before its "must contain a subject" and "must
+    // contain a body" lines, and so do HandleBoardMakePost and HandleNmailSend. RTK tells its GMs and sends the
+    // player nothing; here the player reads PostRefusal and the compose window stays open.
+    private const int PostSubjectMax = 52, PostTextMax = 4000;
+    private const string PostRefusal = "That letter didn't go through.";
+
+    // A stored post's or letter's text as it is shown: at most PostTextMax bytes of it. The stored row is left alone.
+    private static byte[] ShownPostText(string text)
+    {
+        var bytes = Ascii(text);
+        return bytes.Length > PostTextMax ? bytes[..PostTextMax] : bytes;
+    }
+
     // Sub-6 "Send nmail" — the NATIVE compose window's send packet, decoded from RTK nmail_write (map.c).
     // RTK reads the fields at raw fd offsets 8+; our `dec` begins at the subcmd byte (dec[i] == fd[i+5]), so:
     //   dec[3]=toLen, dec[4..]=recipient, then topicLen(u8), topic, msgLen(u16 BE), body, sendCopy(u8).
@@ -878,14 +892,18 @@ public sealed partial class Session
         if (_char.Level < Content.MailMinLevel) { SendMiniText($"You must be at least level {Content.MailMinLevel} to view/send nmail."); return; }
         try
         {
-            if (dec.Length < 4) { SendBoardAck(6, false, "That letter didn't go through."); return; }
+            if (dec.Length < 4) { SendBoardAck(6, false, PostRefusal); return; }
             var reader = new PacketReader(dec.AsSpan(3));
             string toName = Encoding.ASCII.GetString(reader.Str8()).TrimEnd('\0').Trim();
-            string subject = Encoding.ASCII.GetString(reader.Str8()).TrimEnd('\0').Trim();
+            var sentSubject = reader.Str8();
+            string subject = Encoding.ASCII.GetString(sentSubject).TrimEnd('\0').Trim();
             int msgLen = reader.U16BE();
             string body = Encoding.ASCII.GetString(reader.Bytes(msgLen)).TrimEnd('\0').Trim();
             bool sendCopy = reader.Remaining > 0 && reader.U8() != 0;
             Log.Info($"   -> NMAIL compose: to='{toName}' topic='{subject}' bodyLen={body.Length} sendCopy={sendCopy}");
+
+            // The player's own subject is what is measured, never a kept copy's longer one (below).
+            if (sentSubject.Length > PostSubjectMax || msgLen > PostTextMax) { SendBoardAck(6, false, PostRefusal); return; }
 
             // Failure acks use type=0 so the compose window stays open for the player to fix the field
             // (RTK intif: "User does not exist." / nmail_write: "Mail must contain a subject."/"...body.").
@@ -905,7 +923,7 @@ public sealed partial class Session
         catch (Exception e)
         {
             Log.Error($"NMAIL send from '{_char.Name}' threw — the player was told the letter didn't go through", e);
-            SendBoardAck(6, false, "That letter didn't go through.");
+            SendBoardAck(6, false, PostRefusal);
         }
     }
 
@@ -1013,8 +1031,8 @@ public sealed partial class Session
                 d0.U8(m.Day);
                 var topic = (m.IsRead ? "" : "* ") + m.Topic;
                 var tn0 = Ascii(topic);
-                // A subject is at most 255 bytes (it arrives through a u8), but the unread mark makes a 254- or
-                // 255-byte one 256 or 257, and a kept copy's "[To <name>] " goes further. Cut to what the length
+                // A letter stored before the 52-byte subject limit (PostSubjectMax) may have a subject of up to 255
+                // bytes, which the unread mark or a kept copy's "[To <name>] " takes further. Cut to what the length
                 // byte can say: Ascii writes only bytes 0x00-0x7F, so the cut never splits a character.
                 if (tn0.Length > 255) tn0 = tn0[..255];
                 d0.U8((byte)tn0.Length);
@@ -1071,6 +1089,7 @@ public sealed partial class Session
     // Sub-3 "Read post": type(u8: 3=board post, 5=nmail letter) buttons(u8=3, always writable)
     // nmailFlag(u8: 1 when board==0) postId(u16BE) authorLen(u8) author[...] month(u8) day(u8)
     // topicLen(u8) topic[...] bodyLen(u16BE) body[...] — per RTK intif_parse_readpost/mapif_parse_readpost.
+    // The body is shown through ShownPostText.
     // Board id 0 -> the mailbox: marks the letter read and auto-claims
     // any attached parcel (see Mail.ClaimItem), so opening a letter in the native mailbox UI both marks it
     // read and hands over anything it was carrying.
@@ -1091,7 +1110,7 @@ public sealed partial class Session
         var tn = Ascii(post.Topic);
         d.U8((byte)tn.Length);
         d.Bytes(tn);
-        var bn = Ascii(post.Body);
+        var bn = ShownPostText(post.Body);
         d.U16BE((ushort)bn.Length);
         d.Bytes(bn);
         SendMap(ServerOp.Board, _gameInc++, d.ToArray(), $"boardread(0x31) board={boardId} post={postId}");
@@ -1115,6 +1134,7 @@ public sealed partial class Session
         if (bodyStart + bodyLen > dec.Length) return;
         string body = Encoding.ASCII.GetString(dec, bodyStart, bodyLen);
 
+        if (topicLen > PostSubjectMax || bodyLen > PostTextMax) { SendBoardAck(6, false, PostRefusal); return; }
         if (topic.Trim().Length == 0) { SendBoardAck(6, false, "Post must contain subject."); return; }
         if (body.Trim().Length == 0) { SendBoardAck(6, false, "Post must contain a body."); return; }
 
@@ -1218,10 +1238,10 @@ public sealed partial class Session
         d.U8(mail.Month);
         d.U8(mail.Day);
         var tn = Ascii(mail.Topic);
-        if (tn.Length > 255) tn = tn[..255];   // a kept copy's "[To <name>] <subject>" can pass 255 (HandleNmailSend)
+        if (tn.Length > 255) tn = tn[..255];   // an older kept copy's "[To <name>] <subject>" can pass 255 (HandleNmailSend)
         d.U8((byte)tn.Length);
         d.Bytes(tn);
-        var bn = Ascii(mail.Body);
+        var bn = ShownPostText(mail.Body);
         d.U16BE((ushort)bn.Length);
         d.Bytes(bn);
         SendMap(ServerOp.Board, _gameInc++, d.ToArray(), $"boardread(0x31) mailbox post={position}");

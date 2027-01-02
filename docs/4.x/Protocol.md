@@ -4594,6 +4594,12 @@ window ("Your post didn't go through due to an error"). RTK's canonical texts: "
 posted." / "Your message has been sent." / "User does not exist." / "The message has been deleted." /
 "You can only delete your own messages.".
 
+**Limits (RTK `boards_post` and `nmail_write`, `rtk/src/map/map.c`).** Sub-4 and sub-6 take a subject of at most
+52 bytes and a text of at most 4,000, counted as sent. A longer one is answered with the failure ack and "That
+letter didn't go through.", ahead of the empty-subject, empty-text and no-such-user lines, and nothing is stored
+(RTK refuses it without a word to the player). A kept copy's `[To <name>] <subject>` may pass 52. A stored text
+over 4,000 bytes is shown as its first 4,000.
+
 **Reply: NOT live-confirmed.** RTK's real board storage lives in a *separate char-server process*
 talking its own SQL database (`Boards` table: `BrdBnmId/BrdPosition/BrdChaName/BrdTopic/BrdMonth/BrdDay`,
 confirmed by reading `rtk/src/char/mapif.c`'s `mapif_parse_showposts`/`boardpost`/`deletepost`), which then

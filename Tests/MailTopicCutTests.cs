@@ -11,9 +11,10 @@ namespace Tests;
 /// The two mail topic fields of the <c>0x31</c> board reply carry a one-byte length: the topic in a mailbox row
 /// (<c>Session.SendBoardPosts</c>, board 0) and the topic in the letter view (<c>Session.ReadMail</c>).
 ///
-/// <para>A subject arrives through a u8 (<c>HandleNmailSend</c>), so it is at most 255 bytes, but two topics
-/// are longer than the subject: the mailbox row writes an unread letter as <c>"* " + topic</c>, and the
-/// keep-a-copy letter is stored as <c>"[To &lt;name&gt;] &lt;subject&gt;"</c>. Before this change both fields
+/// <para>A subject may be 52 bytes now (<c>HandleNmailSend</c>, RTK's limit; <see cref="PostLimitTests"/>), and a
+/// letter stored before that limit may have one of up to 255. Two topics are longer than the subject: the mailbox
+/// row writes an unread letter as <c>"* " + topic</c>, and the keep-a-copy letter is stored as
+/// <c>"[To &lt;name&gt;] &lt;subject&gt;"</c>. Before this change both fields
 /// wrote <c>(byte)length</c>, so 257 bytes went out as length 1: the client read one byte of topic and parsed
 /// the rest of the row, and every row after it, out of the topic's text. Each field is now cut to 255 bytes,
 /// and its length byte says exactly what was sent. The text is <c>Encoding.ASCII</c>, which writes only bytes
@@ -28,14 +29,14 @@ public sealed class MailTopicCutTests
     private readonly SessionFixture _fx;
     public MailTopicCutTests(SessionFixture fx) => _fx = fx;
 
-    /// <summary>A 255-byte subject sent through the native compose window (the real <c>0x3B</c> sub-6 frame)
-    /// with "keep a copy" ticked. The recipient's mailbox row is <c>"* "</c> plus the first 253 bytes of the
-    /// subject; the recipient's letter view keeps all 255 (it always fit). The sender's copy is topiced
-    /// <c>"[To &lt;name&gt;] &lt;subject&gt;"</c>, so both its row and its letter view are cut to 255. Every
-    /// body parses to its last byte. Red without the fix: the row's length byte reads 1 and the copy's letter
-    /// view reads 255 + 6 + the name's length, mod 256.</summary>
+    /// <summary>A letter and its kept copy as they were stored while a subject could be 255 bytes. The
+    /// recipient's mailbox row is <c>"* "</c> plus the first 253 bytes of the subject; the recipient's letter
+    /// view keeps all 255 (it always fit). The sender's copy is topiced <c>"[To &lt;name&gt;] &lt;subject&gt;"</c>,
+    /// so both its row and its letter view are cut to 255. Every body parses to its last byte. Red without the
+    /// fix: the row's length byte reads 1 and the copy's letter view reads 255 + 6 + the name's length, mod
+    /// 256.</summary>
     [Fact]
-    public void AComposedLetterWithA255ByteSubjectListsAndReadsWellFormed()
+    public void AStoredLetterWithA255ByteSubjectListsAndReadsWellFormed()
     {
         string tag = Guid.NewGuid().ToString("N")[..6];
         var (from, fromRec, _) = _fx.PlayerWith("MtcFrom" + tag, c => c.Level = 99);
@@ -43,10 +44,9 @@ public sealed class MailTopicCutTests
         try
         {
             string subject = Pattern(255);
-            from.Receive(ComposeFrame(to.CharName, subject, "Hello", keepCopy: true));
-            Assert.Equal(Ack(6, true, "Your message has been sent."), Assert.Single(fromRec.BodiesOf(0x31)));
-
             string copyTopic = $"[To {to.CharName}] {subject}";
+            Mail.Send(to.CharName, from.CharName, subject, "Hello", 1, 2);
+            Mail.Send(from.CharName, from.CharName, copyTopic, "Hello", 1, 2);
             Assert.True(copyTopic.Length > 255);
 
             var row = Assert.Single(MailboxRows(to, toRec));
@@ -245,25 +245,6 @@ public sealed class MailTopicCutTests
     }
 
     // ===== frames and texts ==========================================================================
-
-    /// <summary>The native compose window's send (<c>0x3B</c> sub-6): <c>06 00 00 toLen to topicLen topic
-    /// msgLen(u16BE) msg keepCopy</c>, as <c>HandleNmailSend</c> reads it.</summary>
-    private static byte[] ComposeFrame(string to, string topic, string message, bool keepCopy)
-    {
-        byte[] t = Ascii(to), s = Ascii(topic), m = Ascii(message);
-        var body = new PacketWriter().U8(6).U16BE(0)
-            .U8((byte)t.Length).Bytes(t)
-            .U8((byte)s.Length).Bytes(s)
-            .U16BE((ushort)m.Length).Bytes(m)
-            .U8((byte)(keepCopy ? 1 : 0));
-        return SessionFixture.Frame(0x3B, body.ToArray());
-    }
-
-    private static byte[] Ack(byte other, bool ok, string msg)
-    {
-        byte[] m = Ascii(msg);
-        return new PacketWriter().U8(other).U8((byte)(ok ? 1 : 0)).U8((byte)m.Length).Bytes(m).U8(7).ToArray();
-    }
 
     /// <summary>A text of <paramref name="length"/> letters that does not repeat within 26, so a cut in the
     /// wrong place shows.</summary>
