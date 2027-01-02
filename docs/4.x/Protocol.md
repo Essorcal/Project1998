@@ -3437,7 +3437,9 @@ have a row (100 % of the four caster classes' teachable sets); the rest fall bac
   300s). Deduction — Sanctuary's incoming-damage multiplier, which lives in its own scalar slot rather than as
   a stat delta — is the one branch, and is players-only; that slot is its exclusivity slot too, so a Sanctuary is
   refused, free, on a player already in one (a cast, a potion, a Muse's song, a Good earth trap; not Baekho's
-  Cunning). Keeping these as two bodies is precisely how the slot guard came to be enforced on one and not the other.
+  Cunning). Sanctuary, Harden Armor and Valor and their versions, mage's and poet's, last 300 s, and 185 s on any player
+  on a PvP map, the caster included (RTK's `canPK`, which asks the map; `spell_verbs.lua`'s `ARENA_PROTECTION`).
+  Keeping these as two bodies is precisely how the slot guard came to be enforced on one and not the other.
 - **Debuff** → paralyze/sleep: freezes the target mob's wandering (`Mob.FrozenUntil`, honoured by `World.Tick`)
   for the RTK duration, subject to the spell's hit-chance roll.
 - **ManaBattery** (Invoke / Spirit's Power / …) → verbatim RTK: HP cost = 40 % of *max* mana (HP floored at 100),

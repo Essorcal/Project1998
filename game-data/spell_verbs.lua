@@ -119,6 +119,26 @@ local function buff_slot(ctx)
   return nil
 end
 
+-- HOW LONG A PROTECTION LASTS IN AN ARENA. Sanctuary, Harden Armor and Valor and their versions, mage's and poet's, 24 spells,
+-- run their row's 300 s, and 185 s on a player where the caster may attack them, the caster themselves and their friends
+-- included (the project owner, 2027-01-01, as RTK). Each script says so at its top, `if player:canPK(target) then duration =
+-- 185000` (rtklua/Accepted/Spells/mage/ and poet/: sanctuary.lua, harden_armor.lua, valor.lua, in each of the four), and RTK's
+-- canPK asks the target's map, or a player-killer's mark, which this server does not have (Accepted/player.lua:3734-3744),
+-- and never whether they are the caster or a friend; this server's canPK is the PvP map.
+-- A creature keeps the 300 s: Harden Armor's and Valor's scripts ask for a player, and a Sanctuary lands on none here.
+local ARENA_PROTECTION_MS = 185000
+local ARENA_PROTECTION = {}
+for _, k in ipairs({ "sanctuary", "protect_soul", "guard_life", "magic_shield",
+                     "harden_armor", "thicken_skin", "shield_of_life", "elemental_armor",
+                     "valor", "strengthen", "bless_muscles", "power_burst" }) do
+  ARENA_PROTECTION[k .. "_mage"] = true
+  ARENA_PROTECTION[k .. "_poet"] = true
+end
+local function protectionMs(ctx, dur, atPlayer)
+  if atPlayer and ARENA_PROTECTION[ctx.spellKey] and ctx:mapPvp(ctx.map) then return ARENA_PROTECTION_MS end
+  return dur
+end
+
 -- Buff + TargetBuff: ONE body. The two archetypes differ only in WHO the buff lands on -- the caster (Buff has
 -- no target arg on the wire at all) or whatever the cast is aimed at -- and in the duration a row with no
 -- `durationMs` falls back to. Everything else is identical: the exclusivity slot, the mana ordering, the
@@ -147,7 +167,7 @@ local function apply_buff(ctx, mode, fallbackDur)
     else ctx:say(blockMsg(cat, ctx:buffAlreadyCast())) end
     return false
   end
-  local dur = ctx.durationMs > 0 and ctx.durationMs or fallbackDur
+  local dur = protectionMs(ctx, ctx.durationMs > 0 and ctx.durationMs or fallbackDur, ctx:buffTargetIsPlayer())
   -- Deduction (the Sanctuary family) is an incoming-damage MULTIPLIER in its own scalar slot, not a stat delta, and
   -- lands on players only. That slot is the family's exclusivity slot too, so the engine asks it and fills it in one
   -- step: a player already in a sanctuary, by one of these, a potion, a Muse's song or a Good earth trap, is refused
@@ -1069,8 +1089,8 @@ function verbs.ward(ctx, row)
   local ghost = GHOST_LINE[ctx.spellKey]
   if ghost and ctx:wardTargetIsDead() then ctx:say(ghost); return false end
   if blockedBy(function(c) return ctx:wardHasStatus(c) end, row.category) then ctx:say(OF_THAT_TYPE); return false end
-  if not ctx:applyWard(row.category, row.stat or "", math.floor(tonumber(row.amount) or 0), row.duration or 60000,
-                       ghost ~= nil) then ctx:say(ghost); return false end
+  if not ctx:applyWard(row.category, row.stat or "", math.floor(tonumber(row.amount) or 0),
+                       protectionMs(ctx, row.duration or 60000, ctx:wardTargetIsPlayer()), ghost ~= nil) then ctx:say(ghost); return false end
   ctx:debitMana(mana)
   if cd then ctx:setCooldown(ctx.spellKey, cd) end
   return true

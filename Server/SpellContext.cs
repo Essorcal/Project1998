@@ -387,6 +387,8 @@ public sealed class SpellContext
     /// yourself, or a mob/pet). False when nothing resolves; say nothing, a cast that finds nothing is silent.
     /// Every other buff primitive reads this resolution, so call it first.</summary>
     public bool buffTarget(string mode) => _s.LuaBuffTarget(mode, _targetId);
+    /// <summary>Is the resolved buff target a player, the caster included? False for a creature.</summary>
+    public bool buffTargetIsPlayer() => _s.LuaBuffTargetIsPlayer;
     /// <summary>Does the resolved buff target already carry a status in this exclusivity category (RTK
     /// checkIfCast)? Player targets only — mobs carry no categories, same rule as the curse/ward side.</summary>
     public bool buffHasStatus(string category) => _s.LuaBuffHasStatus(category);
@@ -480,6 +482,8 @@ public sealed class SpellContext
     public bool wardTarget(string mode)      => _s.LuaWardTarget(mode, _targetId);
     /// <summary>Does the resolved ward target already carry a status of <paramref name="category"/>? (PC only.)</summary>
     public bool wardHasStatus(string category) => _s.LuaWardHasStatus(category);
+    /// <summary>Is the resolved ward target a player, the caster included? False for a creature.</summary>
+    public bool wardTargetIsPlayer()         => _s.LuaWardTargetIsPlayer;
     /// <summary>Is the resolved ward target a dead player? A creature is not. <see cref="applyWard"/> asks again when it writes.</summary>
     public bool wardTargetIsDead()           => _s.LuaWardTargetIsDead;
     /// <summary>Apply the ward to the resolved target: a PC gets the categorized status (shares curse storage,

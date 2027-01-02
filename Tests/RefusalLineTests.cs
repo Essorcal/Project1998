@@ -474,7 +474,7 @@ public sealed class RefusalLineTests
                 var first = Cast(caster, pc.PlayerId);
                 long left = pc.SancDeductUntil - Environment.TickCount64;
                 Assert.True(first.Lines[^1] == "You cast Sanctuary." && first.Spent == 60 && pc.EffDeduction == 0.5 && pc.CunningDeductActive
-                            && left is > 270_000 and <= 300_000, $"[{string.Join(" | ", first.Lines)}], spent {first.Spent}, x{pc.EffDeduction}, {left} ms");
+                            && left is > 155_000 and <= 185_000, $"[{string.Join(" | ", first.Lines)}], spent {first.Spent}, x{pc.EffDeduction}, {left} ms");
                 var second = Cast(caster, pc.PlayerId);
                 Assert.Equal((DisheartenLine, 0), (string.Join(" | ", second.Lines), second.Spent));
             });

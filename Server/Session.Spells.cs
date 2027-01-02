@@ -1780,6 +1780,7 @@ public sealed partial class Session
     // curse/ward side: a mob carries no categories, so a buff on a pet is never refused.
     internal bool LuaBuffHasStatus(string category) => _buffPc?.HasStatusCategory(category) ?? false;
     internal bool LuaBuffAlreadyCast(SpellDef sp)   => _buffPc?.HasStatusFromSpell(sp.Key) ?? false;
+    internal bool LuaBuffTargetIsPlayer => _buffPc is not null;
 
     /// <summary>Apply the buff to whatever <see cref="LuaBuffTarget"/> resolved, then play the fx and the
     /// target's flavor line once. <paramref name="stats"/>/<paramref name="amounts"/> are the export row's raw
@@ -3434,6 +3435,7 @@ public sealed partial class Session
     }
     // Category check for the ward's own target (PC only — mobs don't carry categories, matching the curse side).
     internal bool LuaWardHasStatus(string category) => _wardPc?.HasStatusCategory(category) ?? false;
+    internal bool LuaWardTargetIsPlayer => _wardPc is not null;
     /// <summary>Is the ward's target a dead player? A bare read, for the order RTK asks in (the dead before the slot);
     /// <see cref="TakeWard"/> asks again where it writes.</summary>
     internal bool LuaWardTargetIsDead => _wardPc?.IsDead ?? false;
