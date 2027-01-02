@@ -22,6 +22,7 @@ public sealed class RestOnTheGroundTests
     private const ushort CX = 10, CY = 10;
     private const int Coming = 10;
     private const ushort LaidIcon = 777;      // not the item's own, so a put-back that takes the table's graphic shows
+    private static readonly ushort Map = SessionFixture.FreshMap();   // one for the class, swept after each fact
     private static int _serial;
 
     private static readonly FieldInfo Leaving = Field("_leaving"), Replaced = Field("_replaced");
@@ -65,7 +66,7 @@ public sealed class RestOnTheGroundTests
         string engraved = offTheGround ? "Kept" : "";
         int held = fit == Fit.None ? 20 : 15, fits = fit == Fit.None ? 0 : 5;
         string name = $"Rog{Interlocked.Increment(ref _serial)}";
-        ushort map = SessionFixture.FreshMap();
+        ushort map = Map;
         var (s, o, c) = _fx.PlayerWith(name, c =>
         {
             c.MapXs = c.MapYs = 30;                                             // facing north
@@ -151,7 +152,7 @@ public sealed class RestOnTheGroundTests
         var item = ItemOf("frost_sabre");
         Assert.True(item.Bonded && !item.Stackable);
         string name = $"Rog{Interlocked.Increment(ref _serial)}";
-        ushort map = SessionFixture.FreshMap();
+        ushort map = Map;
         var (s, _, c) = _fx.PlayerWith(name, c => { c.MapXs = c.MapYs = 30; Fill(c, from: 1); }, map, CX, CY);
         try
         {
@@ -180,7 +181,7 @@ public sealed class RestOnTheGroundTests
     {
         var item = ItemOf("yellow_potion");
         Assert.Equal((10, 50), (item.Durability, item.CarryCap));
-        ushort map = SessionFixture.FreshMap();
+        ushort map = Map;
         var (s, _, c) = _fx.PlayerWith($"Rog{Interlocked.Increment(ref _serial)}", c => c.MapXs = c.MapYs = 30, map, CX, CY);
         try
         {
@@ -219,6 +220,8 @@ public sealed class RestOnTheGroundTests
     private void Clear(Session s, ushort map)
     {
         _fx.World.LeaveMap(s, map);
+        foreach (var g in _fx.World.ItemsOn(map)) _fx.World.PickUp(map, g.X, g.Y);
+        Assert.Empty(_fx.World.ItemsOn(map));
         using var cn = Db.Open();
         using var cmd = cn.CreateCommand();
         cmd.CommandText = "DELETE FROM characters WHERE username=$n COLLATE NOCASE;";

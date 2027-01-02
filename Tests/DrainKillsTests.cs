@@ -16,7 +16,7 @@ namespace Tests;
 /// good armour lived and could be drained again. Who can be a victim at all is <see cref="DrainKamikazeVictimTests"/>' and
 /// <see cref="NpcVictimTests"/>'; that the kill is paid once, <see cref="KillRewardTests"/>' too.</para>
 ///
-/// <para>Every cast is the real 0x0F frame at the creature's id, by a fresh caster on a map of their own.</para>
+/// <para>Every cast is the real 0x0F frame at the creature's id, by a fresh caster, on one map that is swept after each.</para>
 /// </summary>
 [Collection("world")]
 public sealed class DrainKillsTests
@@ -25,6 +25,7 @@ public sealed class DrainKillsTests
     private const uint Vita = 50_000, Mana = 5_000;
     private const int Worth = 1_234;
     private const string TooFar = "Target is too far away!", No = "It doesn't work.";
+    private static readonly ushort Field = SessionFixture.FreshMap();
     private static int _serial;
 
     private readonly SessionFixture _fx;
@@ -257,7 +258,7 @@ public sealed class DrainKillsTests
 
     private static uint Id(byte[] b) => (uint)(b[0] << 24 | b[1] << 16 | b[2] << 8 | b[3]);
 
-    /// <summary>A level-99 caster with the spell in slot 0 and a tenth of their vita, on a map of their own.</summary>
+    /// <summary>A level-99 caster with the spell in slot 0 and a tenth of their vita, alone on the field.</summary>
     private sealed class Scene : IDisposable
     {
         private readonly SessionFixture _fx;
@@ -269,7 +270,7 @@ public sealed class DrainKillsTests
             (S, Out, C) = Join(key);
         }
 
-        public ushort Map { get; } = SessionFixture.FreshMap();
+        public ushort Map => Field;
         public Session S { get; }
         public RecordingOutbound Out { get; }
         public Character C { get; }
@@ -323,6 +324,11 @@ public sealed class DrainKillsTests
             Assert.Empty(Out.BodiesOf(ServerOp.Action));
         }
 
-        public void Dispose() => _fx.World.LeaveMap(S, Map);
+        public void Dispose()
+        {
+            _fx.World.LeaveMap(S, Map);
+            _fx.World.ClearMap(Map);
+            foreach (var g in _fx.World.ItemsOn(Map)) _fx.World.PickUp(Map, g.X, g.Y);
+        }
     }
 }
