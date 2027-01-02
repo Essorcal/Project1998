@@ -49,7 +49,7 @@ public sealed class KillRewardTests : IDisposable
 
     private static readonly string[] Paths =
     {
-        "swing", "shot gun", "damage", "magic damage", "four sides", "five tiles", "sweep", "beat", "faced", "around",
+        "swing", "shot gun", "damage", "drain", "magic damage", "four sides", "five tiles", "sweep", "beat", "faced", "around",
         "sacrifice", "overflow", "ambush", "trap", "bladestorm step", "pet",
     };
 
@@ -287,6 +287,7 @@ public sealed class KillRewardTests : IDisposable
                 break;
             case "shot gun": ProcShotgun.Invoke(s, new object[] { new InvItem { Slot = 1 } }); break;
             case "damage": s.LuaDamageTarget(50, Spell("bolt_mage"), (mob, null)); break;
+            case "drain": Assert.True(s.LuaDrain(1_000, 60, Spell("drain_rogue"), (mob, null))); break;
             case "magic damage": s.LuaMagicDamage(50, 0, Spell("spark_mage"), (mob, null)); break;
             case "four sides": s.LuaAreaZap(50, Spell("erupt_mage")); break;
             case "five tiles": s.LuaTargetAreaZap(50, Spell("fissure"), mob.Id); break;

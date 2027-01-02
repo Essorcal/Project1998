@@ -3885,6 +3885,8 @@ lives in `Server/Combat.cs` so both attack directions use one verified implement
     because `World.TryDamage` deliberately knows nothing about armor. Each site hands `TryDamage` the product
     unfloored (`Session.SpellRaw`), and `TryDamage` floors it once with a slept or dozed creature's amplifier
     in it (#363); with none armed that is `Session.SpellNet`'s figure, the same floor as before.
+    Drain and its three versions are the exception (the project owner, 2027-01-02, as RTK): `World.TryDrain` takes all the
+    vita the creature has left, 1,000 at most, and neither armor nor a sleep's amplifier counts.
   - Player side: centralised **inside `ReceiveSpellDamage`**, so every PvP spell path nets exactly once and
     none can forget. Callers pass RAW; `LuaSacApply` and `ApplyOverflow` used to pre-net and no longer do.
   - Scale of the change: positive AC amplifies, so a rabbit (+100) now takes **double** from a nuke, while a

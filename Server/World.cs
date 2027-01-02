@@ -3010,13 +3010,35 @@ public sealed partial class World
     /// again after it, rounded up, before the rear x2 (:143-145, <c>math.ceil(finalDamage * 1.3)</c>). Any other hit takes it
     /// once: magicDamage.lua:95, calculateDamage and calculateNetDamage have no line for the trap.</para></summary>
     public bool TryDamage(ushort mapId, Mob mob, double raw, out bool died, uint attackerId = 0, bool fromBehind = false,
-                          int minDamage = 0, bool poisonTick = false, bool swing = false, bool wakes = true)
+                          int minDamage = 0, bool poisonTick = false, bool swing = false, bool wakes = true) =>
+        Blow(mapId, mob, raw, out died, out _, attackerId, fromBehind, minDamage, poisonTick, swing, wakes);
+
+    /// <summary>Drain's blow: all the vita <paramref name="mob"/> has left, when that is <paramref name="most"/> or less. The
+    /// vita is read and taken in one hold of the lock, so <paramref name="taken"/> is what this blow took, whoever struck the
+    /// creature a moment before. Nothing makes it smaller or larger: not armour, and not a sleep's bonus, which it leaves
+    /// unspent (RTK passes 0 for sleep, deduction, armour and shield; <c>Spells/rogue/drain.lua</c>, <c>Mobs/mob.lua</c>
+    /// calculateNetDamage). The death is <see cref="TryDamage"/>'s, and so is a mythic boss's stand at a lethal blow, which
+    /// RTK's Drain meets too (its removeHealthExtend ends in the creature's <c>on_attacked</c>, <c>AI/mob_ai_mythic.lua</c>).
+    /// False, taking nothing, at one that is dead, an NPC, or has more than <paramref name="most"/>.</summary>
+    public bool TryDrain(ushort mapId, Mob mob, int most, out int taken, out bool died, uint attackerId) =>
+        Blow(mapId, mob, 0, out died, out taken, attackerId, drain: Math.Max(1, most));
+
+    /// <summary>The one body of <see cref="TryDamage"/> and <see cref="TryDrain"/>. <paramref name="dealt"/> is the vita the
+    /// blow took off, a killing blow's overkill included; <paramref name="drain"/> above 0 makes it Drain's.</summary>
+    private bool Blow(ushort mapId, Mob mob, double raw, out bool died, out int dealt, uint attackerId, bool fromBehind = false,
+                      int minDamage = 0, bool poisonTick = false, bool swing = false, bool wakes = true, int drain = 0)
     {
         died = false;
+        dealt = 0;
         List<GroundItem>? drops = null;
         lock (_lock)
         {
             if (!mob.Alive || mob.IsNpc) return false;   // NPCs are indestructible (a click talks to them, not fights)
+            if (drain > 0)
+            {
+                if (mob.Hp > drain) return false;
+                raw = mob.Hp;
+            }
             // Sleep-family amplifier: "the NEXT attack upon the target" lands harder (Doze 1.3x, Sleep 1.5x, a Sleep trap 1.3x).
             // Consumed here, atomically with the HP change below, so it applies to exactly one hit, and applied
             // before the HP subtraction so the over-head bar and any kill it causes both reflect the amplified number.
@@ -3034,7 +3056,7 @@ public sealed partial class World
             // awake leaves it to the next hit.
             long hitNow = Environment.TickCount64;
             bool swungInTrap = swing && mob.InSleepTrap(hitNow);
-            double amp = poisonTick ? 1.0 : mob.TakeDamageAmp(hitNow);
+            double amp = poisonTick || drain > 0 ? 1.0 : mob.TakeDamageAmp(hitNow);
             if (amp > 1.0) raw *= amp;
             int dmg = Combat.FloorOnce(raw);
             if (swungInTrap) dmg = (int)Math.Ceiling(dmg * Mob.SleepTrapAmp);   // swingDamage.lua:143-145
@@ -3080,6 +3102,7 @@ public sealed partial class World
             }
 
             mob.Hp -= dmg;
+            dealt = dmg;
             died = !mob.Alive;
             // Threat accrues with the damage (RTK swing.lua `player:addThreat(mob.ID, damage)`), whether or
             // not this hit takes the target — Tick's retarget then reads it. Counted BEFORE the death check
