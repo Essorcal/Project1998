@@ -967,8 +967,8 @@ public sealed partial class Session
     // RTK sendParcelTo: choose Gold or Item, name a recipient (offline OK — resolved against the char store),
     // pay a seal, and it's queued at the messenger. Items must be tradeable (not NoDrop), non-food (Type 0),
     // and, for gear and charged goods, in full condition; a 5% seal fee (RTK item.price*.05) is charged per item
-    // parcel. Gold parcels are free to send, matching RTK. Coin/possession are RE-checked after each async prompt
-    // before committing.
+    // parcel. Gold parcels are free to send, matching RTK. Coin, condition and possession are RE-checked after the last
+    // prompt before committing.
     internal async Task ParcelSendFlow(Mob npc)
     {
         int kind = await DlgMenu(npc, "What would you like to send?", new[] { "Gold", "Item" });
@@ -1020,13 +1020,21 @@ public sealed partial class Session
         // RTK compares dura with maxDura (Parcel.lua), and an untouched item there is at its maximum. Here only gear
         // and charged goods carry a condition (GivePlaced seeds no other kind, and nothing wears one down), so a bought
         // potion or map holds 0 against a table row that is not 0, and is not asked.
-        if ((def.IsEquip || def.IsCharged) && item.Dura != def.Durability) { await DlgSay(npc, "Item must be in perfect condition to send. Go and repair it first!"); return; }
+        // Asked here too, where RTK asks only once the name is in, so that nobody types a name for an item that cannot go.
+        const string worn = "Item must be in perfect condition to send. Go and repair it first!";
+        bool Worn() => (def.IsEquip || def.IsCharged) && item.Dura != def.Durability;
+        if (Worn()) { await DlgSay(npc, worn); return; }
 
         var to2 = await DlgInput(npc, $"Who do you want to send this {amount} {def.Name} to?");
         if (to2 is null) return;
         var recip2 = ResolveParcelRecipient(to2.Trim());
         if (recip2 is null) { await DlgSay(npc, "Character does not exist."); return; }
         if (recip2.Equals(_char.Name, StringComparison.OrdinalIgnoreCase)) { await DlgSay(npc, "You can't send a parcel to yourself."); return; }
+
+        // The condition again, of the item as it is now: a pipe can be smoked while the name box is open (the project owner,
+        // 2027-01-02, as RTK, which asks it here: after the name, before the item is counted and the seal is charged). One used
+        // up or put on meanwhile is no longer in the bag, and hears that below.
+        if (_char.Inventory.Contains(item) && Worn()) { await DlgSay(npc, worn); return; }
 
         int fee = Math.Max(1, (int)Math.Ceiling((def.BuyPrice > 0 ? def.BuyPrice : def.SellPrice) * 0.05 * amount));
         if (_char.Coins < (uint)fee) { await DlgSay(npc, $"I need {fee:N0} gold for the seal. Come back when you can afford it."); return; }
