@@ -298,9 +298,10 @@ the three places the sources disagree, because all five will be re-found by the 
 `RTK-Server/rtklua/Accepted/NPCs/buya/claw.lua` has a second, unrelated conversation gated on level 99:
 saying `"dragon"`, then `"earth dragon"`, then `"shard"` walks `quest["claw_soe"]` 1 → 2 → 3 and ends by
 pointing the player at **Baegi** to have an Amethyst hollowed into a Dragon Shard. That is the opening of
-the Dragon Shard / Kawlana chain, not the tiger ladder, and it dead-ends without Baegi's ring shop
-(`ring_shop.lua`) and the Sonhi Desert — neither of which exists here. When they land, the three keywords
-belong on `TigerMailAbility` beside `"chongun"`; the registry key to use is RTK's own, `claw_soe`.
+the Dragon Shard / Kawlana chain, not the tiger ladder, and it dead-ends here: Baegi keeps his ring shop
+(`NPCs.csv` 24, map 29), but his "shard" conversation (`ring_shop.lua`) is not ported and there is no Sonhi
+Desert. When they land, the three keywords belong on `TigerMailAbility` beside `"chongun"`; the registry key
+to use is RTK's own, `claw_soe`.
 
 ### Claw's ladder stops at Earth, and Star / Moon / Sun tiger mail is NOT its continuation
 

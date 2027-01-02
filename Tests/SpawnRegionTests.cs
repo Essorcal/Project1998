@@ -477,10 +477,8 @@ public class SpawnRegionTests
 
     /// <summary>A Fox blade sells for 2,500 and is listed at 5,000: RTK's later weapon prices
     /// (<c>2020-09-27-20-03_RebalanceWeapons.sql</c>), taken for this one item on the project owner's word
-    /// (2026-12-31), since the caves put the foxes that drop it out every ten minutes. Asked of the two shopkeepers
-    /// who take one today, Rotah and Laptev, by the words a player says to them; and of Gan's own list, which has it.
-    /// Gan himself has no shop here yet (<c>NPCs.csv</c>'s flag is off and he has no <c>NpcAbilities.csv</c> row), so
-    /// the sale itself is asked for in his name.</summary>
+    /// (2026-12-31), since the caves put the foxes that drop it out every ten minutes. Asked of the three shopkeepers
+    /// who take one, Rotah, Laptev and Gan, by the words a player says to them.</summary>
     [Theory]
     [InlineData("RotahNpc")]
     [InlineData("LaptevNpc")]
@@ -496,9 +494,7 @@ public class SpawnRegionTests
         var def = Content.Npcs.First(n => n.Key == keeper);
         var ctx = new NpcContext(s, new Mob(world.AllocateMobId(), 1, 5, 4, def.Name, 100), def);
         uint before = c.Coins;
-        Assert.True(await s.WithState(() => keeper == "GanNpc"
-            ? ctx.SellByName("fox blade", 1)
-            : NpcScripts.For(def).OfType<ShopAbility>().Single().OnSay(ctx, "buy my fox blade")));
+        Assert.True(await s.WithState(() => NpcScripts.For(def).OfType<ShopAbility>().Single().OnSay(ctx, "buy my fox blade")));
         Assert.Equal(2_500u, c.Coins - before);
         Assert.Empty(c.Inventory);
     }
