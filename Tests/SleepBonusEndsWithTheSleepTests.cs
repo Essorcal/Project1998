@@ -52,7 +52,7 @@ public sealed class SleepBonusEndsWithTheSleepTests
     }
 
     /// <summary>All eight spells, on a boss and on an ordinary creature: the bonus ends when the sleep does, 3 s after the cast on
-    /// a boss and the spell's own 8 or 10 s on any other. While the sleep holds, the next hit takes it, once; once it has run
+    /// a boss, and on any other the spell's 8 or 10 s as RTK's creature timer counts them, 12 or 15. While the sleep holds, the next hit takes it, once; once it has run
     /// out, a hit lands its own figure. The same whether the caster, another player or no player hits. Red on the boss rows with
     /// <c>Session.LuaAmplify</c> arming the uncut length (<c>World.ArmDamageAmp</c>), and with a boss's sleep back at 2 s.
     /// The 3 s are two beats of RTK's creature timer: a figure of 2,000 (<c>mage/sleep.lua:23-24</c>, <c>doze.lua:30-31</c>)
@@ -65,7 +65,7 @@ public sealed class SleepBonusEndsWithTheSleepTests
         var sp = Content.SpellByKey(key)!;
         int length = Content.FxFor(sp)!.DurationMs;
         Assert.True(length > 2_000);
-        if (boss) length = 3_000;
+        length = boss ? 3_000 : length / 1_000 * 1_500;
         int amplified = key is "sleep_mage" or "sweet_musings_mage" or "essence_of_poppies_mage" or "stillness_mage" ? 499 : 432;
         var caster = Player("Caster", map, X, Y, key);
         var other = Player("Other", map, X, Y + 2);

@@ -3422,9 +3422,12 @@ have a row (100 % of the four caster classes' teachable sets); the rest fall bac
   Tiger's might and their kin *"Another spell of that type is already in effect."*. The line is the refused spell's, not
   the holder's: mage Might over a Valor still says the second line. Twenty of these are refused on a **dead player** too,
   for free and before the slot is asked, each in RTK's words: a Sanctuary *"You can't cast that now."*, a Harden Armor
-  *"That is no longer useful."*, a Bolster *"It doesn't work."*. Ensure, Valor and their versions still land on a ghost,
-  and so, on a PvP map, do a curse, a Dishearten and a Doze. A poison does not: its cast is charged and shown, but a ghost
-  takes no poison (`Session.ReceivePoison`). The slot is the point: Might used
+  *"That is no longer useful."*, a Bolster *"It doesn't work."*. So is every curse (*"That is no longer useful."*,
+  which a Blind and Static say there too),
+  Dishearten and poison (*"It doesn't work."*) and Doze (*"You can't do that."*), by the book or by a weapon, before the map
+  is asked; a Doze before the mana too, the others after it. Ensure, Valor and their versions still land on a ghost. Two
+  more go in RTK's order: a Blind or a Paralyze at a living player says *"It doesn't work."* whatever holds their slot, and a
+  fury cast short of mana says so while another runs. The slot is the point: Might used
   to be the one status family with no guard at all, so it was spammable *and* Might + Spirit Strength (one slot in
   RTK, two keys here) stacked into +6 might. The slot comes from
   `spell_verbs.lua`'s `BUFF_CATEGORY`, falling back to `spell_effects.csv`'s `cureCat` (which the extractor
@@ -3437,9 +3440,17 @@ have a row (100 % of the four caster classes' teachable sets); the rest fall bac
   300s). Deduction — Sanctuary's incoming-damage multiplier, which lives in its own scalar slot rather than as
   a stat delta — is the one branch, and is players-only; that slot is its exclusivity slot too, so a Sanctuary is
   refused, free, on a player already in one (a cast, a potion, a Muse's song, a Good earth trap; not Baekho's
-  Cunning). Keeping these as two bodies is precisely how the slot guard came to be enforced on one and not the other.
+  Cunning). Sanctuary, Harden Armor and Valor and their versions, mage's and poet's, last 300 s, and 185 s on any player
+  on a PvP map, the caster included (RTK's `canPK`, which asks the map; `spell_verbs.lua`'s `protectionMs`). On a creature,
+  a boss too, a Harden Armor or a Valor lasts 450 s, its 300,000 as RTK's creature timer counts it. A creature has no such
+  slot, so a recast there starts the time anew.
+  Keeping these as two bodies is precisely how the slot guard came to be enforced on one and not the other.
 - **Debuff** → paralyze/sleep: freezes the target mob's wandering (`Mob.FrozenUntil`, honoured by `World.Tick`)
-  for the RTK duration, subject to the spell's hit-chance roll.
+  for the RTK duration, subject to the spell's hit-chance roll. RTK's creature timer takes 1,000 off a script's figure every
+  1.5 s (`rtk/src/map/mob.c`, `mob_duratimer`), so a hold or a base curse lasts 1.5 times its row's figure on an ordinary
+  creature (`World.CreatureTimerMs`): Sleep 12 s, Doze 15, Paralyze 30, Static 22.5, a mage's Blind 75, Vex and Scourge
+  637.5. A boss sleeps 3 s and is held or blinded 2 s, and keeps a curse for the figure itself, as a player does.
+  Suppress and Deteriorate have no RTK script and run their figure on every target.
 - **ManaBattery** (Invoke / Spirit's Power / …) → verbatim RTK: HP cost = 40 % of *max* mana (HP floored at 100),
   refill mana to full, 22 s cooldown.
 - **Gateway** (`Session.CastGateway`, base key `gateway`) → **live-confirmed on 4.95 (2026-07-25)** — warped

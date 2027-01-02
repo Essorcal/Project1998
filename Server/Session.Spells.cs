@@ -1579,13 +1579,18 @@ public sealed partial class Session
         // Both numbers are `pcDps` / `pcDurMs` in SpellParams.csv — @reload retunes them after a live test.
         if (pc is not null)
         {
+            // A dead player first, on any map (the project owner, 2027-01-01, as RTK), in the one line RTK's venom has for
+            // a player (rtklua/Accepted/Spells/mage/venom.lua): a ghost takes no poison, and the cast used to be charged
+            // and shown all the same. Asked again where the poison is written, for one who dies in between.
+            if (pc.IsDead) { SendMiniText(PoisonDeadMsg); return false; }
             // PvP-gated for ANY player target, self included (see LuaCanCurseTarget for the reasoning).
             if (!Content.IsPvpMap(_char.Map))
             { SendMiniText("You can't attack that target."); return false; }
             if (pc.Poisoned || pc.HasStatusCategory("venoms"))
             { SendMiniText(PoisonRefusedMsg); return false; }
             int durMs = pcDurMs > 0 ? pcDurMs : 1 + Random.Shared.Next(lowMs, highMs + 1);
-            pc.ReceivePoison(pcDps, durMs, _char.Id, vAnim, sp.Key, sp.Name, pcPerTick);
+            if (!pc.IfLiving(() => pc.ReceivePoison(pcDps, durMs, _char.Id, vAnim, sp.Key, sp.Name, pcPerTick)))
+            { SendMiniText(PoisonDeadMsg); return false; }
             if (fx is not null) BroadcastFx(pc._char.Id, vAnim, vSnd);
             if (!ReferenceEquals(pc, this)) TellTarget(pc, sp);
             Log.Info($"      (lua) {sp.Name} -> venom player {pc._char.Id} '{pc._char.Name}' " +
@@ -1775,6 +1780,7 @@ public sealed partial class Session
     // curse/ward side: a mob carries no categories, so a buff on a pet is never refused.
     internal bool LuaBuffHasStatus(string category) => _buffPc?.HasStatusCategory(category) ?? false;
     internal bool LuaBuffAlreadyCast(SpellDef sp)   => _buffPc?.HasStatusFromSpell(sp.Key) ?? false;
+    internal bool LuaBuffTargetIsPlayer => _buffPc is not null;
 
     /// <summary>Apply the buff to whatever <see cref="LuaBuffTarget"/> resolved, then play the fx and the
     /// target's flavor line once. <paramref name="stats"/>/<paramref name="amounts"/> are the export row's raw
@@ -2014,7 +2020,8 @@ public sealed partial class Session
     /// "sleeps" · "blinds" · "slows"); <paramref name="hold"/> freezes it in place, <paramref name="blind"/>
     /// takes its sight. <paramref name="repeatFxMs"/> &gt; 0 keeps re-drawing the spell's own animation on
     /// that cadence for as long as the status runs (RTK <c>while_cast</c> — doze/sleep do this, paralyze
-    /// doesn't). The spell's sound plays once, here, and does not repeat.
+    /// doesn't). The spell's sound plays once, here, and does not repeat. <paramref name="durMs"/> is the script's figure: a
+    /// player's clock time, and 1.5 times as long on an ordinary creature (<see cref="World.CreatureTimerMs"/>).
     /// <para>Mostly mob-only: RTK's paralyze, static, blind and Sleep all reject <c>BL_PC</c>. <b>Doze is the
     /// exception</b> (<see cref="Content.HoldHitsPlayers(SpellDef)"/>) and lands on another player in a PvP map — see
     /// <see cref="ReceiveSleep"/> for what a hold can and can't mean against a 4.95 client.</para>
@@ -2034,7 +2041,8 @@ public sealed partial class Session
             var pfx  = Content.FxFor(sp);
             int pAnim = pfx is not null ? Content.EffectAnim(pfx, sp.PathId) : 0;
             int pSnd  = pfx is not null ? Content.EffectSound(pfx, sp.PathId) : 0;
-            pc.ReceiveSleep(category, durMs, sp.Key, sp.Name, pAnim, repeatFxMs);
+            if (!pc.IfLiving(() => pc.ReceiveSleep(category, durMs, sp.Key, sp.Name, pAnim, repeatFxMs)))
+            { SendMiniText(DozeDeadMsg); return false; }   // dead since HoldRefused asked
             if (pfx is not null) BroadcastFx(pc._char.Id, pAnim, pSnd);
             if (!onSelf) TellTarget(pc, sp);   // on yourself, ReceiveSleep's own "You fall asleep." is the line
             Log.Info($"      (lua) {sp.Name} -> player {pc._char.Id} '{pc._char.Name}'{(onSelf ? " (SELF)" : "")} " +
@@ -2046,8 +2054,12 @@ public sealed partial class Session
         int anim = fx is not null ? Content.EffectAnim(fx, sp.PathId) : 0;
         int snd  = fx is not null ? Content.EffectSound(fx, sp.PathId) : 0;
         // RTK shortens a hold on a boss to a token figure of 2,000 (doze/sleep both do `if target.isBoss ~= 0 then
-        // duration = 2000`) — you can interrupt one, you can't lock it down.
+        // duration = 2000`) — you can interrupt one, you can't lock it down. Any other creature is held for the script's
+        // figure as RTK's creature timer counts it, 1,000 off every 1.5 s, so a Sleep's 8,000 is 12 s (the project owner,
+        // 2027-01-01, as RTK; rtk/src/map/mob.c:479, :644-655). A slow is a staff spell with no hold in RTK, so none of
+        // its script's to count.
         if (mob!.IsBoss) durMs = Math.Min(durMs, category == Mob.SleepSlot ? BossSleepMs : BossHoldMs);
+        else if (category != "slows") durMs = World.CreatureTimerMs(durMs);
         // The slot is asked again here, under the world lock, because HoldRefused's read of it is not: another
         // caster's hold may have filled it since.
         if (!_world.ApplyMobStatus(mob, category, durMs, hold, blind, anim, repeatFxMs, sp.Key))
@@ -2069,6 +2081,17 @@ public sealed partial class Session
     internal bool LuaCanHoldTarget(string category, SpellDef sp, StatusTarget target) =>
         !HoldRefused(category, sp, target.Pc, target.Mob);
 
+    /// <summary>A Doze or one of its three versions at a dead player: its line, and true. RTK asks it first of all, before
+    /// the mana (the project owner, 2027-01-01, as RTK; <c>rtklua/Accepted/Spells/mage/doze.lua</c>, in all four), so the
+    /// verb does too (<c>ctx:dozeAtTheDead</c>). False for every other hold: none of them lands on a player.</summary>
+    internal bool LuaDozeAtTheDead(SpellDef sp, StatusTarget target)
+    {
+        if (target.Pc is not { IsDead: true } || !Content.HoldHitsPlayers(sp)) return false;
+        SendMiniText(DozeDeadMsg);
+        Log.Info($"      -x {sp.Name}: '{target.Pc._char.Name}' is dead");
+        return true;
+    }
+
     /// <summary>The refusals a hold makes before it lands, in order, each with the line it has always had. True when
     /// it refused. One body for <see cref="LuaCanHoldTarget"/> (the verb's gate) and <see cref="LuaHoldTarget"/>
     /// (the authority, which asks again of the same target because its slot can fill, or the target leave, between
@@ -2079,7 +2102,16 @@ public sealed partial class Session
         if (pc is not null)
         {
             if (!Content.HoldHitsPlayers(sp))
-            { SendMiniText("It doesn't work."); Log.Info($"      -x {sp.Name}: holds don't work on players (only the Doze family does)"); return true; }
+            {
+                // A Blind and Static at a dead player say their scripts' other line (the project owner, 2027-01-02, as RTK; rtklua/
+                // Accepted/Spells/mage/blind.lua:15-16, :72-73, :129-130, :186-187, static.lua:15-16, NPCs/blind.lua:15-16). A
+                // Paralyze has one line for a player, dead or not (paralyze.lua:17-18), and a Sleep's script asks for no dead.
+                bool useless = pc.IsDead && (category == "blinds" || sp.Key == "static_mage");
+                SendMiniText(useless ? HoldDeadMsg : "It doesn't work.");
+                Log.Info($"      -x {sp.Name}: holds don't work on players (only the Doze family does)");
+                return true;
+            }
+            if (LuaDozeAtTheDead(sp, new StatusTarget(pc, null, false))) return true;
             // PvP is required to hold ANY player (RTK's `canPK`), yourself included — the same boundary the
             // curse and damage paths draw. A self-doze is harmless in isolation, but off a PvP map it has no
             // opponent to be a tactic against, so every one that landed there was an unaimed cast falling
@@ -2180,8 +2212,8 @@ public sealed partial class Session
     /// <summary>The refusal line for <paramref name="sp"/>, refused by a blocked categorised status: the refused spell's own
     /// line, not the holder's. A Sleep, a Blind, a Paralyze and Static have one, RTK's (the project owner, 2026-12-31, for the
     /// last three; <c>rtklua/Accepted/Spells/mage/blind.lua:25-26</c>, <c>mage/paralyze.lua:22-23</c> and their kin,
-    /// <c>mage/static.lua:20-21</c>, <c>NPCs/blind.lua:26-27</c>); the verb's own check says the same (spell_verbs.lua's
-    /// <c>heldMsg</c>), but for the NPC Blind, whose verb leaves its line to this. <paramref name="sameSpell"/> = the slot is
+    /// <c>mage/static.lua:20-21</c>, <c>NPCs/blind.lua:26-27</c>); the verb's own check says the same of a Sleep and of
+    /// Static (spell_verbs.lua's <c>heldMsg</c>), and a Blind's and a Paralyze's leaves the line to this. <paramref name="sameSpell"/> = the slot is
     /// held by the very spell being cast again, which only a slot with no line of its own here reads; a curse passes
     /// false.</summary>
     private static string BlockedStatusMsg(string category, SpellDef sp, bool sameSpell) => (category, sp.Key) switch
@@ -2202,6 +2234,13 @@ public sealed partial class Session
     /// <c>checkIfCast(venoms)</c> line (<c>rtklua/Accepted/Spells/mage/venom.lua:21-22</c> and its three clones,
     /// <c>NPCs/venom.lua:17-18</c>, <c>:25-26</c>, <c>NPCs/burn.lua:13-14</c>, <c>:21-22</c>).</summary>
     private const string PoisonRefusedMsg = "Another spell of this type is already cast.";
+
+    /// <summary>What a poison, a Doze, a Blind and Static say at a dead player (the project owner, 2027-01-01, as RTK): the one line
+    /// <c>rtklua/Accepted/Spells/mage/venom.lua</c> has for a player, and <c>mage/doze.lua</c>'s for a dead one; and a Blind's and
+    /// Static's (<see cref="HoldRefused"/>; 2027-01-02). A curse's and a
+    /// Dishearten's are their verb's (spell_verbs.lua's <c>curseDeadMsg</c>).</summary>
+    private const string PoisonDeadMsg = "It doesn't work.", DozeDeadMsg = "You can't do that.",
+                         HoldDeadMsg = "That is no longer useful.";
 
     /// <summary>The Dishearten family's refusal line, whichever Dishearten holds the slot and whoever cast it (RTK
     /// <c>rtklua/Accepted/Spells/poet/dishearten.lua:28-31</c>, <c>:94-97</c>, <c>:160-163</c>, <c>:226-229</c>). The verb's
@@ -2289,8 +2328,15 @@ public sealed partial class Session
     // The verb asked for the slot before it rolled and paid, but another caster's curse can fill it since (#444). The
     // creature then keeps that curse alone: no armour, no graphic. The caster reads the line the verb's own check gives
     // for a filled slot, in place of "You cast X."; the mana is spent, as on a lost roll.
-    internal void LuaApplyCurse(string category, string stat, int amount, int durMs, SpellDef sp, StatusTarget target,
-                                int beatAnim = 0, int beatMs = 0)
+    // False, with nothing done or charged, for a player who has died since the verb asked (IfLiving); the verb says the line.
+    // True otherwise, with `mana` taken: after the write, so that death costs nothing, and before the graphic, so the caster's
+    // client is sent what it always was, in the order it always was.
+    // byCreatureTimer: durMs is a script's figure, which an ordinary creature holds as RTK's creature timer counts it, 1,000 off
+    // every 1.5 s (World.CreatureTimerMs; the project owner, 2027-01-01, as RTK), its slot, armour and graphic alike. A boss
+    // keeps the clock time it had: RTK's scripts make no exception of it, and the project owner, offered that on 2027-01-02, left
+    // it as it is.
+    internal bool LuaApplyCurse(string category, string stat, int amount, int durMs, SpellDef sp, StatusTarget target,
+                                int beatAnim = 0, int beatMs = 0, int mana = 0, bool byCreatureTimer = false)
     {
         var (pc, mob, _) = target;
         var fx = Content.FxFor(sp);
@@ -2298,7 +2344,9 @@ public sealed partial class Session
         int snd  = fx is not null ? Content.EffectSound(fx, sp.PathId) : 0;
         if (pc is not null)
         {
-            pc.ReceiveCurse(stat, amount, durMs, sp.Key, sp.Name, category);
+            if (!pc.IfLiving(() => pc.ReceiveCurse(stat, amount, durMs, sp.Key, sp.Name, category)))
+            { Log.Info($"      -x {sp.Name}: '{pc._char.Name}' is dead"); return false; }
+            LuaDebitMana(mana);
             if (fx is not null) BroadcastFx(pc._char.Id, anim, snd);
             TellTarget(pc, sp);   // other PC: "<caster> casts <X> on you."; self: any flavor line (else nothing)
             Log.Info($"      (lua) {sp.Name} -> curse [{category}] {stat}{amount:+0;-0} on player {pc._char.Id} '{pc._char.Name}' {durMs}ms");
@@ -2308,17 +2356,34 @@ public sealed partial class Session
             // Occupy the category slot as well as applying the stat, so the next curse's checkIfCast can see
             // it. Neither a hold nor a blind — a curse only weakens, it doesn't stop the creature.
             string slot = CatFamily(category);
-            if (!_world.ApplyMobCurse(mob, slot, stat, amount, durMs, sp.Key, beatAnim, beatMs))
+            if (byCreatureTimer && !mob.IsBoss) durMs = World.CreatureTimerMs(durMs);
+            bool landed = _world.ApplyMobCurse(mob, slot, stat, amount, durMs, sp.Key, beatAnim, beatMs);
+            LuaDebitMana(mana);
+            if (!landed)
             {
                 SendMiniText(slot == "disheartens" ? DisheartenRefusedMsg : BlockedStatusMsg(slot, sp, sameSpell: false));
                 LuaMarkNarrated();
                 Log.Info($"      -x {sp.Name}: mob {mob.Id} already carries a [{slot}]");
-                return;
+                return true;
             }
             if (fx is not null) BroadcastFx(mob.Id, anim, snd);
             Log.Info($"      (lua) {sp.Name} -> curse [{category}] {stat}{amount:+0;-0} on mob {mob.Id} '{mob.Name}' {durMs}ms");
         }
+        else LuaDebitMana(mana);   // the target has left since the verb asked: cast, and landed on nobody
         SendStats();
+        return true;
+    }
+
+    /// <summary>A hostile spell lands on THIS player only if they live: <paramref name="land"/> is run inside this player's own
+    /// monitor, where their death is written too (<see cref="Die"/>, which then clears what they carry), so a curse, a Doze or
+    /// a poison is never left on a ghost. False, with nothing done, for a dead one. Cross-session as
+    /// <see cref="ReceiveCurse"/> is; <see cref="TakeWard"/> is the same step for a ward.</summary>
+    private bool IfLiving(Action land)
+    {
+        using var _ = EnterState();   // #29: cross-thread entry into this session's state
+        if (IsDead) return false;
+        land();
+        return true;
     }
 
     /// <summary>Put THIS player to sleep (the Doze family's PvP branch). Cross-session — called on the
@@ -2637,12 +2702,13 @@ public sealed partial class Session
     }
 
     /// <summary>Arm the sleep-family damage amplifier on whatever this cast just held (player or mob), for no longer than the
-    /// sleep it goes with.</summary>
+    /// sleep it goes with: <paramref name="durMs"/> is the figure <see cref="LuaHoldTarget"/> was given, counted on a creature
+    /// as that counts it.</summary>
     internal void LuaAmplify(double mult, int durMs, StatusTarget target)
     {
         var (pc, mob, _) = target;
         if (pc is not null) pc.ArmSleepAmp(mult, durMs);
-        else if (mob is not null) _world.ArmSleepAmp(mob, mult, durMs);
+        else if (mob is not null) _world.ArmSleepAmp(mob, mult, World.CreatureTimerMs(durMs));
     }
 
     /// <summary>Wake up — on damage (RTK's rule), or when the timer lapses. Clears the slot so a Cure isn't
@@ -3390,6 +3456,7 @@ public sealed partial class Session
     }
     // Category check for the ward's own target (PC only — mobs don't carry categories, matching the curse side).
     internal bool LuaWardHasStatus(string category) => _wardPc?.HasStatusCategory(category) ?? false;
+    internal bool LuaWardTargetIsPlayer => _wardPc is not null;
     /// <summary>Is the ward's target a dead player? A bare read, for the order RTK asks in (the dead before the slot);
     /// <see cref="TakeWard"/> asks again where it writes.</summary>
     internal bool LuaWardTargetIsDead => _wardPc?.IsDead ?? false;
@@ -4561,7 +4628,8 @@ public sealed partial class Session
     /// for <paramref name="durMs"/> as RTK's creature timer counts that figure (<see cref="World.CreatureTimerMs"/>, 1,000
     /// off every 1.5 s): the scripts' <c>setDuration</c> of 425,000 (<c>insult.lua:42</c>) lasts 637.5 s on a creature
     /// (<c>rtk/src/map/mob.c</c>, <c>mob_timer_spawns</c> and <c>mob_duratimer</c>), the project owner's ruling
-    /// (2026-11-12, "As RTK: 637.5 s"). The base-class curses (<see cref="LuaApplyCurse"/>) keep clock time.</para></summary>
+    /// (2026-11-12, "As RTK: 637.5 s"). The base-class curses (<see cref="LuaApplyCurse"/>) count the
+    /// same, but on a boss, where they keep clock time and these do not.</para></summary>
     internal int LuaCurseAround(SpellDef sp, string category, string stat, int amount, int durMs, string blockedBy,
                                 string line, int beatAnim, int beatMs)
     {
@@ -4585,7 +4653,7 @@ public sealed partial class Session
                 if (!pvp || ReferenceEquals(peer, this)) continue;
                 bool landed = peer.WithState(() =>
                 {
-                    if (blocks.Any(peer.HasStatusCategory)) return false;
+                    if (peer.IsDead || blocks.Any(peer.HasStatusCategory)) return false;   // dead since the look above
                     peer.ReceiveCurse(stat, amount, durMs, sp.Key, sp.Name, category);
                     peer.SendMiniText(line);
                     return true;
@@ -6140,7 +6208,7 @@ public sealed partial class Session
     /// <paramref name="creatureMs"/>, the script's 425 s as RTK's creature timer counts it (1,000 off every 1.5 s), with
     /// <paramref name="beatAnim"/> redrawn every <paramref name="beatMs"/> while it holds (its while_cast); refused when
     /// the slot is taken by then. A player: inside their own monitor, unless a status of a category in
-    /// <paramref name="blockedBy"/> holds by then or they are gone, the curse for <paramref name="playerMs"/>
+    /// <paramref name="blockedBy"/> holds by then or they are dead or gone, the curse for <paramref name="playerMs"/>
     /// (<see cref="ReceiveCurse"/>) and <paramref name="line"/>. Then the spell's sound at the caster and its graphic over
     /// the target (<c>playSound(702)</c>, <c>target:sendAnimation(1, 0)</c>). False, with nothing written or played, when
     /// nothing landed.</summary>
@@ -6161,7 +6229,7 @@ public sealed partial class Session
             var blocks = (blockedBy ?? "").Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
             bool landed = pc.WithState(() =>
             {
-                if (pc._leaving || pc.IsReplaced || blocks.Any(pc.HasStatusCategory)) return false;
+                if (pc.IsDead || pc._leaving || pc.IsReplaced || blocks.Any(pc.HasStatusCategory)) return false;
                 pc.ReceiveCurse(stat, amount, playerMs, sp.Key, sp.Name, category);
                 if (!string.IsNullOrEmpty(line)) pc.SendMiniText(line);
                 return true;
