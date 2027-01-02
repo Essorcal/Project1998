@@ -1,10 +1,10 @@
 using System.Reflection;
-using System.Text;
 using Server;
 using Shared;
 using Tests.Support;
 using Xunit;
 using Xunit.Abstractions;
+using static Tests.Support.DialogSupport;
 
 namespace Tests;
 
@@ -24,7 +24,6 @@ namespace Tests;
 [Collection("world")]
 public sealed class SubpathTeacherTests
 {
-    private static readonly TimeSpan Bound = TimeSpan.FromSeconds(30);
     private static int _serial;
 
     private readonly SessionFixture _fx;
@@ -310,7 +309,7 @@ public sealed class SubpathTeacherTests
         var def = Teacher("Do");
         Assert.Equal(new[] { "Learn Secret", "Forget Secret" }, Labels(s, def));
 
-        Converse(s, def, "Learn Secret", Pick(6), Pick(1), Pick(1));
+        Converse(s, def, "Learn Secret", MenuPick(6), MenuPick(1), MenuPick(1));
 
         Assert.Equal(new[]
         {
@@ -318,7 +317,7 @@ public sealed class SubpathTeacherTests
             "You are ready to learn Ki strike. Do you swear you will use this secret only for good causes?|Yes|No",
             "The fee to learn Ki strike is: Acorn (70), Amber (1), 500 gold, All must be in good condition.|Yes|No",
         }, Menus(o));
-        Assert.Equal(new[] { "You have learned Ki strike." }, Boxes(o));
+        Assert.Equal(new[] { "You have learned Ki strike." }, Texts(o));
         Assert.Contains(Content.SpellByKey("ki_strike")!.Id, c.Spells);
         Assert.Equal((0, 0, 500u), (Count(c, "acorn"), Count(c, "amber"), c.Coins));
     }
@@ -331,11 +330,11 @@ public sealed class SubpathTeacherTests
         var (s, o, c) = Member("Druid", 99, ch => Give(ch, "topaz", 1));
         int before = c.Spells.Count;
 
-        Converse(s, Teacher("Druid"), "Learn Secret", Pick(4), Pick(1), Pick(1));
+        Converse(s, Teacher("Druid"), "Learn Secret", MenuPick(4), MenuPick(1), MenuPick(1));
 
         Assert.Equal("Which secret shall I teach you?|Druid's rodent|Sea breeze|Control flames|Earth strike|Lightning storm|" +
                      "Nature's bloom|Nature's smite|Steed", Menus(o)[0]);
-        Assert.Equal(new[] { "Paying for what you want is a sign of devotion. Return when you have what is required for this." }, Boxes(o));
+        Assert.Equal(new[] { "Paying for what you want is a sign of devotion. Return when you have what is required for this." }, Texts(o));
         Assert.Equal((1, before), (Count(c, "topaz"), c.Spells.Count));
     }
 
@@ -355,10 +354,10 @@ public sealed class SubpathTeacherTests
         });
         Assert.Equal(Content.SpellBookCap, c.Spells.Count);
 
-        Converse(s, Teacher("Druid"), "Learn Secret", Pick(7), Pick(1), Pick(1));
+        Converse(s, Teacher("Druid"), "Learn Secret", MenuPick(7), MenuPick(1), MenuPick(1));
 
         Assert.StartsWith("The fee to learn Nature's smite is:", Menus(o)[2]);
-        Assert.Equal(new[] { "Your mind cannot hold any more secrets right now." }, Boxes(o));
+        Assert.Equal(new[] { "Your mind cannot hold any more secrets right now." }, Texts(o));
         Assert.DoesNotContain(smite.Id, c.Spells);
         Assert.Equal(Content.SpellBookCap, c.Spells.Count);
         Assert.Equal((0, 0), (Count(c, "gold_acorn"), Count(c, "topaz")));   // taken, as every trainer takes it
@@ -378,7 +377,7 @@ public sealed class SubpathTeacherTests
 
         Converse(s, def, "Speak");
 
-        Assert.Equal(new[] { "You are not a Druid, I can not help you." }, Boxes(o));
+        Assert.Equal(new[] { "You are not a Druid, I can not help you." }, Texts(o));
         Assert.Empty(Menus(o));
     }
 
@@ -400,11 +399,11 @@ public sealed class SubpathTeacherTests
         var def = Teacher("Druid");
         Assert.Equal(new[] { "Learn Secret", "Forget Secret" }, Labels(s, def));
 
-        if (afterTheOath) Converse(s, def, "Learn Secret", Pick(1), Pick(1), "@subpath leave", Pick(1));
+        if (afterTheOath) Converse(s, def, "Learn Secret", MenuPick(1), MenuPick(1), "@subpath leave", MenuPick(1));
         else Converse(s, def, "Learn Secret", "@subpath leave");   // the leave lands before the pick runs: see Converse
 
         Assert.Equal("Poet", c.ClassName);
-        Assert.Equal(new[] { "You are not a Druid, I can not help you." }, Boxes(o));
+        Assert.Equal(new[] { "You are not a Druid, I can not help you." }, Texts(o));
         Assert.DoesNotContain(strike.Id, c.Spells);
         Assert.Equal((1, 1), (Count(c, "gold_acorn"), Count(c, "topaz")));
     }
@@ -440,7 +439,7 @@ public sealed class SubpathTeacherTests
         int pick = list.FindIndex(sp => sp.Id == gateway.Id) + 1;
         Assert.True(pick > 0, "Tabaek does not offer Gateway at level 5");
 
-        Converse(s, tabaek, "Learn Secret", Pick(pick), Pick(1), Pick(1));
+        Converse(s, tabaek, "Learn Secret", MenuPick(pick), MenuPick(1), MenuPick(1));
 
         Assert.Equal(new[]
         {
@@ -448,7 +447,7 @@ public sealed class SubpathTeacherTests
             $"You are ready to learn {gateway.Name}. Do you swear you will use this secret only for good causes?|Yes|No",
             $"The fee to learn {gateway.Name} is: Acorn (10), Rabbit meat (10), All must be in good condition.|Yes|No",
         }, Menus(o));
-        Assert.Equal(new[] { $"You have learned {gateway.Name}." }, Boxes(o));
+        Assert.Equal(new[] { $"You have learned {gateway.Name}." }, Texts(o));
         Assert.Contains(gateway.Id, c.Spells);
         Assert.Equal((0, 0), (Count(c, "acorn"), Count(c, "rabbit_meat")));
     }
@@ -467,13 +466,13 @@ public sealed class SubpathTeacherTests
         {
             s.Receive(SessionFixture.Frame(ClientOp.UseItem, new byte[] { 1 }));
 
-            var menu = MenuBodies(o).Single();
+            var menu = Boxes(o).Single(b => b.Kind == MenuBox);
             var scroll = Content.ItemByKey("qui_hyang")!;
-            Assert.Equal((2, (int)scroll.ClientIcon), (menu[6], (menu[8] << 8) | menu[9]));
+            Assert.Equal((2, (int)scroll.ClientIcon), (menu.Head, menu.Gfx));
             Assert.Equal(new[] { "Where do you wish to go?|Subpath Circle|Main Inn" }, Menus(o));
             Assert.Equal((2, (ushort)SessionFixture.HomeMap), (Count(c, "qui_hyang"), c.Map));
 
-            s.Receive(MenuFrame(1));
+            s.Receive(MenuPick(1));
 
             var tiles = SubpathCircles.ArrivalTiles(circle);
             Assert.Equal(circle.Map, c.Map);
@@ -493,11 +492,11 @@ public sealed class SubpathTeacherTests
         try
         {
             s.Receive(SessionFixture.Frame(ClientOp.UseItem, new byte[] { 1 }));
-            s.Receive(NextFrame());   // a "next", not a pick
+            s.Receive(Next());   // a "next", not a pick
             Assert.Equal((2, (ushort)SessionFixture.HomeMap), (Count(c, "qui_hyang"), c.Map));
 
             s.Receive(SessionFixture.Frame(ClientOp.UseItem, new byte[] { 1 }));
-            s.Receive(MenuFrame(2));
+            s.Receive(MenuPick(2));
             Assert.Contains(c.Map, TavernMaps());
             Assert.Equal(1, Count(c, "qui_hyang"));
         }
@@ -804,12 +803,12 @@ public sealed class SubpathTeacherTests
             int map = AlignmentAbility.Shrines.Single(kv => kv.Value.Align == to).Key;
             var shrine = Content.Npcs.Single(n => n.Key == "AlignmentNpc" && n.Map == map);
             int aspect = to switch { 1 => 3, 2 => 1, _ => 2 };   // the afterlife, the living, the balance of all
-            Converse(s, shrine, "Speak", NextFrame(), NextFrame(), NextFrame(), Pick(3), NextFrame(), Pick(aspect),
-                     NextFrame(), Pick(4));
+            Converse(s, shrine, "Speak", Next(), Next(), Next(), MenuPick(3), Next(), MenuPick(aspect),
+                     Next(), MenuPick(4));
         }
         else
             SayTo<SummitAbility>(s, Content.Npcs.Single(n => n.Key == "SummitNpc"), "cleanse curse",
-                                 NextFrame(), NextFrame(), NextFrame(), NextFrame(), Pick(1));
+                                 Next(), Next(), Next(), Next(), MenuPick(1));
 
         var now = c.Spells.Select(id => Content.SpellById(id)!.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var missing = expected.Where(k => !now.Contains(k)).ToList();
@@ -929,7 +928,7 @@ public sealed class SubpathTeacherTests
     private List<string> LearnSecretOptions(string subpath, int level, Action<Character>? configure = null)
     {
         var (s, o, _) = Member(subpath, level, configure ?? (_ => { }));
-        Converse(s, Teacher(subpath), "Learn Secret", NextFrame());   // a "next", not a pick: the picker ends
+        Converse(s, Teacher(subpath), "Learn Secret", Next());   // a "next", not a pick: the picker ends
         return Menus(o).Single().Split('|').Skip(1).ToList();
     }
 
@@ -938,10 +937,8 @@ public sealed class SubpathTeacherTests
         var (s, o, _) = Member(subpath, level, _ => { });
         Converse(s, Teacher(subpath), "Learn Secret");
         Assert.Empty(Menus(o));
-        return Boxes(o);
+        return Texts(o);
     }
-
-    private static byte[] Pick(int index) => MenuFrame((byte)index);
 
     /// <summary>Run <paramref name="label"/>'s entry of <paramref name="def"/>'s menu for this player, inside their
     /// monitor on a thread of its own, then take <paramref name="steps"/> in order, then "next" until the conversation
@@ -967,76 +964,19 @@ public sealed class SubpathTeacherTests
 
     private static void Run(Session s, Func<Task> start, object[] steps)
     {
-        Task? flow = null;
-        Exception? fault = null;
-        var t = new Thread(() => fault = Record.Exception(() =>
+        var frames = steps.Select(step => step is string command ? Say(command) : (byte[])step).ToArray();
+        int leading = steps.TakeWhile(step => step is string).Count();
+        OnOwnThread(() =>
         {
-            int k = 0;
-            for (; k < steps.Length && steps[k] is string first; k++) s.Receive(ChatFrame(first));
-            s.WithState(() => { flow = start(); });
-            for (; k < steps.Length && !flow!.IsCompleted; k++)
-                s.Receive(steps[k] is string command ? ChatFrame(command) : (byte[])steps[k]);
-            for (int i = 0; i < 20 && !flow!.IsCompleted; i++) s.Receive(NextFrame());
-        })) { IsBackground = true };
-        t.Start();
-        Assert.True(t.Join(Bound), "the dialog thread never finished");
-        Assert.Null(fault);
-        Assert.True(flow!.IsCompletedSuccessfully, "the dialog was still waiting, or failed");
+            foreach (var command in frames[..leading]) s.Receive(command);
+            DialogSupport.Converse(s, start, 20, frames[leading..]);
+        });
     }
 
-    /// <summary>A typed line (<c>0x0E</c>): <c>00 len text</c>, the layout PcSubpathTests sends its commands in.</summary>
-    private static byte[] ChatFrame(string line)
-    {
-        var text = Encoding.ASCII.GetBytes(line);
-        var body = new byte[2 + text.Length];
-        body[1] = (byte)text.Length;
-        text.CopyTo(body, 2);
-        return SessionFixture.Frame(ClientOp.Chat, body);
-    }
+    /// <summary>Every menu the player was shown, as "prompt|option|option...".</summary>
+    private static List<string> Menus(RecordingOutbound o) =>
+        Boxes(o).Where(b => b.Kind == MenuBox).Select(b => string.Join("|", b.Options.Prepend(b.Text))).ToList();
 
-    private static byte[] NextFrame()
-    {
-        var body = new byte[11];
-        body[0] = 0x01;
-        return SessionFixture.Frame(ClientOp.NpcDialog, body);
-    }
-
-    private static byte[] MenuFrame(byte index)
-    {
-        var body = new byte[11];
-        body[0] = 0x02;
-        body[10] = index;
-        return SessionFixture.Frame(ClientOp.NpcDialog, body);
-    }
-
-    private static List<byte[]> MenuBodies(RecordingOutbound o) =>
-        o.BodiesOf(ServerOp.NpcDialog).Where(b => b.Length >= 23 && b[0] == 2 && b[1] == 2 && b[7] == 1).ToList();
-
-    /// <summary>Every menu (0x30 kind 2) the player was shown, as "prompt|option|option...": the prompt is the u16BE
-    /// length at [21] and ASCII from [23], then a count byte and each option as a length byte and ASCII.</summary>
-    private static List<string> Menus(RecordingOutbound o)
-    {
-        var menus = new List<string>();
-        foreach (var b in MenuBodies(o))
-        {
-            int len = (b[21] << 8) | b[22];
-            var parts = new List<string> { Encoding.ASCII.GetString(b, 23, len) };
-            int at = 23 + len, n = b[at++];
-            for (int i = 0; i < n; i++)
-            {
-                int ol = b[at++];
-                parts.Add(Encoding.ASCII.GetString(b, at, ol));
-                at += ol;
-            }
-            menus.Add(string.Join("|", parts));
-        }
-        return menus;
-    }
-
-    /// <summary>Every text box (0x30 type 1) the player was shown, its message (u16BE length at [21], ASCII from [23]).</summary>
-    private static List<string> Boxes(RecordingOutbound o) =>
-        o.BodiesOf(ServerOp.NpcDialog)
-         .Where(b => b.Length >= 23 && b[0] == 0 && b[1] == 1 && b[7] == 1)
-         .Select(b => Encoding.ASCII.GetString(b, 23, Math.Min((b[21] << 8) | b[22], b.Length - 23)))
-         .ToList();
+    /// <summary>Every text box the player was shown, its message.</summary>
+    private static List<string> Texts(RecordingOutbound o) => TextBoxes(o).Select(b => b.Text).ToList();
 }

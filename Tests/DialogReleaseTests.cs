@@ -1,10 +1,10 @@
 using System.Reflection;
-using System.Runtime.ExceptionServices;
 using System.Text;
 using Server;
 using Shared;
 using Tests.Support;
 using Xunit;
+using static Tests.Support.DialogSupport;
 
 namespace Tests;
 
@@ -34,7 +34,6 @@ public sealed class DialogReleaseTests
     private const int OxNpcId = 57;         // InnNpc2 on the same map: no click entries, so a click opens nothing
     private const int OxKarma = 6;
     private const ushort ForeverTreeMap = 1228;
-    private static readonly TimeSpan Bound = TimeSpan.FromSeconds(30);
     private static int _serial;
 
     private readonly SessionFixture _fx;
@@ -63,10 +62,10 @@ public sealed class DialogReleaseTests
             {
                 s.Receive(Click(lake));
                 Assert.True(s.DialogBusy, "Lake's page is not waiting");
-                Assert.StartsWith("Welcome to the great library", Dialogs(o)[^1].Text);
+                Assert.StartsWith("Welcome to the great library", Boxes(o)[^1].Text);
 
                 s.Receive(Walk(0, 13, 1));                           // north onto (13,0), the doorway
-                var shown = Dialogs(o);
+                var shown = Boxes(o);
                 Assert.True(shown[^1].Text == cave.Pages[0],
                     $"the doorway did not open; the last box is still \"{shown[^1].Text}\"");
 
@@ -99,10 +98,10 @@ public sealed class DialogReleaseTests
                 // matter: nothing about a pending reply depends on it.
                 s.WithState(() => _ = new NpcContext(s, smith, smithDef).Buy());
                 Assert.True(s.DialogBusy, "the smith's menu is not waiting");
-                Assert.Equal((Menu, "What would you like to buy?"), (Dialogs(o)[^1].Kind, Dialogs(o)[^1].Text));
+                Assert.Equal((MenuBox, "What would you like to buy?"), (Boxes(o)[^1].Kind, Boxes(o)[^1].Text));
 
                 s.Receive(Walk(0, 19, 92));                          // north onto (19,91), the crevasse
-                var shown = Dialogs(o);
+                var shown = Boxes(o);
                 Assert.True(shown[^1].Text.StartsWith("You spot a crevasse", StringComparison.Ordinal),
                     $"the crevasse did not open; the last box is still \"{shown[^1].Text}\"");
 
@@ -139,12 +138,12 @@ public sealed class DialogReleaseTests
             OnOwnThread(() =>
             {
                 s.WithState(() => refusal = NpcSubpathAbility.Instance.OnSay(BaekContext(s), "baekho"));
-                Assert.Equal(NpcSubpathQuest.NotBlessed, Dialogs(o)[^1].Text);
+                Assert.Equal(NpcSubpathQuest.NotBlessed, Boxes(o)[^1].Text);
                 Assert.True(s.DialogBusy, "Baek's refusal is not waiting");
 
                 s.WithState(() => s.WatcherStep(1));
                 Assert.Equal(1, QuestState.Over(c, QuestState.Registry).Get(NpcSubpathQuest.BlessedReg));
-                Assert.Equal(NpcSubpathQuest.WatcherSmiles, Dialogs(o)[^1].Text);
+                Assert.Equal(NpcSubpathQuest.WatcherSmiles, Boxes(o)[^1].Text);
 
                 s.Receive(Next());                                   // answers the rabbit, not Baek
                 Assert.False(s.DialogBusy);
@@ -177,10 +176,10 @@ public sealed class DialogReleaseTests
             OnOwnThread(() =>
             {
                 page = LeavePage(s, o);
-                for (int i = 0; i < FoxSteps && !Dialogs(o).Any(d => d.Kind == Input); i++) StepHere(s);
-                var riddle = Dialogs(o).LastOrDefault(d => d.Kind == Input);
-                Assert.True(riddle.Text is not null, $"the fox never came in {FoxSteps} steps while the page waited");
-                Assert.Contains(riddle.Text, FoxSpirit.Riddles.Select(r => r.Item1));
+                for (int i = 0; i < FoxSteps && !Boxes(o).Any(d => d.Kind == InputBox); i++) StepHere(s);
+                var riddle = Boxes(o).LastOrDefault(d => d.Kind == InputBox);
+                Assert.True(riddle is not null, $"the fox never came in {FoxSteps} steps while the page waited");
+                Assert.Contains(riddle!.Text, FoxSpirit.Riddles.Select(r => r.Item1));
 
                 s.Receive(Next());                                   // a text box's reply: not a submit
                 Assert.False(s.DialogBusy);
@@ -213,7 +212,7 @@ public sealed class DialogReleaseTests
                 StepHere(s);
                 Assert.True(QuestState.Over(c, MageStoneQuest.StageReg).Get(MageStoneQuest.MetGhost) == 1,
                             "the crypt spirit stood down for the waiting page");
-                Assert.Equal(MageStoneQuest.SpiritPages[0], Dialogs(o)[^1].Text);
+                Assert.Equal(MageStoneQuest.SpiritPages[0], Boxes(o)[^1].Text);
 
                 for (int i = 0; i < MageStoneQuest.SpiritPages.Length; i++) s.Receive(Next());
                 Assert.False(s.DialogBusy);
@@ -248,7 +247,7 @@ public sealed class DialogReleaseTests
                 Assert.True(Count(c, DaggerUniformQuest.StolenAcorn) == 0,
                             "the crow stood down for the waiting page; the acorn is still in the bag");
                 Assert.Equal(DaggerUniformQuest.Stage.CrowTookIt, QuestState.Over(c, DaggerUniformQuest.Key).Stage);
-                Assert.Equal(DaggerUniformQuest.CrowSnatch[0], Dialogs(o)[^1].Text);
+                Assert.Equal(DaggerUniformQuest.CrowSnatch[0], Boxes(o)[^1].Text);
 
                 for (int i = 0; i < DaggerUniformQuest.CrowSnatch.Length; i++) s.Receive(Next());
                 Assert.False(s.DialogBusy);
@@ -281,7 +280,7 @@ public sealed class DialogReleaseTests
                 Assert.True(c.Legends.Any(l => l.Name == NagnangShieldQuest.Legend),
                             "the statue stood down for the waiting page; no legend");
                 Assert.Equal(1, Count(c, NagnangShieldQuest.Shield));
-                Assert.Equal(NagnangShieldQuest.StatueReward[0], Dialogs(o)[^1].Text);
+                Assert.Equal(NagnangShieldQuest.StatueReward[0], Boxes(o)[^1].Text);
 
                 for (int i = 0; i < NagnangShieldQuest.StatueReward.Length; i++) s.Receive(Next());
                 Assert.False(s.DialogBusy);
@@ -318,7 +317,7 @@ public sealed class DialogReleaseTests
             OnOwnThread(() =>
             {
                 s.WithState(() => offer = NpcSubpathAbility.Instance.OnSay(BaekContext(s), "baekho"));
-                Assert.Equal(NpcSubpathQuest.Offer[0], Dialogs(o)[^1].Text);
+                Assert.Equal(NpcSubpathQuest.Offer[0], Boxes(o)[^1].Text);
                 Assert.True(s.DialogBusy, "the offer is not waiting");
 
                 s.Receive(Click(ox));
@@ -332,7 +331,7 @@ public sealed class DialogReleaseTests
                 s.Receive(Click(walsuk));
                 var opened = o.BodiesOf(ServerOp.NpcDialog).Skip(sent).ToList();
                 Assert.Single(opened);
-                Assert.Equal((Menu, "Walsuk: How can I help you today?"), (Dialogs(o)[^1].Kind, Dialogs(o)[^1].Text));
+                Assert.Equal((MenuBox, "Walsuk: How can I help you today?"), (Boxes(o)[^1].Kind, Boxes(o)[^1].Text));
                 Assert.True(s.DialogBusy);
 
                 s.Receive(Next());                                   // late: answers Walsuk's menu (not a pick)
@@ -366,7 +365,7 @@ public sealed class DialogReleaseTests
             OnOwnThread(() =>
             {
                 s.Receive(Say("baekho"));
-                Assert.Equal(NpcSubpathQuest.Offer[0], Dialogs(o)[^1].Text);
+                Assert.Equal(NpcSubpathQuest.Offer[0], Boxes(o)[^1].Text);
                 Assert.True(s.DialogBusy, "the offer is not waiting");
 
                 s.Receive(Say("what is your name?"));
@@ -445,7 +444,7 @@ public sealed class DialogReleaseTests
                 Assert.Single(o.BodiesOf(ServerOp.Shop));
 
                 s.Receive(F1());
-                Assert.Equal((Menu, $"Hello {c.Name}! How can I help you today?"), (Dialogs(o)[^1].Kind, Dialogs(o)[^1].Text));
+                Assert.Equal((MenuBox, $"Hello {c.Name}! How can I help you today?"), (Boxes(o)[^1].Kind, Boxes(o)[^1].Text));
 
                 s.Receive(BuyPick(apple.Name));
                 Assert.True(c.Coins == 1000 && c.Inventory.All(i => i.ItemId != apple.Id),
@@ -484,7 +483,7 @@ public sealed class DialogReleaseTests
             Assert.Equal(0, Count(c, "tigers_favor"));
             Assert.Equal(0, Count(c, NpcSubpathQuest.Pelt));
             Assert.Equal(NpcSubpathQuest.Offer.Append(NpcSubpathQuest.Studied).Append(NpcSubpathQuest.Ready),
-                         Dialogs(o).Where(d => d.Kind == Text).Select(d => d.Text));
+                         Boxes(o).Where(d => d.Kind == TextBox).Select(d => d.Text));
             Assert.False(log.Has($"waiting on {c.Name} ("), "an answered conversation logged a drop");
         }
         finally { _fx.World.LeaveMap(s, s.CharMap); }
@@ -504,7 +503,7 @@ public sealed class DialogReleaseTests
             using var log = LogLineSink.Acquire();
             OnOwnThread(() => s.Receive(Click(walsuk)));
             var body = Assert.Single(o.BodiesOf(ServerOp.NpcDialog));
-            Assert.Equal((Menu, "Walsuk: How can I help you today?"), (Dialogs(o)[0].Kind, Dialogs(o)[0].Text));
+            Assert.Equal((MenuBox, "Walsuk: How can I help you today?"), (Boxes(o)[0].Kind, Boxes(o)[0].Text));
             Assert.Equal(5, body[23 + ((body[21] << 8) | body[22])]);   // the item count after the prompt
             Assert.True(s.DialogBusy);
             Assert.False(log.Has($"waiting on {c.Name} ("), "a click with nothing waiting logged a drop");
@@ -513,8 +512,6 @@ public sealed class DialogReleaseTests
     }
 
     // ---- harness ----------------------------------------------------------------------------------------------------
-
-    private const byte Text = 0x00, Menu = 0x02, Input = 0x04;
 
     /// <summary>After-step runs the fox fact allows: the chance that the fox's one-in-ten roll misses every one of
     /// them is (9/10)^400, about 5e-19.</summary>
@@ -537,7 +534,7 @@ public sealed class DialogReleaseTests
         Task? page = null;
         s.WithState(() => page = new NpcContext(s, lake, Content.NpcById(LakeNpcId)!).Say(WaitingPage));
         Assert.True(s.DialogBusy, "the page is not waiting");
-        Assert.Equal(WaitingPage, Dialogs(o)[^1].Text);
+        Assert.Equal(WaitingPage, Boxes(o)[^1].Text);
         return page!;
     }
 
@@ -597,17 +594,6 @@ public sealed class DialogReleaseTests
 
     private NpcContext BaekContext(Session s) => new(s, NpcMob(BaekNpcId), Content.NpcById(BaekNpcId)!);
 
-    /// <summary>Run <paramref name="body"/> on a thread of its own, as the read loop runs a packet, so an awaited
-    /// dialog resumes inline on it rather than on the test runner's context.</summary>
-    private static void OnOwnThread(Action body)
-    {
-        Exception? fault = null;
-        var t = new Thread(() => fault = Record.Exception(body)) { IsBackground = true };
-        t.Start();
-        Assert.True(t.Join(Bound), "the fact's thread never finished");
-        if (fault is not null) ExceptionDispatchInfo.Capture(fault).Throw();
-    }
-
     /// <summary>The drop happened, and quietly: its one Info line, naming the cause, and no warning or error that
     /// names the player (a flow that threw, or a handler that did).</summary>
     private static void AssertDroppedQuietly(LogLineSink log, string player, string cause)
@@ -620,38 +606,8 @@ public sealed class DialogReleaseTests
 
     // ---- frames: the client's own bytes -------------------------------------------------------------------------------
 
-    /// <summary>A click on an entity (<c>0x43</c>): <c>01 id(u32) 00</c>.</summary>
-    private static byte[] Click(Mob npc)
-    {
-        uint id = npc.Id;
-        return SessionFixture.Frame(ClientOp.ClickInfo,
-            new byte[] { 0x01, (byte)(id >> 24), (byte)(id >> 16), (byte)(id >> 8), (byte)id, 0x00 });
-    }
-
     /// <summary>The F1 key: the same <c>0x43</c> with the sentinel id <c>FFFFFFFF</c>.</summary>
-    private static byte[] F1() =>
-        SessionFixture.Frame(ClientOp.ClickInfo, new byte[] { 0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0x00 });
-
-    /// <summary>The text box's next arrow (<c>0x3A</c>): kind 1, step 2 at [8]. The echoed entity id at [1..4] is
-    /// left 0; the server does not read it.</summary>
-    private static byte[] Next()
-    {
-        var body = new byte[10];
-        body[0] = 0x01;
-        body[8] = 0x02;
-        return SessionFixture.Frame(ClientOp.NpcDialog, body);
-    }
-
-    /// <summary>A menu pick (<c>0x3A</c>): kind 2, step 2, then 01 and the 1-based row at [10].</summary>
-    private static byte[] MenuPick(byte row)
-    {
-        var body = new byte[12];
-        body[0] = 0x02;
-        body[8] = 0x02;
-        body[9] = 0x01;
-        body[10] = row;
-        return SessionFixture.Frame(ClientOp.NpcDialog, body);
-    }
+    private static byte[] F1() => Click(0xFFFFFFFF);
 
     /// <summary>A pick in the buy grid (<c>0x39</c>): the buy tag at [0], the item's name length-prefixed at [7].</summary>
     private static byte[] BuyPick(string name)
@@ -664,30 +620,9 @@ public sealed class DialogReleaseTests
         return SessionFixture.Frame(ClientOp.ShopReply, body);
     }
 
-    /// <summary>Plain speech (<c>0x0E</c>): type 0, the length, the text.</summary>
-    private static byte[] Say(string text)
-    {
-        var t = Encoding.ASCII.GetBytes(text);
-        var body = new byte[2 + t.Length];
-        body[1] = (byte)t.Length;
-        t.CopyTo(body, 2);
-        return SessionFixture.Frame(ClientOp.Chat, body);
-    }
-
     /// <summary>A walk step (<c>0x06</c>): the direction, the step counter, and the tile the client says it is on.</summary>
     private static byte[] Walk(byte dir, ushort x, ushort y) =>
         SessionFixture.Frame(ClientOp.Walk, new byte[] { dir, 0, (byte)(x >> 8), (byte)x, (byte)(y >> 8), (byte)y });
-
-    private readonly record struct Shown(byte Kind, string Text);
-
-    /// <summary>Every NPC box the player was sent (<c>0x30</c>), in order: its kind byte ([0]: 00 text, 02 menu, 04
-    /// input) and its message or prompt (u16BE length at [21], ASCII from [23], for the sprite head every box here
-    /// carries; Session.WriteHead).</summary>
-    private static List<Shown> Dialogs(RecordingOutbound o) =>
-        o.BodiesOf(ServerOp.NpcDialog)
-         .Where(b => b.Length >= 23 && b[7] == 1)
-         .Select(b => new Shown(b[0], Encoding.ASCII.GetString(b, 23, Math.Min((b[21] << 8) | b[22], b.Length - 23))))
-         .ToList();
 
     private static bool Carries(byte[] body, string text)
     {

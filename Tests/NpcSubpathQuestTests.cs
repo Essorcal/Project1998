@@ -3,6 +3,7 @@ using Server;
 using Shared;
 using Tests.Support;
 using Xunit;
+using static Tests.Support.DialogSupport;
 
 namespace Tests;
 
@@ -27,7 +28,6 @@ public sealed class NpcSubpathQuestTests
 {
     private const int BaekNpcId = 119;
     private const int OxKarma = 6, DogKarma = 3;
-    private static readonly TimeSpan Bound = TimeSpan.FromSeconds(30);
     private static int _serial;
 
     private readonly SessionFixture _fx;
@@ -90,7 +90,7 @@ public sealed class NpcSubpathQuestTests
         s.WithState(() => s.WatcherStep(walker == Walker.OtherRoll ? 2 : 1));
 
         int flag = QuestState.Over(c, QuestState.Registry).Get(NpcSubpathQuest.BlessedReg);
-        var boxes = Boxes(o);
+        var boxes = TextBoxes(o);
         switch (walker)
         {
             case Walker.OxOnTheField:
@@ -174,7 +174,7 @@ public sealed class NpcSubpathQuestTests
             }
 
             Assert.True(Blessed(), $"{steps} steps ({accepted} accepted) on the field and the Watcher never looked");
-            var boxes = Boxes(o);
+            var boxes = TextBoxes(o);
             Assert.Equal(new[] { NpcSubpathQuest.WatcherSmiles }, boxes.Select(b => b.Text));
             Assert.Equal((1, 0x8000 | NpcSubpathQuest.WatcherLook, NpcSubpathQuest.WatcherColor),
                          (boxes[0].Head, boxes[0].Gfx, boxes[0].Color));
@@ -274,7 +274,7 @@ public sealed class NpcSubpathQuestTests
             Refusal.AlreadyCommitted => NpcSubpathQuest.AlreadyCommitted,
             _ => null,
         };
-        Assert.Equal(line is null ? Array.Empty<string>() : new[] { line }, Boxes(o).Select(b => b.Text));
+        Assert.Equal(line is null ? Array.Empty<string>() : new[] { line }, TextBoxes(o).Select(b => b.Text));
         Assert.Equal(before, Holdings(c));
         Assert.Equal(cls, c.ClassName);
         Assert.DoesNotContain(c.Legends, l => l.Name == NpcSubpathQuest.Legend);
@@ -307,7 +307,7 @@ public sealed class NpcSubpathQuestTests
             Shortfall.NoPelts => NpcSubpathQuest.NoPelts,
             _ => NpcSubpathQuest.NoExp,
         };
-        Assert.Equal(NpcSubpathQuest.Offer.Append(refusal), Boxes(o).Select(b => b.Text));
+        Assert.Equal(NpcSubpathQuest.Offer.Append(refusal), TextBoxes(o).Select(b => b.Text));
         Assert.Equal(0, Count(c, "tigers_favor"));          // never held (NoFavor), or taken
         Assert.Equal(shortfall == Shortfall.NoPelts ? NpcSubpathQuest.PeltCount - 1
                    : shortfall == Shortfall.NoExp ? 0 : NpcSubpathQuest.PeltCount,
@@ -350,7 +350,7 @@ public sealed class NpcSubpathQuestTests
                                           && l.Text == NpcSubpathQuest.LegendText()
                                           && l.Icon == NpcSubpathQuest.LegendIcon && l.Color == NpcSubpathQuest.LegendColor);
 
-            var boxes = Boxes(o);
+            var boxes = TextBoxes(o);
             Assert.Equal(NpcSubpathQuest.Offer.Append(NpcSubpathQuest.Studied).Append(NpcSubpathQuest.Ready),
                          boxes.Select(b => b.Text));
             var book = Item(NpcSubpathQuest.StudyItem);
@@ -381,9 +381,9 @@ public sealed class NpcSubpathQuestTests
         });
         if (cls == "Baekho") s.WithState(() => Assert.True(s.LearnSpellFromNpc(cunning)));
 
-        Assert.True(OnOwnThread(s, () => NpcScript.RunSayAsync(new NpcContext(s, dog, dogDef), "DogLinguistNpc", "cleanse"),
-                                menuPick: 1));
-        Assert.Contains("It is done.", Boxes(o).Select(b => b.Text));
+        Assert.True(Hold(s, () => NpcScript.RunSayAsync(new NpcContext(s, dog, dogDef), "DogLinguistNpc", "cleanse"),
+                         menuPick: 1));
+        Assert.Contains("It is done.", TextBoxes(o).Select(b => b.Text));
         Assert.Equal(after, c.ClassName);
         Assert.Equal(2, c.Mark);
         Assert.False(s.KnowsSpellId(cunning.Id));
@@ -481,7 +481,7 @@ public sealed class NpcSubpathQuestTests
         Assert.Equal(new[] { rogueSpell }, c.Spells);
         Assert.Equal(0, s.Quest(QuestState.Registry).Get(Session.SubpathElderReg));
         Assert.Equal(karma - 4.0, c.Karma);
-        Assert.Equal(new[] { "It is done." }, Boxes(o).Select(b => b.Text));
+        Assert.Equal(new[] { "It is done." }, TextBoxes(o).Select(b => b.Text));
         Assert.Equal(new[] { "Your karma has decreased." }, SystemLines(o).Select(l => l.Text));
     }
 
@@ -514,7 +514,7 @@ public sealed class NpcSubpathQuestTests
         Assert.True(Cleanse(s, dogName));
         Assert.Contains(o.BodiesOf(ServerOp.NpcDialog),
                         b => Encoding.ASCII.GetString(b).Contains("Do you wish to clear your mind", StringComparison.Ordinal));
-        Assert.Equal(new[] { "It is done." }, Boxes(o).Select(b => b.Text));
+        Assert.Equal(new[] { "It is done." }, TextBoxes(o).Select(b => b.Text));
         Assert.Equal(karma - 4.0, c.Karma);
         Assert.Equal(after, c.ClassName);
         Assert.Equal(2, c.Mark);
@@ -526,8 +526,8 @@ public sealed class NpcSubpathQuestTests
     {
         var dogDef = Content.Npcs.Single(n => n.Key == "DogLinguistNpc" && n.Name == dogName);
         var dog = _fx.World.NpcsNear(dogDef.Map, dogDef.X, dogDef.Y, 0).First(m => m.NpcDefId == dogDef.Id);
-        return OnOwnThread(s, () => NpcScript.RunSayAsync(new NpcContext(s, dog, dogDef), "DogLinguistNpc", "cleanse"),
-                           menuPick: 1);
+        return Hold(s, () => NpcScript.RunSayAsync(new NpcContext(s, dog, dogDef), "DogLinguistNpc", "cleanse"),
+                    menuPick: 1);
     }
 
     /// <summary>A spell of base class <paramref name="basePath"/>'s own list that is not one of its Dog's.</summary>
@@ -639,54 +639,19 @@ public sealed class NpcSubpathQuestTests
     {
         var def = Content.NpcById(BaekNpcId)!;
         var ctx = new NpcContext(s, BaekMob(), def);
-        return OnOwnThread(s, () => NpcSubpathAbility.Instance.OnSay(ctx, word));
+        return Hold(s, () => NpcSubpathAbility.Instance.OnSay(ctx, word));
     }
 
-    /// <summary>Start a dialog inside the player's monitor on a thread of its own, then answer each box: the first
-    /// menu with <paramref name="menuPick"/>, every text box with "next", until the dialog ends. Returns what the
-    /// dialog returned (for a speech handler, whether it consumed the words).</summary>
-    private static bool OnOwnThread(Session s, Func<Task<bool>> start, int menuPick = 0)
+    /// <summary>Hold a dialog to its end: the first menu is answered with <paramref name="menuPick"/>, every text box
+    /// with "next", up to forty answers in all. Returns what the dialog returned (for a speech handler, whether it
+    /// consumed the words).</summary>
+    private static bool Hold(Session s, Func<Task<bool>> start, int menuPick = 0)
     {
         Task<bool>? flow = null;
-        Exception? fault = null;
-        var t = new Thread(() => fault = Record.Exception(() =>
-        {
-            s.WithState(() => { flow = start(); });
-            for (int i = 0; i < 40 && !flow!.IsCompleted; i++)
-                s.Receive(menuPick > 0 && i == 0 ? MenuFrame((byte)menuPick) : NextFrame());
-        })) { IsBackground = true };
-        t.Start();
-        Assert.True(t.Join(Bound), "the dialog thread never finished");
-        Assert.Null(fault);
-        Assert.True(flow!.IsCompletedSuccessfully, "the dialog was still waiting after forty answers, or failed");
-        return flow.Result;
+        byte[][] first = menuPick > 0 ? new[] { MenuPick(menuPick) } : Array.Empty<byte[]>();
+        OnOwnThread(() => Converse(s, () => flow = start(), 40 - first.Length, first));
+        return flow!.Result;
     }
-
-    private static byte[] NextFrame()
-    {
-        var body = new byte[11];
-        body[0] = 0x01;
-        return SessionFixture.Frame(ClientOp.NpcDialog, body);
-    }
-
-    private static byte[] MenuFrame(byte index)
-    {
-        var body = new byte[11];
-        body[0] = 0x02;
-        body[10] = index;
-        return SessionFixture.Frame(ClientOp.NpcDialog, body);
-    }
-
-    private readonly record struct Box(int Head, int Gfx, int Color, string Text);
-
-    /// <summary>Every text box (0x30 type 1) the player was shown, in order: the portrait (head kind, graphic,
-    /// colour; Session.WriteHead) and the message (u16BE length at [21], ASCII from [23]). Menus are left out.</summary>
-    private static List<Box> Boxes(RecordingOutbound o) =>
-        o.BodiesOf(ServerOp.NpcDialog)
-         .Where(b => b.Length >= 23 && b[0] == 0 && b[1] == 1 && b[7] == 1)
-         .Select(b => new Box(b[6], (b[8] << 8) | b[9], b[10],
-                              Encoding.ASCII.GetString(b, 23, Math.Min((b[21] << 8) | b[22], b.Length - 23))))
-         .ToList();
 
     /// <summary>Every 0x0A line as (type, text): the type byte, the u16BE length, the ASCII.</summary>
     private static List<(int Type, string Text)> SystemLines(RecordingOutbound o) =>
